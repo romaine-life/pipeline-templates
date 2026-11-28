@@ -166,26 +166,35 @@ export function moved(before, after) {
 }
 
 // Takes the newest version of every package the repository gets from Forgejo, each pinned
-// exactly, and proposes it as one take-up PR (web-app/dependencies.yml, release/dependencies.yml).
+// exactly, and the newest file of every download whose source keeps only that one
+// (release/snapshots.mjs), and proposes them as one take-up PR (web-app/dependencies.yml,
+// release/dependencies.yml).
 export async function takeUp() {
   requirePublish();
   const token = process.env.TOKEN;
   if (!token) throw new Error('missing TOKEN, a Forgejo write token from actions/forgejo-token');
-  process.env.FORGEJO_PACKAGES_TOKEN ??= await readToken();
   const files = [], before = {};
-  for (const file of tracked().filter(f => path.posix.basename(f) === 'package.json' && !f.split('/').includes('node_modules'))) {
-    const dir = path.posix.dirname(file), names = forgejoDependencies(dir);
-    if (!names.length) continue;
+  const dirs = tracked().filter(f => path.posix.basename(f) === 'package.json' && !f.split('/').includes('node_modules'))
+    .map(file => ({file, dir: path.posix.dirname(file)})).map(item => ({...item, names: forgejoDependencies(item.dir)})).filter(item => item.names.length);
+  if (dirs.length) process.env.FORGEJO_PACKAGES_TOKEN ??= await readToken();
+  for (const {file, dir, names} of dirs) {
     before[file] = JSON.parse(fs.readFileSync(file, 'utf8'));
     run(npm, ['install', '--package-lock-only', '--ignore-scripts', '--save-exact', '--no-audit', '--no-fund', ...names.map(name => `${name}@latest`)], {cwd: dir, shell});
     files.push(file, path.posix.join(dir, 'package-lock.json'));
   }
-  if (!files.length) throw new Error('no package.json here takes a package from Forgejo');
+  const {takeUpSnapshots} = await import('./release/snapshots.mjs');
+  const pinned = await takeUpSnapshots({token});
+  if (!files.length && !pinned.locks.length) {
+    // A push that changed release/dependencies.json starts the take-up whatever it holds.
+    if (process.env.GITHUB_EVENT_NAME === 'push') { console.log('Nothing here takes a package from Forgejo or pins a latest download'); return; }
+    throw new Error('nothing here takes a package from Forgejo or pins a latest download');
+  }
+  files.push(...pinned.locks);
   const changed = capture('git', ['status', '--porcelain', '--', ...files]);
-  if (!changed) { console.log('Every package from Forgejo is current'); return; }
-  const names = moved(before, Object.fromEntries(Object.keys(before).map(file => [file, JSON.parse(fs.readFileSync(file, 'utf8'))]))).join(', ') || 'the packages from Forgejo';
-  await proposeDependencies({files, title: 'Take newer packages', message: `Take the newest ${names}`,
-    summary: `Takes the newest ${names}.`, token, env: pushEnv(token)});
+  if (!changed) { console.log('Every package from Forgejo and every pinned download is current'); return; }
+  const names = [...moved(before, Object.fromEntries(Object.keys(before).map(file => [file, JSON.parse(fs.readFileSync(file, 'utf8'))]))), ...pinned.moved].join(', ') || 'the packages from Forgejo';
+  await proposeDependencies({files, title: pinned.moved.length && !Object.keys(before).length ? `Pin the newest ${pinned.moved.join(', ')}` : 'Take newer packages',
+    message: `Take the newest ${names}`, summary: `Takes the newest ${names}.`, token, env: pushEnv(token)});
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

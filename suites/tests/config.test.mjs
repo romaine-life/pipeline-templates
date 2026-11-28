@@ -8,7 +8,7 @@ import {currentTopics, resolve, settingTopics, validTopic} from '../topics.mjs';
 import {checkVariants} from '../fingerprints.mjs';
 import {serviceImages} from '../conventions.mjs';
 import {rustTargets} from '../layout.mjs';
-import {topicsFor} from '../fleet.mjs';
+import {missingPins, topicsFor} from '../fleet.mjs';
 
 test('unknown settings and unsafe paths fail visibly', () => {
   for (const bad of [{}, {suites: ['nope']}, {suites: ['default']}, {suites: ['go', 'go']}, {suites: [], go: {command: 'whatever'}},
@@ -135,4 +135,15 @@ glibc = "2.35"
     [targets(linux), workspace({[linux]: 'package = "a b"'})], [targets(linux), workspace({[linux]: 'features = "a"'})]]) {
     assert.throws(() => rustTargets(list, text), text || 'no Cargo.toml');
   }
+});
+
+test("Fleet takes a latest download's first pin when its lock doesn't exist yet", () => {
+  const list = JSON.stringify([
+    {latest: 'https://artifacts.home.romaine.life/general/x/a-latest.7z', lock: 'release/a.lock', extract: '*/a.exe', destination: 'dist/a.exe'},
+    {latest: 'https://artifacts.home.romaine.life/general/x/a-latest.7z', lock: 'release/a.lock', extract: '*/b.dat', destination: 'dist/b.dat'},
+    {url: 'https://artifacts.home.romaine.life/general/y.zip', sha256: '0'.repeat(64), destination: 'dist/y.zip'}]);
+  assert.deepEqual(missingPins(list, () => false), ['release/a.lock'], 'one lock, named once; a pinned download has none');
+  assert.deepEqual(missingPins(list, lock => lock === 'release/a.lock'), [], 'a pin that exists is left to the hand-run take-up');
+  assert.deepEqual(missingPins('', () => false), [], 'no release/dependencies.json');
+  assert.deepEqual(missingPins('{', () => false), [], 'an unreadable list is the release check\'s to fail');
 });

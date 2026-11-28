@@ -20,6 +20,10 @@ prints what the merge would change, and the merge changes it.
   (pull_request)`, `default` included.
 - A repository the list doesn't name carries no `ci-` or setting topics.
 - Any other topic, one set by hand, is left as it is.
+- A `CI_SUITES_REF` naming a pipeline-templates branch that no longer exists is removed, so
+  the repository's suites come from `main` again.
+- A release download that keeps only its newest file (`latest`) and has no lock yet gets its
+  first pin: Fleet starts the repository's `release/dependencies.yml`.
 
 An entry is `{"suites": [...], "topics": [...]}`. `config.mjs` validates it; an unknown field
 or topic fails. An entry also names what applies the repository where it runs, when something
@@ -54,7 +58,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 | `release-module` | A Go library, or a data repository its services load (avatar-pack): a merge that changes the code takes the next tag and publishes it with its source, building nothing; each fleet repository whose `go.mod` requires it gets a take-up (`go/dependencies.yml`) |
 | `release-go`, `release-rust`, `release-npm`, `release-python`, `release-dotnet`, `release-cmake`, `release-powershell` | The toolchains a release builds |
 | `rust-build-windows-amd64`, `rust-build-windows-arm64`, `rust-build-linux-amd64`, `rust-build-linux-arm64`, `rust-build-gba` | The Rust release targets (`gba` is a Game Boy Advance ROM); with none, Linux x86_64 |
-| `version-from-manifest` | The version series comes from the root manifest's version, or a fork's `VERSION` file |
+| `version-from-manifest` | The version series comes from the root manifest's version, or a fork's `VERSION` file; for a release that builds nothing, from its pinned download's ([What a release downloads](#what-a-release-downloads)) |
 | `version-four-part` | Versions take a fourth part, `.0` |
 | `home-sync` | A release starts home-sync on every PC |
 | `release-external` | The repository's own `.forgejo/workflows/build.yml` builds a release part: the release dispatches it with the tag it reserved, and publishes the files that build uploads (`release/complete-external.mjs`). On a pull request that changes what the release reads, it builds the part too, stamped with the tag its merge would take, and keeps the files ([below](#a-release-external-part-on-a-pull-request)), which the merge publishes instead of dispatching it |
@@ -264,8 +268,33 @@ publishes those files, with the log saying whose they are. Any other merge dispa
 What a release packs beside its build from elsewhere (shows' libmpv) is its repository's
 `release/dependencies.json` (`suites/layout.mjs`): a list of `{url, sha256 or lock,
 destination}`, each from Artifact Keeper or Forgejo; `extract` takes one file out of a
-downloaded archive, a 7z included on a Windows build. The release downloads each once, checks
-its SHA-256, and fails on a mismatch.
+downloaded archive, a 7z included (Windows' tar reads it, 7-Zip on Linux), and a `*` in its
+path stands for any one name there, such as an archive's one top folder named for its build.
+A lock file is exactly `<tag> <sha256>`, its tag filling the url's `{tag}`. The release
+downloads each once, checks its SHA-256, and fails on a mismatch.
+
+A release that builds nothing (no release toolchain and no `release-external`) is its
+downloads: they and its `release/assets/files/` are its one part, on Linux, signed and
+published like a build's.
+
+A source that keeps only its newest file under one name (mGBA's development build, which S3
+serves only as `mGBA-build-latest-win64.7z`) can't be pinned at its address, which moves. Its
+entry names that address as `latest`, with a `lock` and no `url`: the release reads the copy
+the lock pins from Artifact Keeper's hosted `snapshots` repository, at
+`<owner>/<repo>/<tag>/<file>`. `version`, a pattern with groups on one entry of that lock,
+names the copy: the groups joined by dots, as they read everywhere in the file that entry
+takes (`(\d+\.\d+)-(\d+)-[0-9a-f]{7,}` reads mGBA.exe's `0.11-9187-e6c1715` as
+`0.11.9187`), and the release checks its file still reads so; without one, the copy is named by
+the start of its SHA-256. With `version-from-manifest`, a release that builds nothing numbers
+on that version, `v0.11.9187.N`.
+
+A pin moves through the dependency take-up, `Suite release dependencies`, run from the
+Actions tab, and on a push that changes `release/dependencies.json`, which pins a `latest` entry
+it adds (`release/snapshots.mjs`): it downloads each `latest` file, and when it differs
+from the pin, copies it to its snapshot address (never replacing a copy already there) and
+proposes the lock that pins it as a take-up PR, whose merge releases it. Its job publishes with
+its own token, so the repository needs its line in nelsong6/artifact-keeper's
+`k8s/publishers.txt`: `snapshots <owner>/<repo> <Forgejo id>`.
 
 ## npm packages on Forgejo
 
