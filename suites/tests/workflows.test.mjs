@@ -155,13 +155,17 @@ test('every pin publisher and dependency PR writes with a write token',()=>{
   access('go/dependencies.yml',/^node _ci\/suites\/go\/dependencies\.mjs$/,'TOKEN');
   for(const suite of ['web-app','release'])access(`${suite}/dependencies.yml`,/^node _ci\/suites\/packages\.mjs take-up$/,'TOKEN');
 });
-test('a release dispatches its downstream workflows once: publish does it, or the dispatch job after home-sync publishes',()=>{
+// A PC's failed install once held back auth's image for three releases, since the deploy
+// waited on home-sync (PIPT-64): publishing alone starts the deploy, the downstream
+// workflows and the PCs.
+test('a release publishes and dispatches once, and only the PCs wait on publishing',()=>{
   const jobs=YAML.parse(fs.readFileSync(path.join(suites,'release/ci.yml'),'utf8')).jobs;
-  assert.match(jobs.publish.if,/home-sync != 'true'/);
+  assert.equal(jobs.publish.if,"needs.finalize.outputs.ready == 'true'");
   assert.ok(jobs.publish.steps.some(step=>step.run==='node _ci/suites/release.mjs publish'));
-  assert.match(jobs.dispatch.if,/home-sync == 'true'/);
+  assert.equal(jobs.dispatch,undefined);
+  assert.deepEqual(jobs['home-sync'].needs,['finalize','publish']);
+  for(const [name,job] of Object.entries(jobs))if(name!=='home-sync')assert.ok(![job.needs].flat().includes('home-sync'),name);
 });
-
 test("a PR's image check stamps the tag its merge would take and keeps the image for that merge to publish",()=>{
   for(const [suite,kind] of [['web-app','web'],['cluster-service','cluster']]) {
     const jobs=YAML.parse(fs.readFileSync(path.join(suites,suite,'ci.yml'),'utf8')).jobs;

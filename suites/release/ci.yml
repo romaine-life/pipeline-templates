@@ -403,8 +403,11 @@ jobs:
       tag: ${{ steps.complete.outputs.tag }}
       image: ${{ steps.complete.outputs.image }}
     enable-openid-connect: true
+  # The PCs take a release once it is published, and a PC that fails it fails the run
+  # (AHT-183); nothing else waits on them, so the image deploys and downstream
+  # workflows start whatever a PC does (PIPT-64).
   home-sync:
-    needs: finalize
+    needs: [finalize, publish]
     if: needs.finalize.outputs.ready == 'true' && needs.finalize.outputs.home-sync == 'true'
     uses: romaine-life/pipeline-templates/.forgejo/workflows/home-sync.yml@main
     secrets: inherit
@@ -413,7 +416,7 @@ jobs:
   publish:
     enable-openid-connect: true
     needs: [scope, finalize]
-    if: needs.finalize.outputs.ready == 'true' && needs.finalize.outputs.home-sync != 'true'
+    if: needs.finalize.outputs.ready == 'true'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
@@ -437,35 +440,6 @@ jobs:
       env:
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
         VERSION: ${{ needs.finalize.outputs.tag }}
-        DISPATCH_TOKEN: ${{ steps.forgejo-write.outputs.token }}
-  dispatch:
-    enable-openid-connect: true
-    needs:
-    - scope
-    - finalize
-    - home-sync
-    if: needs.scope.outputs.has-dispatch == 'true' && needs.finalize.outputs.ready == 'true' && needs.finalize.outputs.home-sync == 'true'
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        persist-credentials: false
-        ref: ${{ inputs.source-sha || github.sha }}
-    - uses: actions/checkout@v4
-      with:
-        repository: romaine-life/pipeline-templates
-        ref: ${{ needs.scope.outputs.suite-sha }}
-        path: _ci
-        persist-credentials: false
-    - uses: ./_ci/actions/suite
-      with:
-        token: ${{ github.token }}
-    - id: forgejo-write
-      uses: ./_ci/actions/forgejo-token
-      with:
-        access: write
-    - run: node _ci/suites/release.mjs dispatch
-      env:
         DISPATCH_TOKEN: ${{ steps.forgejo-write.outputs.token }}
   check-build:
     enable-openid-connect: true
@@ -602,10 +576,8 @@ jobs:
     needs:
     - scope
     - finalize
-    - home-sync
     - publish
-    if: always() && needs.finalize.outputs.ready == 'true' && needs.finalize.outputs.image != '' && (needs.home-sync.result == 'success' || needs.publish.result
-      == 'success')
+    if: needs.finalize.outputs.ready == 'true' && needs.finalize.outputs.image != ''
     runs-on: ubuntu-latest
     enable-openid-connect: true
     steps:
