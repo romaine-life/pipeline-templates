@@ -19,6 +19,9 @@ const artifactKeeper = 'https://artifacts.home.romaine.life';
 // one `version` download's lock pins, 0.11.9187 giving v0.11.9187.N.
 export function pinnedSeries(cfg) {
   const release = cfg.release || {};
+  // Only a release does: a cluster service numbering its image on its VERSION (nelsong6/forgejo)
+  // builds that image, and takes no release suite.
+  if (cfg.suites && !cfg.suites.includes('release')) return null;
   if (!release.fromManifest || release.toolchains?.length || release.external?.length || release.module) return null;
   const pinned = (release.dependencies || []).filter(item => item.version);
   if (pinned.length !== 1) throw new Error('version-from-manifest: a release that builds nothing numbers on the one download whose lock pins its version (a version pattern in release/dependencies.json)');

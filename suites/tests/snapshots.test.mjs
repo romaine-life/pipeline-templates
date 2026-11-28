@@ -61,6 +61,7 @@ test('a release that builds nothing numbers on its pinned version, with version-
   assert.equal(pinnedSeries({release}),'v0.11.9187');
   assert.equal(pinnedSeries({release:{dependencies:entries}}),null,'without version-from-manifest it numbers on its tags');
   assert.equal(pinnedSeries({release:{...release,toolchains:['go']}}),null,'a build numbers on its manifest');
+  assert.equal(pinnedSeries({suites:['cluster-service'],release:{fromManifest:true}}),null,'a cluster service with no release numbers its image on its VERSION');
   assert.throws(()=>pinnedSeries({release:{fromManifest:true,dependencies:[entries[1]]}}),/the one download whose lock pins its version/);
 }));
 
