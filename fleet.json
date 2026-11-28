@@ -282,11 +282,6 @@
         "cluster-image"
       ]
     },
-    "nelsong6/travel": {
-      "suites": [
-        "docs"
-      ]
-    },
     "nelsong6/tuner": {
       "suites": [
         "release",
@@ -305,12 +300,6 @@
       ],
       "topics": [
         "release-source"
-      ]
-    },
-    "nelsong6/vacations": {
-      "suites": [
-        "docs",
-        "python"
       ]
     },
     "romaine-life/agalmata": {
@@ -840,6 +829,16 @@
       "topics": [
         "release-go",
         "release-tofu-provider"
+      ]
+    },
+    "romaine-life/travel": {
+      "suites": [
+        "cluster-service",
+        "docs",
+        "web-app"
+      ],
+      "topics": [
+        "web-image"
       ]
     },
     "romaine-life/tuimail": {
