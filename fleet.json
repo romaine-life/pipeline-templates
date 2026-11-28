@@ -192,6 +192,14 @@
       ],
       "nas": true
     },
+    "nelsong6/phone-helper": {
+      "suites": [
+        "release"
+      ],
+      "topics": [
+        "release-external"
+      ]
+    },
     "nelsong6/session-index": {
       "suites": [
         "cluster-service",
