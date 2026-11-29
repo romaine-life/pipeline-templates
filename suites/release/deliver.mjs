@@ -92,12 +92,21 @@ export async function deliverRelease({repository, tag, server, env = process.env
   async function mint(purpose) {
     const key = path.join(fs.mkdtempSync(path.join(work, `${purpose}-`)), 'key');
     await run('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key]);
+    const token = await jobToken();
     const response = await fetch(`${auth}/api/auth/exchange/ssh-cert/forgejo`, {
-      method: 'POST', headers: {Authorization: `Bearer ${await jobToken()}`, 'Content-Type': 'application/json'},
+      method: 'POST', headers: {Authorization: `Bearer ${token}`, 'Content-Type': 'application/json'},
       body: JSON.stringify({public_key: fs.readFileSync(`${key}.pub`, 'utf8').trim(), purpose}),
       signal: AbortSignal.timeout(30000)});
     const answer = await response.json().catch(() => ({}));
-    // auth's refusal says why (reason) and never repeats the token.
+    // auth's refusal says why (reason) and never repeats the token. What the token says of
+    // this job (the claims auth's rules read, not secret) goes beside it, so a refused job
+    // shows what a rule must name.
+    if (!response.ok) {
+      try {
+        const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+        console.log(`this job's token names: ${JSON.stringify(Object.fromEntries(['repository', 'ref', 'workflow', 'workflow_ref', 'event_name'].map(k => [k, claims[k]])))}`);
+      } catch {}
+    }
     if (!response.ok) throw new Error(`SSH certificate for ${purpose}: auth answered HTTP ${response.status} ${answer.reason ?? ''}: ${answer.error ?? 'no reason given'}`);
     if (typeof answer.certificate !== 'string' || !Number.isFinite(answer.valid_before)) throw new Error(`SSH certificate for ${purpose}: auth's answer has no certificate`);
     fs.writeFileSync(`${key}-cert.pub`, `${answer.certificate.trim()}\n`, {mode: 0o600});

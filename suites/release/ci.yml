@@ -431,6 +431,11 @@ jobs:
     # Each PC's at-update run of the release, and the treadmill's wake.
     timeout-minutes: 30
     steps:
+    # The repository too: the suites' setup reads it (packages sign-in), as in publish.
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        ref: ${{ inputs.source-sha || github.sha }}
     - uses: actions/checkout@v4
       with:
         repository: romaine-life/pipeline-templates
