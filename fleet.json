@@ -11,8 +11,8 @@
         "release"
       ],
       "topics": [
+        "app",
         "cmake-test-windows",
-        "home-sync",
         "release-cmake",
         "version-from-manifest"
       ]
@@ -47,7 +47,7 @@
         "rust"
       ],
       "topics": [
-        "home-sync",
+        "app",
         "release-rust",
         "rust-build-windows-amd64",
         "rust-test-windows"
@@ -68,8 +68,8 @@
         "release"
       ],
       "topics": [
+        "app",
         "cluster-image",
-        "home-sync",
         "release-external",
         "version-from-manifest"
       ]
@@ -158,7 +158,7 @@
         "rust"
       ],
       "topics": [
-        "home-sync",
+        "app",
         "release-rust",
         "rust-build-windows-amd64",
         "rust-test-windows"
@@ -257,7 +257,7 @@
         "rust"
       ],
       "topics": [
-        "home-sync",
+        "app",
         "release-rust",
         "rust-build-windows-amd64",
         "rust-test-linux",
@@ -271,8 +271,8 @@
         "rust"
       ],
       "topics": [
+        "app",
         "cluster-image",
-        "home-sync",
         "release-rust",
         "rust-build-linux-amd64",
         "rust-build-windows-amd64",
@@ -296,7 +296,7 @@
         "rust"
       ],
       "topics": [
-        "home-sync",
+        "app",
         "release-rust",
         "rust-build-windows-amd64",
         "rust-test-windows"
@@ -331,7 +331,7 @@
         "release"
       ],
       "topics": [
-        "home-sync",
+        "app",
         "release-powershell",
         "windows-powershell"
       ]
@@ -342,7 +342,7 @@
         "release"
       ],
       "topics": [
-        "home-sync",
+        "app",
         "release-go"
       ]
     },
@@ -352,8 +352,8 @@
         "release"
       ],
       "topics": [
+        "app",
         "go-test-windows",
-        "home-sync",
         "release-go"
       ]
     },
@@ -372,7 +372,7 @@
         "rust"
       ],
       "topics": [
-        "home-sync",
+        "app",
         "release-rust",
         "rust-build-windows-amd64",
         "rust-test-linux",
@@ -398,9 +398,9 @@
         "web-app"
       ],
       "topics": [
+        "app",
         "go-test-linux",
         "go-test-windows",
-        "home-sync",
         "release-go",
         "web-image"
       ]
@@ -483,9 +483,9 @@
         "release"
       ],
       "topics": [
+        "app",
         "go-test-linux",
         "go-test-windows",
-        "home-sync",
         "release-go"
       ]
     },
@@ -537,8 +537,8 @@
         "rust"
       ],
       "topics": [
+        "app",
         "go-test-windows",
-        "home-sync",
         "release-go",
         "release-rust",
         "rust-build-windows-amd64",
@@ -551,8 +551,8 @@
         "release"
       ],
       "topics": [
+        "app",
         "go-test-windows",
-        "home-sync",
         "release-go"
       ]
     },
@@ -562,9 +562,9 @@
         "release"
       ],
       "topics": [
+        "app",
         "go-test-linux",
         "go-test-windows",
-        "home-sync",
         "release-go"
       ]
     },
@@ -574,8 +574,8 @@
         "release"
       ],
       "topics": [
+        "app",
         "go-test-windows",
-        "home-sync",
         "release-go"
       ]
     },
@@ -650,7 +650,7 @@
         "release"
       ],
       "topics": [
-        "home-sync",
+        "app",
         "version-from-manifest"
       ]
     },
@@ -684,8 +684,8 @@
         "release"
       ],
       "topics": [
+        "app",
         "go-test-windows",
-        "home-sync",
         "release-go"
       ]
     },
@@ -715,7 +715,7 @@
         "release"
       ],
       "topics": [
-        "home-sync",
+        "app",
         "release-rust",
         "rust-build-gba"
       ]
@@ -726,8 +726,8 @@
         "release"
       ],
       "topics": [
+        "app",
         "go-test-windows",
-        "home-sync",
         "release-go"
       ]
     },
@@ -766,7 +766,7 @@
         "rust"
       ],
       "topics": [
-        "home-sync",
+        "app",
         "release-rust",
         "rust-build-windows-amd64",
         "rust-test-windows"
@@ -784,10 +784,10 @@
         "release"
       ],
       "topics": [
+        "app",
         "dotnet-test-windows",
         "go-test-linux",
         "go-test-windows",
-        "home-sync",
         "release-dotnet",
         "release-go"
       ]
@@ -813,7 +813,7 @@
         "rust"
       ],
       "topics": [
-        "home-sync",
+        "app",
         "release-rust",
         "rust-build-windows-amd64",
         "rust-test-windows"
@@ -867,8 +867,8 @@
         "rust"
       ],
       "topics": [
+        "app",
         "cluster-image",
-        "home-sync",
         "release-rust",
         "rust-audit",
         "rust-build-linux-amd64",
