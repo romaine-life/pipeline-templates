@@ -310,13 +310,10 @@
     "romaine-life/ambience": {
       "suites": [
         "go",
-        "release",
         "tofu",
         "web-app"
       ],
       "topics": [
-        "home-sync",
-        "release-go",
         "web-image"
       ]
     },
