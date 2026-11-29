@@ -3,7 +3,10 @@
 Every home repository's CI comes from here. Our Forgejo build (nelsong6/forgejo, patch
 0010) runs, for a repository with `ci-<suite>` topics, the workflows in `suites/<suite>/`
 of this repository at `main` (or at the branch its `CI_SUITES_REF` Actions variable names),
-always with `default` beside them. A repository keeps no CI files of its own except a
+always with `default` beside them. A run's first job checks this repository out and every later job
+checks out that same commit, which an external release part's build is sent too: nothing merged here
+after a run starts reaches it (PIPT-69). No suite calls a workflow or names an action here by
+`@main`, which Forgejo would read from main when the job starts. A repository keeps no CI files of its own except a
 job no suite covers.
 
 ## The fleet list
@@ -431,7 +434,7 @@ it (`tofu/providers.mjs`). A new provider or version is a change to `providers.t
    tools, OpenTofu providers).
 4. No job holds a runner while it waits on something else; test services start on the
    job's own Docker network and are ready on Docker's health events. The one exception
-   is a release's delivery to the home PCs (`home-sync.yml`, or the release suite's
+   is a release's delivery to the home PCs (the release suite's `pcs` job and `home-sync.yml`, or its
    `deliver` job for a repository with the `app` topic, AHT-183), whose job is to
    wait for each PC's result: its step says so on a line of its own, `// waits: <why>`,
    which the rules check accepts in place of the loop it would otherwise refuse.

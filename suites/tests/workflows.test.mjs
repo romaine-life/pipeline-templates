@@ -165,14 +165,45 @@ test('a release publishes and dispatches once, and only the PCs wait on publishi
   assert.equal(jobs.dispatch,undefined);
   // home-sync for a repository with that topic, deliver (at-update, AHT-231) for one with app:
   // the same place in the release, each on its own flag, with nothing waiting on either.
-  for(const [pcs,flag] of [['home-sync','home-sync'],['deliver','app']]) {
+  for(const [pcs,flag] of [['pcs','home-sync'],['deliver','app']]) {
     assert.deepEqual(jobs[pcs].needs.filter(need=>need!=='scope'),['finalize','publish']);
     assert.equal(jobs[pcs].if,`needs.finalize.outputs.ready == 'true' && needs.finalize.outputs.${flag} == 'true'`);
     assert.equal(jobs.finalize.outputs[flag],`\${{ steps.complete.outputs.${flag} }}`);
-    for(const [name,job] of Object.entries(jobs))assert.ok(name==='deliver-prune' || ![job.needs].flat().includes(pcs),name);
+    for(const [name,job] of Object.entries(jobs))assert.ok(name===`${pcs}-prune` || ![job.needs].flat().includes(pcs),name);
   }
-  assert.equal(jobs['home-sync'].uses,'romaine-life/pipeline-templates/.forgejo/workflows/home-sync.yml@main');
-  assert.deepEqual(jobs['home-sync'].with,{'release-tag':'${{ needs.finalize.outputs.tag }}'});
+});
+// A called workflow, or an action named by @main, is read from main when its job starts, so
+// a change merged during a release reached it: at-tmux's release published, then failed on
+// every PC, its delivery workflow deleted mid-run (PIPT-69). Every job after a suite's first
+// runs the pipeline-templates commit that job checked out.
+test('a started run reads pipeline-templates at one commit throughout',()=>{
+  for(const suite of fs.readdirSync(suites,{withFileTypes:true}).filter(d=>d.isDirectory() && d.name!=='node_modules'))
+    for(const file of fs.readdirSync(path.join(suites,suite.name)).filter(f=>f.endsWith('.yml'))) {
+      const where=`${suite.name}/${file}`,jobs=Object.entries(YAML.parse(fs.readFileSync(path.join(suites,suite.name,file),'utf8')).jobs);
+      for(const [index,[name,job]] of jobs.entries()) {
+        assert.equal(job.uses,undefined,`${where} ${name} calls a workflow`);
+        for(const step of job.steps ?? []) {
+          assert.ok(!String(step.uses ?? '').startsWith('romaine-life/pipeline-templates/'),`${where} ${name}: ${step.uses}`);
+          if(step.with?.repository!=='romaine-life/pipeline-templates')continue;
+          if(index===0)assert.equal(step.with.ref,"${{ vars.CI_SUITES_REF || 'main' }}",`${where} ${name}`);
+          else assert.equal(step.with.ref,'${{ needs.scope.outputs.suite-sha }}',`${where} ${name}`);
+        }
+      }
+    }
+});
+test("the PCs' home-sync delivery is the suite's own job, at the commit every job runs",()=>{
+  const jobs=YAML.parse(fs.readFileSync(path.join(suites,'release/ci.yml'),'utf8')).jobs,job=jobs.pcs;
+  const homeSync=YAML.parse(fs.readFileSync(path.join(suites,'..','.forgejo','workflows','home-sync.yml'),'utf8')).jobs.pcs;
+  for(const key of ['runs-on','container','timeout-minutes','concurrency'])assert.deepEqual(job[key],homeSync[key],key);
+  assert.ok(job.needs.includes('scope'));
+  assert.equal(job.steps.at(-1).run,'node _ci/suites/release/home-sync.mjs');
+  assert.deepEqual(job.steps.at(-1).env,{TOKEN:'${{ secrets.GITHUB_TOKEN }}',TAG:'${{ needs.finalize.outputs.tag }}'});
+  // home-sync.yml's other callers run the same script.
+  assert.equal(homeSync.steps.at(-1).run,'node _ci/suites/release/home-sync.mjs');
+  const prune=jobs['pcs-prune'];
+  assert.deepEqual(prune.needs,['scope','pcs']);
+  assert.equal(prune.steps.at(-1).uses,'./_ci/actions/prune-releases');
+  assert.deepEqual(prune.steps.at(-1).with,{token:'${{ secrets.GITHUB_TOKEN }}'});
 });
 // Forgejo gives a called workflow's job no identity token, whatever either side asks for
 // (at-update's run 180: "the job needs enable-openid-connect: true for its SSH certificate"),
@@ -200,10 +231,11 @@ test("an app's delivery is the suite's own job, with the job identity its certif
   assert.equal(prune.steps.at(-1).uses,'./_ci/actions/prune-releases');
   assert.deepEqual(prune.steps.at(-1).with,{token:'${{ secrets.GITHUB_TOKEN }}'});
 });
-// Two jobs of one name write one commit status, which broke release reports (SES-318):
-// strip-owner follows home-sync.yml's job by its name, pcs (agent-tools pr/pcs.go), and the
-// app's delivery by its own, deliver. Nothing calls a deliver workflow any more.
-test('only home-sync.yml has a job named pcs',()=>{
+// Two jobs of one name in one run write one commit status, which broke release reports
+// (SES-318): strip-owner follows the home-sync delivery by its name, pcs (agent-tools
+// pr/pcs.go), and the app's delivery by its own, deliver. Nothing calls a deliver workflow
+// any more, and the release suite calls no home-sync.yml, so its pcs is its run's only one.
+test('only home-sync.yml and the release suite have a job named pcs',()=>{
   const workflows=path.join(suites,'..','.forgejo','workflows');
   assert.ok(!fs.existsSync(path.join(workflows,'deliver.yml')));
   const files=[...fs.readdirSync(workflows).map(file=>path.join(workflows,file)),
@@ -214,7 +246,7 @@ test('only home-sync.yml has a job named pcs',()=>{
     assert.doesNotMatch(text,/workflows\/deliver\.yml/,file);
     for(const [name,job] of Object.entries(YAML.parse(text).jobs || {}))if(name==='pcs' || job.name==='pcs')named.push(path.basename(file));
   }
-  assert.deepEqual(named,['home-sync.yml']);
+  assert.deepEqual(named.sort(),['ci.yml','home-sync.yml']);
 });
 test("a PR's image check stamps the tag its merge would take and keeps the image for that merge to publish",()=>{
   for(const [suite,kind] of [['web-app','web'],['cluster-service','cluster']]) {

@@ -79,144 +79,28 @@ jobs:
           if (result.status !== 0) throw new Error(`NAS checkout failed: SSH exit ${result.status}`);
           JS
 
+      # The script the release suite's own pcs job runs (PIPT-69): it publishes the draft, if
+      # there is one, then delivers to every PC and waits for each result. A called workflow is
+      # read from main when its job starts, so this reads the script from main too.
+      - uses: actions/checkout@v4
+        with:
+          repository: romaine-life/pipeline-templates
+          ref: main
+          path: _ci
+          persist-credentials: false
       # Another repository's draft (a dispatch here) takes this job's short-lived write token.
       - id: forgejo-write
         if: inputs.release-tag && inputs.target-repository
         uses: romaine-life/pipeline-templates/actions/forgejo-token@main
         with:
           access: write
-      - name: Publish the complete draft
-        if: inputs.release-tag
+      - name: Publish the draft, then deliver to every PC and wait for each result
         env:
           TOKEN: ${{ inputs.target-repository && steps.forgejo-write.outputs.token || secrets.GITHUB_TOKEN }}
-          API: ${{ github.server_url }}/api/v1/repos/${{ inputs.target-repository || github.repository }}
+          RELEASE_REPOSITORY: ${{ inputs.target-repository || github.repository }}
           TAG: ${{ inputs.release-tag }}
-        run: |
-          node <<'JS'
-          (async () => {
-            const {API, TAG, TOKEN} = process.env;
-            if (!/^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(TAG)) throw new Error('invalid release tag');
-            if (!TOKEN) throw new Error('missing repository release token');
-            const headers = {Authorization: `token ${TOKEN}`, 'Content-Type': 'application/json'};
-            const response = await fetch(`${API}/releases/tags/${encodeURIComponent(TAG)}`, {headers, signal: AbortSignal.timeout(30000)});
-            if (!response.ok) throw new Error(`release lookup: HTTP ${response.status}`);
-            const release = await response.json();
-            if (release.prerelease || !release.assets?.length) throw new Error('release must have its complete stable assets');
-            if (release.draft) {
-              const publish = await fetch(`${API}/releases/${release.id}`, {
-                method: 'PATCH', headers, body: JSON.stringify({draft: false}), signal: AbortSignal.timeout(30000)
-              });
-              if (!publish.ok) throw new Error(`publish release: HTTP ${publish.status}`);
-              console.log(`Published ${TAG} at ${new Date().toISOString()}`);
-            } else {
-              console.log(`${TAG} is already published`);
-            }
-          })().catch(error => { console.error(error.message); process.exitCode = 1; });
-          JS
-
-      - name: Deliver to every PC and wait for each result
-        # machine/state.json's sshUser and wakeMac in shell-config-profile-home.
-        # Update this inventory when a PC changes. A PC with a `host` is reached at that
-        # address, its Tailscale one: the laptop, wherever it is, through the runner's
-        # tailnet node (nelsong6/forgejo, release-runner). Its host key is still checked
-        # under its name.
-        env:
-          MACHINES: >-
-            [{"name":"nelsonpc","user":"nelson"},
-             {"name":"upstairspc","user":"upstairspc"},
-             {"name":"treadmill","user":"nelsontreadmill","mac":"E8:FF:1E:D8:9B:FB"},
-             {"name":"nelsonlaptop","user":"nelsonlaptopuser","host":"100.100.110.91"}]
-          CHECKED_OUT: ${{ github.server_url }}/romaine-life/pipeline-templates/raw/branch/main/home-sync/checked-out.json
-        run: |
-          node <<'JS'
-          // The release delivers to each PC itself and is complete only when every PC has
-          // taken it (AHT-183). A PC's forced command is its home-sync run (--task-run): it
-          // prints the run's progress and its exit code is that PC's result. A PC that
-          // doesn't answer fails the release, unless home-sync/checked-out.json lists it as
-          // away; a checked-out PC that answers still takes the release. The treadmill,
-          // asleep, is woken and tried again until it answers.
-          // waits: each PC's home-sync run, and a woken PC coming up (AHT-183).
-          //
-          // Each PC is told when the release asked ("since <time>", now, after the publish
-          // step): a run there that started later already has the release, so the PC
-          // reports that run (the one the treadmill's wake starts) rather than a second.
-          const {spawn} = require('node:child_process');
-          const fs = require('node:fs');
-          const {setTimeout: pause} = require('node:timers/promises');
-          const key = '/certs/client/home-sync/id_ed25519';
-          const hosts = '/certs/client/home-sync/known_hosts';
-          const wakeTries = 12, wakeGap = 15000;
-          const since = `since ${new Date().toISOString()}`;
-          function ssh(name, destination, command, alias) {
-            return new Promise((resolve, reject) => {
-              // sshd forces the one authorized command, which reads any command given as
-              // SSH_ORIGINAL_COMMAND. Keepalives end
-              // the wait within a minute if a PC drops off mid-run.
-              const child = spawn('ssh', ['-T', '-i', key, '-o', 'IdentitiesOnly=yes',
-                '-o', 'BatchMode=yes', '-o', `UserKnownHostsFile=${hosts}`,
-                '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10',
-                '-o', 'ConnectionAttempts=1', '-o', 'ServerAliveInterval=15',
-                '-o', 'ServerAliveCountMax=4', ...(alias ? ['-o', `HostKeyAlias=${alias}`] : []),
-                destination, ...(command ? [command] : [])]);
-              let output = '', partial = '';
-              const print = text => {
-                output += text;
-                const lines = (partial + text).split(/\r?\n/);
-                partial = lines.pop();
-                for (const line of lines) if (line.trim()) console.log(`${name}: ${line}`);
-              };
-              child.stdout.on('data', print);
-              child.stderr.on('data', print);
-              child.on('error', reject);
-              child.on('close', code => {
-                if (partial.trim()) console.log(`${name}: ${partial}`);
-                if (code === 0) return resolve();
-                const error = new Error(`${name}: SSH exit ${code}`);
-                error.unreachable = code === 255 && /timed out|No route to host|Could not resolve hostname|Network is unreachable/.test(output);
-                reject(error);
-              });
-            });
-          }
-          async function deliver(pc, away) {
-            try {
-              return await ssh(pc.name, `${pc.user}@${pc.host ?? pc.name}`, since, pc.host && pc.name);
-            } catch (error) {
-              // A refused key or a failed run is a real failure; only silence is absence.
-              if (!error.unreachable) throw error;
-              if (away.includes(pc.name)) {
-                console.log(`${pc.name}: checked out and not reachable, so it takes the release when it next runs home-sync`);
-                return;
-              }
-              if (!pc.mac) throw new Error(`${pc.name}: not reachable, and it isn't checked out (home-sync/checked-out.json)`);
-            }
-            // Docker's bridge drops LAN broadcasts; the NAS key entry forces only
-            // sudo /usr/syno/sbin/synonet --wake E8:FF:1E:D8:9B:FB eth0.
-            await ssh(`${pc.name} wake ${pc.mac}`, 'Nelson@nas');
-            console.log(`${pc.name}: asleep, so it was sent a wake packet`);
-            for (let tries = 1; ; tries++) {
-              await pause(wakeGap);
-              try {
-                return await ssh(pc.name, `${pc.user}@${pc.host ?? pc.name}`, since, pc.host && pc.name);
-              } catch (error) {
-                if (!error.unreachable) throw error;
-                if (tries === wakeTries) throw new Error(`${pc.name}: still not reachable ${wakeTries * wakeGap / 60000} minutes after its wake packet`);
-              }
-            }
-          }
-          (async () => {
-            fs.accessSync(key, fs.constants.R_OK);
-            fs.accessSync(hosts, fs.constants.R_OK);
-            const pcs = JSON.parse(process.env.MACHINES);
-            const response = await fetch(process.env.CHECKED_OUT, {signal: AbortSignal.timeout(30000)});
-            if (!response.ok) throw new Error(`checked-out PCs: HTTP ${response.status}`);
-            const away = await response.json();
-            for (const name of away) if (!pcs.some(pc => pc.name === name)) throw new Error(`checked-out.json names ${name}, which isn't a home PC`);
-            const results = await Promise.allSettled(pcs.map(pc => deliver(pc, away)));
-            for (const result of results) if (result.status === 'rejected') {
-              console.error(result.reason.message); process.exitCode = 1;
-            }
-          })().catch(error => { console.error(error.message); process.exitCode = 1; });
-          JS
+        # waits: each PC's home-sync run, and a woken PC coming up (AHT-183).
+        run: node _ci/suites/release/home-sync.mjs
 
   # A job of its own, after the release is published: a cleanup that fails shows as this
   # run's failure without holding back the PCs' update.

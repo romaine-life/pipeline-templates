@@ -125,7 +125,7 @@ naming a commit for another reason carries `version-check: <why>`.
 
 Every release keeps its notes and tag, but only a repo's newest 10 published releases,
 and its newest stable one, keep their files: `romaine-life/pipeline-templates/actions/prune-releases@main`
-deletes the rest. `home-sync.yml` and the release suite's app delivery (`deliver-prune`) each run it in their own job after
+deletes the rest. `home-sync.yml` and the release suite's PC deliveries (`pcs-prune`, `deliver-prune`) each run it in their own job after
 publishing a release, so a repo released through either needs nothing more. Any other repo whose CI publishes release files
 runs it as the last step of its release job, after the release is published:
 
@@ -149,7 +149,7 @@ shared suites, including joined releases across toolchains.
 
 The release suite's `deliver` job delivers one app's release through at-update (AHT-231),
 for a repository with the `app` topic, where a repository with the `home-sync` topic gets
-the `home-sync` job below: after the release is published, and with nothing else waiting on
+the `pcs` job below: after the release is published, and with nothing else waiting on
 it. A repository has one topic or the other, and the fleet list refuses an entry with both.
 romaine-life/at-update is the first with `app`; every other repository still delivers
 through home-sync.
@@ -157,7 +157,7 @@ through home-sync.
 The job is one of the suite's own (`suites/release/ci.yml`), running
 `suites/release/deliver.mjs`, not a reusable workflow: Forgejo gives a called workflow's job
 no identity token, whatever either side asks for, and the certificate below comes from that
-token. Its commit status is "Suite release / deliver"; only home-sync.yml's job is named
+token. Its commit status is "Suite release / deliver"; only the home-sync delivery is named
 `pcs` (SES-318).
 
 deliver.mjs publishes the complete draft, then sends every PC
@@ -165,15 +165,18 @@ deliver.mjs publishes the complete draft, then sends every PC
 the job prints each PC's run under its name, and a run that fails fails the release. It
 stores no SSH key: the job makes one and auth signs it a ten-minute certificate from the
 job's own token, whose one command on a PC is `at-update --task-run`. Which PCs it reaches
-(the script's inventory, the same as home-sync.yml's), `home-sync/checked-out.json` and the
+(the script's inventory, which `home-sync.mjs` reads too), `home-sync/checked-out.json` and the
 treadmill's wake are as described below; host keys are checked against
 `home-sync/known_hosts`, read from main. A job after it, `deliver-prune`, prunes the
 repository's old release files.
 
 ## Home sync
 
-The reusable `.forgejo/workflows/home-sync.yml` publishes a release's draft, then delivers
-it to every home PC and waits for each result (AHT-183). Each PC's forced SSH command is its
+`suites/release/home-sync.mjs` publishes a release's draft, then delivers it to every home PC
+and waits for each result (AHT-183). The release suite runs it as its own `pcs` job, from the
+pipeline-templates commit the release's first job checked out, so a change merged during a
+release never reaches it (PIPT-69); the reusable `.forgejo/workflows/home-sync.yml` runs it
+from main for its other callers (a configuration merge, a draft's recovery). Each PC's forced SSH command is its
 home-sync run (at-home-tools' `home-sync --task-run`): the job prints that run's progress
 under the PC's name, and a run that fails fails the release. A PC that doesn't answer fails
 the release too, unless `home-sync/checked-out.json` lists it as away; a checked-out PC that

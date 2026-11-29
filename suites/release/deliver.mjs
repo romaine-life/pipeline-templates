@@ -24,8 +24,8 @@ import {fileURLToPath} from 'node:url';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {requirePublish} from '../lib.mjs';
 
-// machine/state.json's sshUser and wakeMac in shell-config-profile-home, as home-sync.yml's
-// inventory has them: update both when a PC changes. A PC with a `host` is reached at that
+// machine/state.json's sshUser and wakeMac in shell-config-profile-home, the one inventory
+// home-sync.mjs delivers to as well: update it when a PC changes. A PC with a `host` is reached at that
 // address, its Tailscale one: the laptop, wherever it is, through the runner's tailnet node
 // (nelsong6/forgejo, release-runner). Its host key is still checked under its name.
 export const machines = [

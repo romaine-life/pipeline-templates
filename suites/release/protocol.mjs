@@ -1,12 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {api, hash, output, post, request, requirePublish} from '../lib.mjs';
+import {fileURLToPath} from 'node:url';
+import {api, capture, hash, output, post, request, requirePublish} from '../lib.mjs';
 import {metadataFiles} from './metadata.mjs';
 import {releasePlan} from './plan.mjs';
 
 const prefix='<!-- ci-release-v2\n';
 const tag=()=>{if (!/^[\w.+-]+$/.test(process.env.VERSION || '')) throw new Error('invalid reserved release tag');return process.env.VERSION;};
 const source=()=>process.env.SOURCE_SHA || process.env.GITHUB_SHA;
+// The pipeline-templates commit this job runs, which its scope job checked out: an external
+// part builds with the same scripts, never a later main (PIPT-69).
+const suiteSHA=()=>capture('git',['-C',path.dirname(fileURLToPath(import.meta.url)),'rev-parse','HEAD']).trim();
 const header=()=>`Joined release from ${source()}.`;
 const body=value=>`${header()}\n\n${prefix}${JSON.stringify(value)}\n-->`;
 const release=()=>request(`${api()}/releases/tags/${encodeURIComponent(tag())}`,{allow404:true});
@@ -69,7 +73,7 @@ export async function dispatchExternal(reused=[]) {
     const token=process.env.DISPATCH_TOKEN;
     if(!token)throw new Error('external release build needs its dispatch token');
     const remote=api(),repo=await request(remote,{token});
-    await post(`${remote}/actions/workflows/${encodeURIComponent(part.workflow)}/dispatches`,{ref:repo.default_branch,inputs:{release_tag:tag(),source_sha:source(),release_repository:process.env.GITHUB_REPOSITORY,part_id:part.id,callback_workflow:'release/ci.yml',suites_ref:process.env.SUITES_REF || 'main'}},{token});
+    await post(`${remote}/actions/workflows/${encodeURIComponent(part.workflow)}/dispatches`,{ref:repo.default_branch,inputs:{release_tag:tag(),source_sha:source(),release_repository:process.env.GITHUB_REPOSITORY,part_id:part.id,callback_workflow:'release/ci.yml',suites_ref:suiteSHA()}},{token});
     value.requests[part.id]=true;await save(rel,value);
   }
 }

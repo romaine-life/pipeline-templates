@@ -41,11 +41,7 @@ test('the draft is published only complete and stable, and its token never reach
   }
 });
 
-test("the inventory is home-sync.yml's", () => {
-  const yaml = fs.readFileSync(path.join(suites, '..', '.forgejo', 'workflows', 'home-sync.yml'), 'utf8').replaceAll('\r', '');
-  const inventory = yaml.match(/MACHINES: >-\n([\s\S]*?)\n\s+CHECKED_OUT:/);
-  assert.ok(inventory, 'test must read the real inventory');
-  assert.deepEqual(machines, JSON.parse(inventory[1]));
+test('checked-out.json names only home PCs', () => {
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(suites, '..', 'home-sync', 'checked-out.json'), 'utf8')).filter(name => !machines.some(pc => pc.name === name)), [], 'checked-out.json names only home PCs');
 });
 
