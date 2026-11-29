@@ -186,7 +186,9 @@ test("an app's delivery is the suite's own job, with the job identity its certif
   // The image home-sync.yml's job runs in, on the same runner.
   const homeSync=YAML.parse(fs.readFileSync(path.join(suites,'..','.forgejo','workflows','home-sync.yml'),'utf8')).jobs.pcs;
   assert.deepEqual(job.container,homeSync.container);
-  const checkout=job.steps[0],run=job.steps.at(-1);
+  // The repository first, which the suites' setup reads (packages sign-in), as in publish.
+  const repo=job.steps[0],checkout=job.steps[1],run=job.steps.at(-1);
+  assert.equal(repo.uses,'actions/checkout@v4');assert.equal(repo.with.repository,undefined);assert.equal(repo.with.ref,'${{ inputs.source-sha || github.sha }}');
   assert.equal(checkout.with.repository,'romaine-life/pipeline-templates');assert.equal(checkout.with.ref,'${{ needs.scope.outputs.suite-sha }}');assert.equal(checkout.with.path,'_ci');
   assert.ok(job.needs.includes('scope'));
   assert.equal(run.run,'node _ci/suites/release/deliver.mjs');
