@@ -38,6 +38,7 @@ test('service ownership survives partial startup and cleanup failure without pub
     const deps={read,execute,subscribe,probe:async()=>{probes++;}};
     const env=await startServices(services,deps);assert.equal(env.DATABASE_URL,'postgres://postgres@172.18.0.2:5432/postgres');
     assert.equal(probes,1);assert.equal(subscribed,false);
+    assert.deepEqual(calls[0],['pull','--quiet',services.postgres],'the image is pulled before the readiness deadline and its watch start');
     assert.equal(calls.some(args=>args.includes('-p') || args.includes('--publish')),false);
     await assert.rejects(startServices(services,deps),/already exists/);
     failRemove=true;assert.throws(()=>stopServices(deps),/cleanup failed/);assert.ok(fs.existsSync(stateFile()));

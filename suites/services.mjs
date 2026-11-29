@@ -120,13 +120,16 @@ export async function startServices(services=config().service || {},{read=captur
   if(!Object.keys(services).length)return {};
   const state={id:`ci-services-${randomUUID()}`,addresses:{},volumes:[]};
   fs.writeFileSync(stateFile(),JSON.stringify(state));
+  for(const [name,image]of Object.entries(services))if(!['postgres','manticore','greenmail'].includes(name) || !/@sha256:[0-9a-f]{64}$/.test(image))throw new Error('services require known names and digest-pinned images');
+  // The images are pulled before the readiness deadline starts, which is the containers' alone:
+  // a runner without them spent most of its three minutes pulling (pipeline-templates#269).
+  for(const image of new Set(Object.values(services)))execute('docker',['pull','--quiet',image]);
   const deadline=Date.now()+timeout;
   const remaining=()=>{const value=deadline-Date.now();if(value<=0)throw new Error('Service readiness deadline exceeded');return {timeout:value};};
   const monitor=await watchHealth(state.id,Object.keys(services),{subscribe,timeout});
   try {
   execute('docker',['network','create','--label',`${ownerLabel}=${state.id}`,state.id],remaining());
   for(const [name,image]of Object.entries(services)) {
-    if(!['postgres','manticore','greenmail'].includes(name) || !/@sha256:[0-9a-f]{64}$/.test(image))throw new Error('services require known names and digest-pinned images');
     // GreenMail has two accounts, as Postgres signs in postgres on trust: alice@example.com and
     // bob@example.com, password secret, each signing in with its whole address.
     const mail=['-Dgreenmail.setup.test.all','-Dgreenmail.hostname=0.0.0.0',`-Dgreenmail.users=${greenmailUsers.join(',')}`,'-Dgreenmail.users.login=email'];
