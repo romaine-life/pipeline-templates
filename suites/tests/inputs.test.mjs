@@ -41,6 +41,25 @@ test('a PowerShell release reads commands/ and its assets, so a tree write in at
   // Any other toolchain, or a part built elsewhere, reads the whole repository as before.
   for (const release of [{toolchains: ['go']}, {toolchains: ['powershell','go']}, {toolchains: ['powershell'], external: [{id: 'b', workflow: 'b.yml'}]}, {toolchains: ['powershell'], image: 'cluster'}, {}]) assert.equal(releaseOwn({release}), undefined, JSON.stringify(release));
 });
+// at-update reads an app's manifest at the release's tag, so a change to it alone must cut a
+// release: at (release-powershell, which reads only commands/) merged two with none.
+test("an app's manifest cuts a release whatever the toolchain reads", async () => {
+  const {found} = await import('../fingerprints.mjs');
+  const read = () => null;
+  for (const release of [{toolchains: ['powershell']}, {toolchains: ['go']}, {toolchains: ['rust']}, {toolchains: ['npm']}, {toolchains: ['dotnet']}, {toolchains: ['python']}, {toolchains: ['cmake']},
+    {toolchains: ['powershell'], external: [{id: 'b', workflow: 'b.yml'}]}, {toolchains: ['go'], image: 'cluster'}, {module: true}, {}]) {
+    const cfg = {release, cluster: {}};
+    assert.ok(relevant(['at-app.json'], 'release.build', await found('release.build', cfg, read), releaseOwn(cfg)), JSON.stringify(release));
+  }
+  // An image's release (a web app's, a cluster service's) reads it too, beside what its Dockerfile copies.
+  for (const job of ['web-app.image', 'cluster-service.image']) {
+    assert.ok(relevant(['at-app.json'], job, await found(job, {}, read)), job);
+    assert.equal(relevant(['src/at-app.json'], job, await found(job, {}, read)), false, job);
+  }
+  // Only the root's manifest, and nothing else of a PowerShell repository's tree.
+  const powershell = {release: {toolchains: ['powershell']}};
+  for (const file of ['trees/at-app.json', 'trees/a-menu.json']) assert.equal(relevant([file], 'release.build', await found('release.build', powershell, read), releaseOwn(powershell)), false, file);
+});
 test('the manifests check reads k8s/, where every render is', () => {
   for (const file of ['k8s/kustomization.yaml','k8s/values-unserved.yaml','k8s/templates/a.yaml']) assert.ok(relevant([file],'cluster-service.manifests'),file);
   assert.equal(relevant(['nas/other.ps1'],'cluster-service.manifests'),false);

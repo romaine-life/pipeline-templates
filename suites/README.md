@@ -61,7 +61,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 | `version-from-manifest` | The version series comes from the root manifest's version, or a fork's `VERSION` file; for a release that builds nothing, from its pinned download's ([What a release downloads](#what-a-release-downloads)) |
 | `version-four-part` | Versions take a fourth part, `.0` |
 | `home-sync` | A release starts home-sync on every PC |
-| `app` | The release is one app's: once published, at-update installs it on every home PC ([`deliver.yml`](../README.md#app-delivery), AHT-231). Instead of `home-sync`: a repository with both is refused |
+| `app` | The release is one app's: once published, at-update installs it on every home PC (the suite's [`deliver` job](../README.md#app-delivery), AHT-231). Instead of `home-sync`: a repository with both is refused |
 | `release-external` | The repository's own `.forgejo/workflows/build.yml` builds a release part: the release dispatches it with the tag it reserved, and publishes the files that build uploads (`release/complete-external.mjs`). On a pull request that changes what the release reads, it builds the part too, stamped with the tag its merge would take, and keeps the files ([below](#a-release-external-part-on-a-pull-request)), which the merge publishes instead of dispatching it |
 | `release-tofu-provider` | The repository, `terraform-provider-<type>`, is an OpenTofu provider: its release publishes it to Artifact Keeper ([OpenTofu providers](#opentofu-providers-on-artifact-keeper)) |
 
@@ -413,6 +413,9 @@ it (`tofu/providers.mjs`). A new provider or version is a change to `providers.t
    tests (`*_test.go`, `testdata/`, `tests/`, `test/`, `Tests/`, `benches/`, `*.test.*`,
    `*.spec.*`), `.gitignore` and `.forgejo/workflows/`, which can't change what it ships (a
    workflow an external release part builds with counts).
+   An app's manifest, the root's `at-app.json`, cuts a release whatever the release reads (a
+   PowerShell release reads only `commands/`, an image only its Dockerfile's inputs): at-update
+   reads the manifest at the release's tag.
    A web app's npm package in a folder of its own is tested when that folder changed, or the
    root's `.nvmrc` or `.node-version`, or what the package references outside it: a relative
    module its sources import (`import`, `export ... from`, `import()`, `require()`, `new
@@ -428,8 +431,8 @@ it (`tofu/providers.mjs`). A new provider or version is a change to `providers.t
    tools, OpenTofu providers).
 4. No job holds a runner while it waits on something else; test services start on the
    job's own Docker network and are ready on Docker's health events. The one exception
-   is a release's delivery to the home PCs (`home-sync.yml`, or `deliver.yml` for a
-   repository with the `app` topic, AHT-183), whose job is to
+   is a release's delivery to the home PCs (`home-sync.yml`, or the release suite's
+   `deliver` job for a repository with the `app` topic, AHT-183), whose job is to
    wait for each PC's result: its step says so on a line of its own, `// waits: <why>`,
    which the rules check accepts in place of the loop it would otherwise refuse.
 5. A new push cancels the out-of-date PR run; a run on the default branch is never

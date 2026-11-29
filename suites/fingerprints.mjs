@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import {capture,hash,suites} from './lib.mjs';
-import {inputs,input,ignoredBy,matches,packageInputs} from './input-patterns.mjs';
+import {appManifest,inputs,input,ignoredBy,matches,packageInputs} from './input-patterns.mjs';
 import {embedded,imageInputs,docLinks,packageReferences} from './dependencies.mjs';
 import {packagingInputs,packagingMetadata,releaseInputs,settings} from './release/inputs.mjs';
 import {pythonProjects,requiredDocs,tofuVersion} from './conventions.mjs';
@@ -20,7 +20,7 @@ export async function found(check,cfg,read) {
   if(check==='go.test' || check==='rust.test')return embedded()[check.split('.')[0]];
   if(check==='docs.validate')return [...docLinks().flatMap(target=>[target,`${target.replace(/\/+$/,'')}/**`]),...requiredDocs];
   if(check==='default.rules'){const {dependencies}=await import('./default/rules.mjs');return dependencies();}
-  if(check.endsWith('.image'))return imageInputs((check==='cluster-service.image'?cfg.cluster:cfg.web) || {},read);
+  if(check.endsWith('.image'))return [appManifest,...imageInputs((check==='cluster-service.image'?cfg.cluster:cfg.web) || {},read)];
   if(check==='release.build')return releaseInputs(cfg,read);
   if(check==='release.package')return packagingInputs(cfg,read).patterns;
   return [];

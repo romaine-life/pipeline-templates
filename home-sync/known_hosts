@@ -1,6 +1,7 @@
-# Public SSH host keys of the home PCs and the NAS, in known_hosts format: deliver.yml
+# Public SSH host keys of the home PCs and the NAS, in known_hosts format: the release
+# suite's deliver job (suites/release/deliver.mjs)
 # reads this file from main and refuses any host whose key isn't here (AHT-231).
-# One line per name deliver.yml connects to: nelsonpc, upstairspc, treadmill,
+# One line per name it connects to: nelsonpc, upstairspc, treadmill,
 # nelsonlaptop (reached at its Tailscale address, checked under its name) and nas.
 # Hashed names are the PCs', as their entries were made; ssh matches them by name.
 |1|OJbFBlSHL3t/crGZYSylEU5A4JQ=|+65FQ36XbNcdX6pYjQ55D9V/kqw= ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMoimD5kifDmxihZ+pJM4s+qMzBvB6yU3mPAqCltba+m

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import TOML from '@iarna/toml';
 import {buildRunner} from './plan.mjs';
 import {capture} from '../lib.mjs';
-import {matches,relevant} from '../input-patterns.mjs';
+import {appManifest,matches,relevant} from '../input-patterns.mjs';
 import {embedded,imageInputs} from '../dependencies.mjs';
 import {forgejoDependencies,ownPackage} from '../packages.mjs';
 import {downloadsFile} from '../layout.mjs';
@@ -62,7 +62,8 @@ export function releaseOwn(cfg) {
 }
 // What a merge's release reads beyond its patterns, inside the ignored files too: what its code
 // embeds, its joined image's inputs, its downloads and their locks, and the workflow an external
-// part builds with (at-terminal's build.yml).
+// part builds with (at-terminal's build.yml), and the app's manifest (appManifest), whatever the
+// toolchain reads.
 export function releaseInputs(cfg,read) {
-  return [...(cfg.release?.toolchains || []).flatMap(kind=>embedded()[kind] || []),...(cfg.release?.external || []).map(part=>`.forgejo/workflows/${part.workflow}`),...(cfg.release?.image ? imageInputs(cfg[cfg.release.image],read) : []),...(cfg.release?.dependencies?.length ? [downloadsFile] : []),...(cfg.release?.dependencies || []).flatMap(item=>item.lock ? [item.lock] : [])];
+  return [appManifest,...(cfg.release?.toolchains || []).flatMap(kind=>embedded()[kind] || []),...(cfg.release?.external || []).map(part=>`.forgejo/workflows/${part.workflow}`),...(cfg.release?.image ? imageInputs(cfg[cfg.release.image],read) : []),...(cfg.release?.dependencies?.length ? [downloadsFile] : []),...(cfg.release?.dependencies || []).flatMap(item=>item.lock ? [item.lock] : [])];
 }

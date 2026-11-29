@@ -31,6 +31,11 @@ export const inputs = {
   // On a PR the release builds only when what packages it changed; the tests cover the code.
   'release.package': ['.goreleaser.yaml','release/assets/**','ci/build/**','ci/package/**','scripts/build*','scripts/package*','packaging/**','installer/**','**/*.manifest','**/*.appxmanifest','**/*.syso','**/*.rc','**/*.ico','**/*.wxs','**/*.wxi','**/*.nsi','**/*.iss']
 };
+// An app's manifest, at the repository's root: at-update reads it at the release's tag, so a
+// change to it cuts a release whatever the toolchain builds from (at's PowerShell release reads
+// only commands/, and an image only what its Dockerfile copies). It is an input to every check
+// that decides a release (fingerprints.mjs, found).
+export const appManifest = 'at-app.json';
 export const broad = Object.keys(inputs).filter(check => inputs[check] === everything);
 // The web app's tests are a check per npm package (layout.mjs): one at the root reads the whole
 // repository, one in a folder of its own reads that folder, the root's Node version

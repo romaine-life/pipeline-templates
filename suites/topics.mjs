@@ -77,7 +77,7 @@ export function resolve(entry, topics, repo = 'owner/repo') {
   if (on.has('version-from-manifest')) section('release').fromManifest = true;
   if (on.has('version-four-part')) section('release').suffix = '.0';
   if (on.has('home-sync')) section('release').homeSync = true;
-  // An app's release goes to every home PC, where at-update installs it (deliver.yml, AHT-231).
+  // An app's release goes to every home PC, where at-update installs it (release/deliver.mjs, AHT-231).
   // A repository carries app or home-sync, never both (config.mjs).
   if (on.has('app')) section('release').app = true;
   // An OpenTofu provider: its release packages its programs as tofu installs them and
