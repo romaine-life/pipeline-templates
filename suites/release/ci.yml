@@ -398,58 +398,13 @@ jobs:
       id: complete
     outputs:
       ready: ${{ steps.complete.outputs.ready }}
-      home-sync: ${{ steps.complete.outputs.home-sync }}
       app: ${{ steps.complete.outputs.app }}
       tag: ${{ steps.complete.outputs.tag }}
       image: ${{ steps.complete.outputs.image }}
     enable-openid-connect: true
-  # The PCs take a release once it is published, and a PC that fails it fails the run
-  # (AHT-183); nothing else waits on them, so the image deploys and downstream
-  # workflows start whatever a PC does (PIPT-64).
-  # A job of this workflow, not a call to home-sync.yml: a called workflow is read from main
-  # when its job starts, so a change merged there during the release would reach it
-  # (PIPT-69). It runs the script home-sync.yml's job runs, from the commit every job here
-  # checks out, under that job's name, pcs, which strip-owner follows (agent-tools pr/pcs.go).
-  pcs:
-    needs: [scope, finalize, publish]
-    if: needs.finalize.outputs.ready == 'true' && needs.finalize.outputs.home-sync == 'true'
-    concurrency: home-sync-nas-checkout
-    # Only the `cluster` runner mounts the forced-command SSH keys (forgejo-runner, runner-home-sync).
-    runs-on: [linux, cluster]
-    container:
-      image: artifacts.home.romaine.life/ghcr/catthehacker/ubuntu:act-24.04@sha256:19619a010b204f44c5340bff7d39b68551109fe6a56a53f75201ea91e05d4270
-    # Each PC's home-sync run, a new release's install included, and the treadmill's wake.
-    timeout-minutes: 30
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        repository: romaine-life/pipeline-templates
-        ref: ${{ needs.scope.outputs.suite-sha }}
-        path: _ci
-        persist-credentials: false
-    # waits: each PC's home-sync run, and a woken PC coming up (AHT-183).
-    - run: node _ci/suites/release/home-sync.mjs
-      env:
-        TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        TAG: ${{ needs.finalize.outputs.tag }}
-  # A job of its own, after the PCs have the release: a cleanup that fails shows as this
-  # run's failure without holding back the PCs' update or reading as theirs.
-  pcs-prune:
-    needs: [scope, pcs]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        repository: romaine-life/pipeline-templates
-        ref: ${{ needs.scope.outputs.suite-sha }}
-        path: _ci
-        persist-credentials: false
-    - uses: ./_ci/actions/prune-releases
-      with:
-        token: ${{ secrets.GITHUB_TOKEN }}
-  # An app's release (the app topic) goes to the PCs through at-update instead, that one app
-  # alone, on the same terms (AHT-231). A repository has this job or home-sync, never both.
+  # An app's release (the app topic) goes to the PCs through at-update once it is published,
+  # and a PC that fails it fails the run (AHT-183, AHT-231); nothing else waits on them, so
+  # the image deploys and downstream workflows start whatever a PC does (PIPT-64).
   # A job of this workflow, not a called one: its certificate comes from the job's own
   # identity, which Forgejo gives no job of a called workflow (at-update's run 180). Its
   # name is its own, deliver: only home-sync.yml's job is named pcs (SES-318).

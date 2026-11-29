@@ -1,25 +1,23 @@
-// A release delivered to the home PCs through home-sync (the home-sync topic, AHT-183):
-// publish its complete draft, then start each PC's home-sync run and wait for each result.
-// The release is complete only when every PC has taken it. A PC's forced command is its
-// home-sync run (at-home-tools' home-sync --task-run): it prints the run's progress and its
-// exit code is that PC's result. A PC that doesn't answer fails the release, unless
-// home-sync/checked-out.json lists it as away; a checked-out PC that answers still takes the
-// release. The treadmill, asleep, is woken and tried again until it answers.
+// Each home PC's home-sync run after a configuration merge (home-sync.yml's pcs job): start
+// it and wait for each result. A PC's forced command is its home-sync run (at-home-tools'
+// home-sync --task-run): it prints the run's progress and its exit code is that PC's result.
+// A PC that doesn't answer fails the job, unless home-sync/checked-out.json lists it as away;
+// a checked-out PC that answers still runs. The treadmill, asleep, is woken and tried again
+// until it answers. Releases don't come through here: at-update installs each app from its
+// own release (the release suite's deliver job, AHT-231).
 //
-// Each PC is told when the release asked ("since <time>", now, after the draft is
-// published): a run there that started later already has the release, so the PC reports
-// that run (the one the treadmill's wake starts) rather than a second.
+// Each PC is told when the merge asked ("since <time>"): a run there that started later
+// already has the change, so the PC reports that run (the one the treadmill's wake starts)
+// rather than a second.
 //
-// The release suite's pcs job runs this from the pipeline-templates commit its scope job
-// checked out, and home-sync.yml's pcs job runs it for its other callers (PIPT-69). The
-// forced-command keys are the cluster runner's, mounted into every job's container there
+// The forced-command keys are the cluster runner's, mounted into every job's container there
 // (forgejo-runner's runner-config.yml).
 import {spawn as spawnProcess} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {machines, publishDraft} from './deliver.mjs';
+import {machines} from './deliver.mjs';
 
 export const keys = '/certs/client/home-sync';
 const wakeTries = 12, wakeGap = 15000;
@@ -66,7 +64,7 @@ export async function deliverHomeSync({server, pcs = machines, key = `${keys}/id
       // A refused key or a failed run is a real failure; only silence is absence.
       if (!error.unreachable) throw error;
       if (away.includes(pc.name)) {
-        log(`${pc.name}: checked out and not reachable, so it takes the release when it next runs home-sync`);
+        log(`${pc.name}: checked out and not reachable, so it takes the change when it next runs home-sync`);
         return;
       }
       if (!pc.mac) throw new Error(`${pc.name}: not reachable, and it isn't checked out (home-sync/checked-out.json)`);
@@ -88,7 +86,7 @@ export async function deliverHomeSync({server, pcs = machines, key = `${keys}/id
   fs.accessSync(key, fs.constants.R_OK);
   fs.accessSync(hosts, fs.constants.R_OK);
   // Which PCs are away is read from main, not the pinned commit: checking a PC out is a PR
-  // that takes effect at once, for a release already running too.
+  // that takes effect at once, for a run already going too.
   const response = await fetch(`${server}/romaine-life/pipeline-templates/raw/branch/main/home-sync/checked-out.json`, {signal: AbortSignal.timeout(30000)});
   if (!response.ok) throw new Error(`checked-out PCs: HTTP ${response.status}`);
   const away = await response.json();
@@ -97,13 +95,8 @@ export async function deliverHomeSync({server, pcs = machines, key = `${keys}/id
   return [...new Set(results.filter(result => result.status === 'rejected').map(result => result.reason.message))];
 }
 
-// RELEASE_REPOSITORY is the repository whose draft this is when it isn't the run's own
-// (home-sync.yml's draft-recovery dispatch); TAG empty starts the PCs without a release (a
-// configuration merge, or the trigger-only smoke test).
 export async function main(env = process.env) {
-  const server = env.GITHUB_SERVER_URL, repository = env.RELEASE_REPOSITORY || env.GITHUB_REPOSITORY;
-  if (env.TAG) await publishDraft({api: `${server}/api/v1/repos/${repository}`, tag: env.TAG, token: env.TOKEN});
-  const failures = await deliverHomeSync({server});
+  const failures = await deliverHomeSync({server: env.GITHUB_SERVER_URL});
   for (const message of failures) console.error(message);
   if (failures.length) process.exitCode = 1;
 }

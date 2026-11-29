@@ -28,7 +28,7 @@ export const settingTopics = [
   ...serviceNames.map(name => `service-${name}`),
   'cluster-image', 'web-image', 'web-static', 'web-history',
   'release-source', 'release-module', ...releaseToolchains.map(kind => `release-${kind}`),
-  'version-from-manifest', 'version-four-part', 'home-sync', 'app',
+  'version-from-manifest', 'version-four-part', 'app',
   ...Object.keys(rustBuilds).map(platform => `rust-build-${platform}`),
   'release-external', 'release-tofu-provider',
 ];
@@ -76,9 +76,7 @@ export function resolve(entry, topics, repo = 'owner/repo') {
   if (toolchains.length) section('release').toolchains = toolchains;
   if (on.has('version-from-manifest')) section('release').fromManifest = true;
   if (on.has('version-four-part')) section('release').suffix = '.0';
-  if (on.has('home-sync')) section('release').homeSync = true;
   // An app's release goes to every home PC, where at-update installs it (release/deliver.mjs, AHT-231).
-  // A repository carries app or home-sync, never both (config.mjs).
   if (on.has('app')) section('release').app = true;
   // An OpenTofu provider: its release packages its programs as tofu installs them and
   // publishes them to Artifact Keeper (release/tofu-provider.mjs).

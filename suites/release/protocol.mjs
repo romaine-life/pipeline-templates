@@ -158,7 +158,7 @@ export async function finalize(completedPart='',completion='success',receipt) {
     if(rel.prerelease)await request(`${api()}/releases/${rel.id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({prerelease:false})});
   }
   await status(plan,ready?'success':'pending',ready?'Every release asset is complete':`Awaiting release parts: ${missing.join(', ')}`);
-  output('ready',ready);output('home-sync',plan.homeSync);output('app',plan.app === true);output('tag',plan.tag);output('image',plan.image);return ready;
+  output('ready',ready);output('app',plan.app === true);output('tag',plan.tag);output('image',plan.image);return ready;
 }
 export async function materializeAsset(name,destination) {
   const rel=await release(),value=state(rel);

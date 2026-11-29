@@ -12,7 +12,7 @@ import {resolve} from '../topics.mjs';
 const gbaConfig = '[unstable]\nbuild-std = ["core", "alloc"]\n\n[build]\ntarget = "thumbv4t-none-eabi"\n\n[target.thumbv4t-none-eabi]\nrustflags = ["-Clink-arg=-Tgba.ld"]\n';
 
 test('rust-build-gba builds the GBA target, whose standard library the build makes rather than rustup', () => {
-  const cfg = resolve({suites: ['rust', 'release']}, ['release-rust', 'rust-build-gba', 'home-sync'], 'romaine-life/power-lines-gba');
+  const cfg = resolve({suites: ['rust', 'release']}, ['release-rust', 'rust-build-gba', 'app'], 'romaine-life/power-lines-gba');
   assert.deepEqual(cfg.release.rustTargets, [{target: 'thumbv4t-none-eabi'}]);
   const [part] = releasePlan(cfg).matrix.include;
   assert.deepEqual(part, {id: 'rust-thumbv4t-none-eabi', toolchain: 'rust', target: 'thumbv4t-none-eabi', installTarget: '', features: '', noDefault: false, runner: 'ubuntu-latest'});

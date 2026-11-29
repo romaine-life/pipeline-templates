@@ -4,16 +4,8 @@ name: Home sync
 on:
   workflow_call:
     inputs:
-      release-tag:
-        description: Complete draft release to publish immediately before starting the PCs.
-        type: string
-        default: ''
-      target-repository:
-        description: Optional owner/repo for an authenticated draft-recovery dispatch.
-        type: string
-        default: ''
       config-merge:
-        description: Start the PCs after a configuration merge without publishing a release.
+        description: Start the PCs after a configuration merge.
         type: boolean
         default: false
       update-home-checkout:
@@ -21,23 +13,10 @@ on:
         type: boolean
         default: false
   workflow_dispatch:
-    inputs:
-      release-tag:
-        description: Complete draft to publish; leave empty for the trigger-only smoke test.
-        type: string
-        default: ''
-      target-repository:
-        description: owner/repo containing that draft; empty means this repository.
-        type: string
-        default: ''
-      config-merge:
-        description: Start the PCs after a configuration merge.
-        type: boolean
-        default: false
-      update-home-checkout:
-        description: Update the NAS checkout; target-repository must name the home profile.
-        type: boolean
-        default: false
+
+# A release no longer comes through here: at-update installs each app from its own
+# release (the release suite's deliver job, AHT-231). This starts each PC's home-sync
+# run after a configuration merge, and fast-forwards the NAS checkout of the home profile.
 
 # Forgejo applies a workflow's own concurrency only to a run that workflow starts: here a
 # dispatch, which queues behind a running one. A caller's run keeps the caller's setting.
@@ -49,21 +28,20 @@ concurrency:
 jobs:
   pcs:
     # Forgejo reports workflow_call here, not the caller's push/dispatch event.
-    # Release and configuration callers explicitly request their side effects.
-    if: github.event_name == 'workflow_dispatch' || inputs.release-tag || inputs.config-merge
+    # A configuration caller explicitly requests the PCs' runs.
+    if: github.event_name == 'workflow_dispatch' || inputs.config-merge
     concurrency: home-sync-nas-checkout
     # Only the `cluster` runner mounts the forced-command SSH keys (nelsong6/forgejo, runner-home-sync).
     runs-on: [linux, cluster]
-    enable-openid-connect: true
     container:
       image: artifacts.home.romaine.life/ghcr/catthehacker/ubuntu:act-24.04@sha256:19619a010b204f44c5340bff7d39b68551109fe6a56a53f75201ea91e05d4270
-    # Each PC's home-sync run, a new release's install included, and the treadmill's wake.
+    # Each PC's home-sync run, and the treadmill's wake.
     timeout-minutes: 30
     steps:
       - name: Update the NAS home-profile checkout
         if: inputs.update-home-checkout
         env:
-          CHECKOUT_REPOSITORY: ${{ inputs.target-repository || github.repository }}
+          CHECKOUT_REPOSITORY: ${{ github.repository }}
         run: |
           node <<'JS'
           const {spawnSync} = require('node:child_process');
@@ -79,44 +57,14 @@ jobs:
           if (result.status !== 0) throw new Error(`NAS checkout failed: SSH exit ${result.status}`);
           JS
 
-      # The script the release suite's own pcs job runs (PIPT-69): it publishes the draft, if
-      # there is one, then delivers to every PC and waits for each result. A called workflow is
-      # read from main when its job starts, so this reads the script from main too.
+      # A called workflow is read from main when its job starts, so this reads the script
+      # from main too.
       - uses: actions/checkout@v4
         with:
           repository: romaine-life/pipeline-templates
           ref: main
           path: _ci
           persist-credentials: false
-      # Another repository's draft (a dispatch here) takes this job's short-lived write token.
-      - id: forgejo-write
-        if: inputs.release-tag && inputs.target-repository
-        uses: romaine-life/pipeline-templates/actions/forgejo-token@main
-        with:
-          access: write
-      - name: Publish the draft, then deliver to every PC and wait for each result
-        env:
-          TOKEN: ${{ inputs.target-repository && steps.forgejo-write.outputs.token || secrets.GITHUB_TOKEN }}
-          RELEASE_REPOSITORY: ${{ inputs.target-repository || github.repository }}
-          TAG: ${{ inputs.release-tag }}
+      - name: Start every PC's home-sync run and wait for each result
         # waits: each PC's home-sync run, and a woken PC coming up (AHT-183).
         run: node _ci/suites/release/home-sync.mjs
-
-  # A job of its own, after the release is published: a cleanup that fails shows as this
-  # run's failure without holding back the PCs' update.
-  prune-releases:
-    needs: pcs
-    if: inputs.release-tag
-    runs-on: ubuntu-latest
-    enable-openid-connect: true
-    timeout-minutes: 10
-    steps:
-      - id: forgejo-write
-        if: inputs.target-repository
-        uses: romaine-life/pipeline-templates/actions/forgejo-token@main
-        with:
-          access: write
-      - uses: romaine-life/pipeline-templates/actions/prune-releases@main
-        with:
-          repository: ${{ inputs.target-repository || github.repository }}
-          token: ${{ inputs.target-repository && steps.forgejo-write.outputs.token || secrets.GITHUB_TOKEN }}

@@ -63,8 +63,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 | `rust-build-windows-amd64`, `rust-build-windows-arm64`, `rust-build-linux-amd64`, `rust-build-linux-arm64`, `rust-build-gba` | The Rust release targets (`gba` is a Game Boy Advance ROM); with none, Linux x86_64 |
 | `version-from-manifest` | The version series comes from the root manifest's version, or a fork's `VERSION` file; for a release that builds nothing, from its pinned download's ([What a release downloads](#what-a-release-downloads)) |
 | `version-four-part` | Versions take a fourth part, `.0` |
-| `home-sync` | A release starts home-sync on every PC |
-| `app` | The release is one app's: once published, at-update installs it on every home PC (the suite's [`deliver` job](../README.md#app-delivery), AHT-231). Instead of `home-sync`: a repository with both is refused |
+| `app` | The release is one app's: once published, at-update installs it on every home PC (the suite's [`deliver` job](../README.md#app-delivery), AHT-231) |
 | `release-external` | The repository's own `.forgejo/workflows/build.yml` builds a release part: the release dispatches it with the tag it reserved, and publishes the files that build uploads (`release/complete-external.mjs`). On a pull request that changes what the release reads, it builds the part too, stamped with the tag its merge would take, and keeps the files ([below](#a-release-external-part-on-a-pull-request)), which the merge publishes instead of dispatching it |
 | `release-tofu-provider` | The repository, `terraform-provider-<type>`, is an OpenTofu provider: its release publishes it to Artifact Keeper ([OpenTofu providers](#opentofu-providers-on-artifact-keeper)) |
 
@@ -434,8 +433,8 @@ it (`tofu/providers.mjs`). A new provider or version is a change to `providers.t
    tools, OpenTofu providers).
 4. No job holds a runner while it waits on something else; test services start on the
    job's own Docker network and are ready on Docker's health events. The one exception
-   is a release's delivery to the home PCs (the release suite's `pcs` job and `home-sync.yml`, or its
-   `deliver` job for a repository with the `app` topic, AHT-183), whose job is to
+   is a delivery to the home PCs (the release suite's `deliver` job for a repository with the
+   `app` topic, and `home-sync.yml`'s runs after a configuration merge, AHT-183), whose job is to
    wait for each PC's result: its step says so on a line of its own, `// waits: <why>`,
    which the rules check accepts in place of the loop it would otherwise refuse.
 5. A new push cancels the out-of-date PR run; a run on the default branch is never

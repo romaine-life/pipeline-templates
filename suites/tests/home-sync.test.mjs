@@ -9,7 +9,7 @@ import {machines as pcs} from '../release/deliver.mjs';
 
 const server = 'https://f.example';
 const list = `${server}/romaine-life/pipeline-templates/raw/branch/main/home-sync/checked-out.json`;
-// The destination follows the options; a PC's call adds the release's time.
+// The destination follows the options; a PC's call adds the merge's time.
 const dest = args => args.find(a => a.includes('@'));
 const silent = [255, 'ssh: connect to host pc port 22: Connection timed out'];
 // An answer list is used in order, its last answer repeating. failures: what the delivery
@@ -17,11 +17,11 @@ const silent = [255, 'ssh: connect to host pc port 22: Connection timed out'];
 const cases = [
   {name: 'every PC delivers', answers: {'nelson@nelsonpc': [[0, 'step: tools\nup to date\n']]}, wakes: 0,
     logs: [/nelsonpc: step: tools/, /nelsonpc: up to date/]},
-  {name: 'a silent PC that is not checked out fails the release', answers: {'upstairspc@upstairspc': [silent]}, wakes: 0,
+  {name: 'a silent PC that is not checked out fails the run', answers: {'upstairspc@upstairspc': [silent]}, wakes: 0,
     failures: [/upstairspc: not reachable, and it isn't checked out/]},
   {name: 'a checked-out silent PC is left for later', away: ['nelsonlaptop'], answers: {'nelsonlaptopuser@100.100.110.91': [silent]}, wakes: 0,
     logs: [/nelsonlaptop: checked out and not reachable/]},
-  {name: 'a checked-out PC that answers still takes the release', away: ['nelsonlaptop'], answers: {}, wakes: 0},
+  {name: 'a checked-out PC that answers still runs', away: ['nelsonlaptop'], answers: {}, wakes: 0},
   {name: 'the treadmill is woken and delivered to once it answers', answers: {'nelsontreadmill@treadmill': [silent, silent, [0, 'up to date']]}, wakes: 1,
     tries: {treadmill: 3}, logs: [/treadmill: asleep, so it was sent a wake packet/, /treadmill: up to date/]},
   {name: 'a treadmill that never answers fails after its tries', answers: {'nelsontreadmill@treadmill': [silent]}, wakes: 1,
@@ -83,7 +83,7 @@ test("each PC's home-sync run waits for its result, and only a checked-out PC ma
     for (const args of calls) {
       const command = args.slice(args.indexOf(dest(args)) + 1);
       if (dest(args) === 'Nelson@nas') assert.equal(command.length, 0, 'the wake sends no command');
-      else assert.match(command.join(' '), /^since \d{4}-\d\d-\d\dT[\d:.]+Z$/, `${current.name}: the release's time`);
+      else assert.match(command.join(' '), /^since \d{4}-\d\d-\d\dT[\d:.]+Z$/, `${current.name}: the merge's time`);
       for (const option of ['ConnectionAttempts=1', 'StrictHostKeyChecking=yes', 'BatchMode=yes', 'ServerAliveInterval=15']) assert.ok(args.includes(option), `${current.name}: ${option}`);
     }
     for (const pattern of current.logs ?? []) assert.match(logs.join('\n'), pattern, current.name);

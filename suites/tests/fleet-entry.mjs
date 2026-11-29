@@ -41,7 +41,6 @@ export function entryFor(settings) {
   flag('docs', 'release', 'release-source');
   flag('web', 'history', 'web-history');
   flag('release', 'module', 'release-module');
-  flag('release', 'homeSync', 'home-sync');
   flag('release', 'app', 'app');
   flag('release', 'tofuProvider', 'release-tofu-provider');
   for (const kind of take('release', 'toolchains') || []) topics.push(`release-${kind}`);

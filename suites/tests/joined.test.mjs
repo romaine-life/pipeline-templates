@@ -16,12 +16,12 @@ test('joined release places Go and npm on Linux and only MSVC Rust on Windows',(
   assert.deepEqual(result.matrix.include.map(p=>[p.toolchain,p.runner]),[['go','ubuntu-latest'],['rust','ubuntu-latest'],['rust','windows-latest'],['npm','ubuntu-latest']]);
   assert.throws(()=>releasePlan({release:{toolchains:['assets']}}),/declare the builders/);
 });
-test('a release goes to the PCs through at-update with the app topic, home-sync with its own, never both',()=>{
+test('a release goes to the PCs through at-update with the app topic, and home-sync installs none',()=>{
   const plan=topics=>releasePlan(resolve({suites:['release']},['release-npm',...topics]));
-  assert.deepEqual([plan([]).app,plan([]).homeSync],[false,false]);
-  assert.deepEqual([plan(['app']).app,plan(['app']).homeSync],[true,false]);
-  assert.deepEqual([plan(['home-sync']).app,plan(['home-sync']).homeSync],[false,true]);
-  assert.throws(()=>plan(['app','home-sync']),/both the app and the home-sync topic/);
+  assert.equal(plan([]).app,false);
+  assert.equal(plan(['app']).app,true);
+  // home-sync's old topic is no setting: it delivers nothing (AHT-231).
+  assert.deepEqual(plan(['home-sync']),plan([]));
   // A Go library's release builds nothing and goes to no PC.
   assert.equal(releasePlan(resolve({suites:['release']},['release-module'])).app,false);
 });
