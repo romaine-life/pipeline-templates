@@ -2,4 +2,10 @@
 # reads this file from main and refuses any host whose key isn't here (AHT-231).
 # One line per name deliver.yml connects to: nelsonpc, upstairspc, treadmill,
 # nelsonlaptop (reached at its Tailscale address, checked under its name) and nas.
-# No keys yet: until they are added, deliver.yml stops before it reaches any PC.
+# Hashed names are the PCs', as their entries were made; ssh matches them by name.
+|1|OJbFBlSHL3t/crGZYSylEU5A4JQ=|+65FQ36XbNcdX6pYjQ55D9V/kqw= ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMoimD5kifDmxihZ+pJM4s+qMzBvB6yU3mPAqCltba+m
+|1|FaXxVSWrjXcOGZCSgI6j04ZQ5PM=|L6lzicDdDEL2FSmeVJVuoxTrkDg= ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIYzPCdUGqQEGZUJKXntxXfwPAi9Xx2mAqeycEhzYsj2
+|1|Zn226Vhl3G7JYNSKhMCnHeS1HhY=|MkSfVZb/wFEAVho8CzaAQd7KjSc= ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEsNi+kBkpA3xr3L5eYrGn/WvMrcL2GCaHL+NsOBq+le
+nas ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIt9qJGlr9fxQ48gv1ieSNvEc5c0vmaFZ6thqbmH5Djd root@NelsonNAS
+192.168.50.42 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIt9qJGlr9fxQ48gv1ieSNvEc5c0vmaFZ6thqbmH5Djd
+|1|xz9Ru2/NuRrOp3jvhlZJbJ7NG+w=|ObiH/LyhK1wlntSoxoLJIG6ZfMA= ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAESKF0zvIlQK6zdeeTMdm6LfuItpJiz3V59L+UnPTju
