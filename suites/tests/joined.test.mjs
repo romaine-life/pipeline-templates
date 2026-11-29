@@ -9,11 +9,21 @@ import {localBuilds,releasePlan} from '../release/plan.mjs';
 import {imageBuild} from '../release.mjs';
 import {completeExternal} from '../release/complete-external.mjs';
 import {fleetEntry, currentEntry} from './fleet-entry.mjs';
+import {resolve} from '../topics.mjs';
 
 test('joined release places Go and npm on Linux and only MSVC Rust on Windows',()=>{
   const result=releasePlan({release:{toolchains:['go','rust','npm'],rustTargets:[{target:'x86_64-unknown-linux-gnu'},{target:'x86_64-pc-windows-msvc'}]}},[{id:'app',buildmode:'',targets:[{goos:'linux',goarch:'amd64'}]}]);
   assert.deepEqual(result.matrix.include.map(p=>[p.toolchain,p.runner]),[['go','ubuntu-latest'],['rust','ubuntu-latest'],['rust','windows-latest'],['npm','ubuntu-latest']]);
   assert.throws(()=>releasePlan({release:{toolchains:['assets']}}),/declare the builders/);
+});
+test('a release goes to the PCs through at-update with the app topic, home-sync with its own, never both',()=>{
+  const plan=topics=>releasePlan(resolve({suites:['release']},['release-npm',...topics]));
+  assert.deepEqual([plan([]).app,plan([]).homeSync],[false,false]);
+  assert.deepEqual([plan(['app']).app,plan(['app']).homeSync],[true,false]);
+  assert.deepEqual([plan(['home-sync']).app,plan(['home-sync']).homeSync],[false,true]);
+  assert.throws(()=>plan(['app','home-sync']),/both the app and the home-sync topic/);
+  // A Go library's release builds nothing and goes to no PC.
+  assert.equal(releasePlan(resolve({suites:['release']},['release-module'])).app,false);
 });
 test('durable draft joins out-of-order callbacks, validates bytes and recovers without polling',async()=>{
   const cwd=process.cwd(),oldEnv={...process.env},oldFetch=globalThis.fetch;

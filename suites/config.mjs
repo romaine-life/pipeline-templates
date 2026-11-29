@@ -58,6 +58,8 @@ export function validate(value, where = 'fleet entry') {
   // Forgejo keeps at most 25 topics on a repository.
   if (value.suites.length + topics.length > 25) throw new Error(`${where}: more than 25 topics`);
   if (topics.includes('web-static') && topics.includes('web-image')) throw new Error(`${where}: a web app deploys a Static Web App (web-static) or an image (web-image), not both`);
+  // Two installers must never work on the same folders (AHT-231).
+  if (topics.includes('app') && topics.includes('home-sync')) throw new Error(`${where}: a release reaches the home PCs through at-update (app) or home-sync (home-sync), not both`);
   const repo = /^[\w.-]+\/[\w.-]+$/.test(where) ? where : undefined;
   if (topics.includes('release-tofu-provider') && repo) providerType(repo);
   settings(resolve(value, topics, repo));

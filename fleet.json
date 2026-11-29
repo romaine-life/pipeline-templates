@@ -377,6 +377,7 @@
         "release"
       ],
       "topics": [
+        "app",
         "go-test-windows",
         "release-go"
       ]

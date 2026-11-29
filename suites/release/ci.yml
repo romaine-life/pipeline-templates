@@ -400,6 +400,7 @@ jobs:
     outputs:
       ready: ${{ steps.complete.outputs.ready }}
       home-sync: ${{ steps.complete.outputs.home-sync }}
+      app: ${{ steps.complete.outputs.app }}
       tag: ${{ steps.complete.outputs.tag }}
       image: ${{ steps.complete.outputs.image }}
     enable-openid-connect: true
@@ -410,6 +411,15 @@ jobs:
     needs: [finalize, publish]
     if: needs.finalize.outputs.ready == 'true' && needs.finalize.outputs.home-sync == 'true'
     uses: romaine-life/pipeline-templates/.forgejo/workflows/home-sync.yml@main
+    secrets: inherit
+    with:
+      release-tag: ${{ needs.finalize.outputs.tag }}
+  # An app's release (the app topic) goes to the PCs through at-update instead, that one app
+  # alone, on the same terms (AHT-231). A repository has this job or home-sync, never both.
+  deliver:
+    needs: [finalize, publish]
+    if: needs.finalize.outputs.ready == 'true' && needs.finalize.outputs.app == 'true'
+    uses: romaine-life/pipeline-templates/.forgejo/workflows/deliver.yml@main
     secrets: inherit
     with:
       release-tag: ${{ needs.finalize.outputs.tag }}

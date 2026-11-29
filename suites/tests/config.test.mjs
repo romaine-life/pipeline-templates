@@ -12,7 +12,7 @@ import {missingPins, topicsFor} from '../fleet.mjs';
 
 test('unknown settings and unsafe paths fail visibly', () => {
   for (const bad of [{}, {suites: ['nope']}, {suites: ['default']}, {suites: ['go', 'go']}, {suites: [], go: {command: 'whatever'}},
-    {suites: [], inputs: {'go.test': ['assets/**']}}, {suites: [], go: {platforms: ['windows-latest']}}, {suites: [], release: {homeSync: true}},
+    {suites: [], inputs: {'go.test': ['assets/**']}}, {suites: [], go: {platforms: ['windows-latest']}}, {suites: [], release: {homeSync: true}}, {suites: [], release: {app: true}},
     {suites: ['release'], release: {prefix: 'v0.1'}}, {suites: ['tofu'], tofu: {version: '1.9.0'}}, {suites: ['docs'], docs: {required: ['INDEX.md']}}, {suites: ['web-app'], web: {node: '22'}},
     {suites: ['cluster-service'], cluster: {image: 'forgejo.romaine.life/o/app'}}, {suites: ['web-app'], web: {pinFile: 'k8s/values.yaml'}},
     {suites: ['web-app'], topics: ['web-static', 'web-image']}, {suites: ['python'], nas: false}, {suites: ['python'], nas: 'yes'},
@@ -21,6 +21,9 @@ test('unknown settings and unsafe paths fail visibly', () => {
     assert.throws(() => validate(bad), JSON.stringify(bad));
   }
   assert.deepEqual(validate({suites: ['go'], topics: ['go-test-windows', 'go-test-linux']}).suites, ['go']);
+  // A release reaches the PCs through at-update (app) or home-sync, never both (AHT-231).
+  for (const topic of ['app', 'home-sync']) assert.deepEqual(validate({suites: ['go', 'release'], topics: ['release-go', topic]}, 'romaine-life/probe').topics, ['release-go', topic]);
+  assert.throws(() => validate({suites: ['go', 'release'], topics: ['release-go', 'app', 'home-sync']}, 'romaine-life/probe'), /romaine-life\/probe: .*at-update \(app\) or home-sync \(home-sync\), not both/);
   // nas: homesvc on the NAS applies the repo's merged default branch (AHT-177).
   assert.equal(validate({suites: ['python'], nas: true}).nas, true);
   // applier: another service applies the repo and reports so as that source (AVATARS-6).
@@ -51,6 +54,8 @@ test('topics select the settings the suites read', () => {
   assert.deepEqual(cfg.release, {toolchains: ['go', 'rust'], homeSync: true, suffix: '.0',
     rustTargets: [{target: 'x86_64-pc-windows-msvc'}, {target: 'x86_64-unknown-linux-gnu'}]});
   assert.deepEqual(cfg.powershell, {windowsPowerShell: true});
+  // app is its own setting: it turns on release.app and leaves home-sync's off.
+  assert.deepEqual(resolve({suites: ['go', 'release']}, ['release-go', 'app']).release, {toolchains: ['go'], app: true});
   // Without cluster-image a cluster service builds no image.
   assert.deepEqual(cfg.cluster, {build: false, smoke: false});
   assert.ok(!cfg.topics.includes('game') && !cfg.topics.includes('ci-go'));
@@ -97,6 +102,9 @@ test('a repository reads its own entry from the fleet list with its live topics,
 test('Fleet owns ci- and setting topics, and leaves any other topic as it is', () => {
   assert.deepEqual(topicsFor(['game', 'ci-old', 'go-race', 'rust-audit'], ['go'], ['go-race', 'home-sync']), ['ci-go', 'game', 'go-race', 'home-sync']);
   assert.deepEqual(topicsFor(['game', 'ci-go', 'go-race'], []), ['game']);
+  // app is a setting topic: Fleet puts it on, and takes it off a repository whose entry drops it.
+  assert.deepEqual(topicsFor(['game', 'ci-go'], ['go', 'release'], ['app', 'release-go']), ['app', 'ci-go', 'ci-release', 'game', 'release-go']);
+  assert.deepEqual(topicsFor(['app', 'ci-go'], ['go'], ['home-sync']), ['ci-go', 'home-sync']);
 });
 
 test('the real fleet list is valid', () => {
