@@ -1,0 +1,6 @@
+{
+  "about": "Go repositories that build their Go with their own workflows instead of the go suite (rules.mjs, goViolations; README Rule 7). Every entry says why.",
+  "exemptions": [
+    {"repo": "romaine-life/agent-tools", "reason": "Its GitHub copy takes the work machines' pull requests, which forgejo-sync carries to Forgejo (HOMECFG-263), and the suites run only on Forgejo: its own ci.yml tests and vets its Go on both."}
+  ]
+}

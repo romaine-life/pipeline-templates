@@ -8,7 +8,7 @@ export const inputs = {
   'default.fetches': ['.forgejo/workflows/**', '**/action.yml', '**/action.yaml', '**/Dockerfile*', '**/Containerfile*', '**/*.Dockerfile', '**/Cargo.toml', '**/Cargo.lock'],
   // The logging standard's check (default/logs.mjs) reads the sources its languages write logs from.
   'default.logs': ['**/*.go', '**/*.rs', '**/Cargo.toml', '**/*.js', '**/*.mjs', '**/*.cjs', '**/*.ts', '**/*.cs', '**/*.csproj', '**/*.ps1', '**/*.psm1', '**/*.sh', '**/*.bash', '**/Dockerfile*', '**/*.Dockerfile'],
-  'default.rules': ['.forgejo/workflows/**', '.forgejo/actions/**', 'go.mod', '*.go', 'cmd/*/*.go', '.github/workflows/forgejo-sync.yml'],
+  'default.rules': ['.forgejo/workflows/**', '.forgejo/actions/**', 'go.mod', '*.go', 'cmd/*/*.go'],
   'go.format': ['**/*.go', 'go.mod'],
   'go.test': everything,
   'rust.format': ['**/*.rs', '**/Cargo.toml', 'rustfmt.toml', '.rustfmt.toml', 'rust-toolchain*'],

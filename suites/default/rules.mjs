@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import YAML from 'yaml';
-import {run, templates, tracked} from '../lib.mjs';
+import {readJSON, run, suites, templates, tracked} from '../lib.mjs';
 import {lintArgs, tool} from '../tools.mjs';
 import {currentTopics} from '../topics.mjs';
+import {currentRepository} from '../config.mjs';
 
 const check = /(?:\b(?:gofmt|actionlint|kubeconform|markdownlint|pytest|ctest|PSScriptAnalyzer)\b|\bgo\s+(?:vet|test)\b|\bcargo\s+(?:fmt|clippy|test|nextest)\b|\bnode\s+[^\n]*--test\b|\bpython[\d.]*\s+[^\n]*-m\s+unittest\b|\b(?:npm|pnpm)\s+(?:test|run\s+(?:lint|check|test))\b|\btofu\s+(?:fmt|validate|plan)\b|\bdotnet\s+(?:test|format)\b|\b(?:check|test|lint|validate|parse)[-/.\w]*\.(?:m?js|py|ps1|sh)\b)/i;
 const prOnly = expression => /github\.event_name\s*==\s*['"]pull_request['"]/.test(expression || '') && !/\|\|/.test(expression || '');
@@ -116,12 +117,14 @@ export function loopWaits(commands) {
 // package (one installing a published tool at a version, `pkg@v1`, builds none of it).
 export const goBuild = commands => commands.split('\n').some(line => /\bgo\s+build\b/.test(line) || /\bgo\s+install\b/.test(line) && !/@/.test(line));
 // A Go repository (a root go.mod) builds, tests and releases its Go through the go and release
-// suites. A Forgejo copy of a repository developed on GitHub, which its forgejo-sync workflow
-// fast-forwards, is built where it is developed.
-export function goViolations(topics, files, read) {
+// suites. One that builds its Go with its own workflows is in go-exemptions.json beside this,
+// the one list, each entry with its reason.
+export const goExemptionsFile = path.join(suites, 'default', 'go-exemptions.json');
+export const goExempt = (repo, file = goExemptionsFile) => readJSON(file).exemptions.some(e => e.repo === repo);
+export function goViolations(topics, files, read, exempt = false) {
   if (!files.includes('go.mod')) return [];
   const bad = [];
-  if (!topics.includes('ci-go') && !files.includes('.github/workflows/forgejo-sync.yml')) bad.push('go.mod: a Go repository takes the go suite (fleet.json)');
+  if (!topics.includes('ci-go') && !exempt) bad.push('go.mod: a Go repository takes the go suite (fleet.json)');
   if (topics.includes('ci-release') && !topics.includes('release-go') && !topics.includes('release-module')) {
     const programs = [...new Set(files.filter(f => /^cmd\/[^/]+\/[^/]+\.go$/.test(f) && !f.endsWith('_test.go')).map(f => f.split('/').slice(0, 2).join('/')))];
     if (files.some(f => /^[^/]+\.go$/.test(f) && !f.endsWith('_test.go') && /^package main\b/m.test(read(f) || ''))) programs.unshift('.');
@@ -194,7 +197,7 @@ export async function main() {
     for (const error of errors) console.error(`${file}: ${error}`);
     bad += errors.length;
   }
-  const goErrors = goViolations(go ? currentTopics() : [], all, read);
+  const goErrors = goViolations(go ? currentTopics() : [], all, read, go && goExempt(currentRepository()));
   for (const error of goErrors) console.error(error);
   bad += goErrors.length;
   // Forgejo checks a workflow only when it runs it; actionlint finds a context used where

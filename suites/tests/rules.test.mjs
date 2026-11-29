@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {goViolations, violations} from '../default/rules.mjs';
+import {goExempt, goViolations, violations} from '../default/rules.mjs';
 const valid = `on: [pull_request, push, workflow_dispatch]
 concurrency:
   group: ci-\${{ github.ref }}
@@ -133,7 +133,9 @@ test('a Go repository takes the go suite, and a released Go program is built by 
   assert.deepEqual(goViolations([], ['README.md'], read), [], 'no go.mod, no Go rules');
   assert.deepEqual(goViolations(['ci-go'], ['go.mod', 'lib.go'], read), []);
   assert.match(goViolations([], ['go.mod', 'lib.go'], read).join('\n'), /go\.mod: a Go repository takes the go suite/);
-  assert.deepEqual(goViolations([], ['go.mod', '.github/workflows/forgejo-sync.yml'], read), [], "a Forgejo copy of a GitHub repository is built on GitHub");
+  assert.deepEqual(goViolations([], ['go.mod', 'lib.go'], read, true), [], 'an exempt repository builds its Go with its own workflows');
+  assert.ok(goExempt('romaine-life/agent-tools'), 'agent-tools builds its Go with its own ci.yml');
+  assert.ok(!goExempt('romaine-life/devctl'), 'a repository the list leaves out takes the go suite');
   const released = ['go.mod', 'cmd/tool/main.go', 'cmd/tool/main_test.go', 'cmd/notes/README.md', 'main.go'];
   assert.deepEqual(goViolations(['ci-go', 'ci-release', 'release-dotnet'], released, read), [
     ".: a Go program the release doesn't build (release-go, and a build for it in .goreleaser.yaml)",

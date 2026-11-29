@@ -454,8 +454,8 @@ it (`tofu/providers.mjs`). A new provider or version is a change to `providers.t
 7. A Go repository (a root `go.mod`) builds its Go only through the suites: it takes the `go`
    suite, none of its own workflows runs `go build` or `go install` of its own packages, and on
    the release suite each program (under `cmd/`, or a root `package main`) ships through
-   `release-go`, so every one carries its version. A Forgejo copy of a repository developed on
-   GitHub, which its `.github/workflows/forgejo-sync.yml` fast-forwards, is built there.
+   `release-go`, so every one carries its version. A repository that builds its Go with its own
+   workflows is listed, with its reason, in `default/go-exemptions.json`.
 8. Every release goes through the release suite, whatever the repository's language (PIPT-54):
    none of a repository's own workflows reserves a version (`release-version` publishing; with
    `publish: 'false'` it only names the version a build would take), uses a release action,
