@@ -26,7 +26,7 @@ runs:
         SCRIPTS: ${{ github.action_path }}/../../suites
       run: |
         $ErrorActionPreference = 'Stop'
-        $root = if ($env:CI_CACHE_ROOT) { $env:CI_CACHE_ROOT } else { 'D:\ci\cache' }
+        $root = if ($env:CI_CACHE_ROOT) { $env:CI_CACHE_ROOT } else { 'D:\agents\ci\cache' }
         $info = Join-Path $env:GITHUB_WORKSPACE '.git\info'
         if (Test-Path -LiteralPath $info) { Add-Content -LiteralPath (Join-Path $info 'exclude') -Value '/_ci/', '/dist/' }
         foreach ($name in 'go-build', 'go-mod', 'npm') { New-Item -ItemType Directory -Force (Join-Path $root $name) | Out-Null }

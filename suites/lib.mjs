@@ -22,12 +22,14 @@ export function output(name, value) {
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`);
   else console.log(`${name}=${value}`);
 }
-// Caches stay off a Windows PC's system drive (PIPT-47): a runner's in D:\ci\cache, a local
-// run's (ci-check) in D:\ci-suites when the PC has a D: drive.
+// Caches stay off a Windows PC's system drive (PIPT-47): CI_CACHE_ROOT, which home-sync's state
+// sets, else a runner's in D:\agents\ci\cache and a local run's (ci-check) in
+// D:\agents\ci-suites when the PC has a D: drive, under D:\agents with the other tool folders
+// rather than at the drive's root (SES-291).
 export function cacheRoot() {
   if (process.env.CI_CACHE_ROOT) return path.resolve(process.env.CI_CACHE_ROOT);
-  if (process.platform === 'win32' && process.env.GITHUB_ACTIONS) return path.resolve('D:/ci/cache');
-  if (process.platform === 'win32' && !process.env.RUNNER_TOOL_CACHE && fs.existsSync('D:/')) return path.resolve('D:/ci-suites');
+  if (process.platform === 'win32' && process.env.GITHUB_ACTIONS) return path.resolve('D:/agents/ci/cache');
+  if (process.platform === 'win32' && !process.env.RUNNER_TOOL_CACHE && fs.existsSync('D:/')) return path.resolve('D:/agents/ci-suites');
   return path.resolve(process.env.RUNNER_TOOL_CACHE || path.join(os.homedir(), '.cache'), 'ci-suites');
 }
 export function kept(name) {
