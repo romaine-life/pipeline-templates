@@ -371,6 +371,16 @@
         "rust-test-windows"
       ]
     },
+    "romaine-life/at-update": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/auth": {
       "suites": [
         "go",
