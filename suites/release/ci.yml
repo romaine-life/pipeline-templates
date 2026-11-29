@@ -417,6 +417,9 @@ jobs:
   # An app's release (the app topic) goes to the PCs through at-update instead, that one app
   # alone, on the same terms (AHT-231). A repository has this job or home-sync, never both.
   deliver:
+    # The called job's certificate comes from the job's own identity, which Forgejo gives a
+    # called workflow's jobs only when the calling job asks for it too.
+    enable-openid-connect: true
     needs: [finalize, publish]
     if: needs.finalize.outputs.ready == 'true' && needs.finalize.outputs.app == 'true'
     uses: romaine-life/pipeline-templates/.forgejo/workflows/deliver.yml@main
