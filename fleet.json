@@ -243,6 +243,14 @@
         "rust-test-windows"
       ]
     },
+    "nelsong6/shows-phone": {
+      "suites": [
+        "release"
+      ],
+      "topics": [
+        "release-external"
+      ]
+    },
     "nelsong6/shows-remote": {
       "suites": [
         "release",
