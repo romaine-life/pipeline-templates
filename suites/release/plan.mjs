@@ -8,7 +8,7 @@ export const buildRunner=(cfg,kind)=>{const platforms=cfg[kind]?.platforms || []
 export function releasePlan(cfg=config(),goBuilds) {
   const release=cfg.release || {};
   // A Go library's release is its tag and source (release-module): nothing is built.
-  if(release.module)return {matrix:{include:[]},local:false,external:[],homeSync:false,image:''};
+  if(release.module)return {matrix:{include:[]},local:false,external:[],app:false,image:''};
   const kinds=release.toolchains || [];
   if(kinds.includes('rust') && release.rustTargets?.length===0)throw new Error('release.rustTargets must be nonempty when Rust is declared');
   // A release that builds nothing (mGBA's) publishes what it downloads (release/dependencies.json)
@@ -31,7 +31,7 @@ export function releasePlan(cfg=config(),goBuilds) {
   // release builds itself however its other parts are built (an image beside an external part
   // alone: nelsong6/forgejo-runner's Linux runner and its Windows runner).
   const local=builds || Boolean(release.image);
-  return {matrix:{include},local,external:(release.external || []).map(part=>({id:part.id,workflow:part.workflow})),homeSync:release.homeSync === true,image:release.image || ''};
+  return {matrix:{include},local,external:(release.external || []).map(part=>({id:part.id,workflow:part.workflow})),app:release.app === true,image:release.image || ''};
 }
 // Whether a plan builds parts of its own, beside or without its joined image.
 export const localBuilds=plan=>plan.matrix.include.some(part=>part.toolchain!=='external');

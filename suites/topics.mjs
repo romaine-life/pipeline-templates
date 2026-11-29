@@ -28,12 +28,15 @@ export const settingTopics = [
   ...serviceNames.map(name => `service-${name}`),
   'cluster-image', 'web-image', 'web-static', 'web-history',
   'release-source', 'release-module', ...releaseToolchains.map(kind => `release-${kind}`),
-  'version-from-manifest', 'version-four-part', 'home-sync',
+  'version-from-manifest', 'version-four-part', 'app',
   ...Object.keys(rustBuilds).map(platform => `rust-build-${platform}`),
   'release-external', 'release-tofu-provider',
 ];
 const known = new Set(settingTopics);
 export const isSettingTopic = topic => known.has(topic);
+// Setting topics no suite reads any more, which Fleet takes off every repository: home-sync,
+// now app (AHT-231).
+export const retiredTopics = ['home-sync'];
 // What Forgejo accepts as a topic.
 export const validTopic = topic => typeof topic === 'string' && /^[a-z0-9][-.a-z0-9]*$/.test(topic) && topic.length <= 35;
 
@@ -76,7 +79,8 @@ export function resolve(entry, topics, repo = 'owner/repo') {
   if (toolchains.length) section('release').toolchains = toolchains;
   if (on.has('version-from-manifest')) section('release').fromManifest = true;
   if (on.has('version-four-part')) section('release').suffix = '.0';
-  if (on.has('home-sync')) section('release').homeSync = true;
+  // An app's release goes to every home PC, which at-update installs (deliver.yml, AHT-231).
+  if (on.has('app')) section('release').app = true;
   // An OpenTofu provider: its release packages its programs as tofu installs them and
   // publishes them to Artifact Keeper (release/tofu-provider.mjs).
   if (on.has('release-tofu-provider')) section('release').tofuProvider = true;

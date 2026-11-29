@@ -399,17 +399,17 @@ jobs:
       id: complete
     outputs:
       ready: ${{ steps.complete.outputs.ready }}
-      home-sync: ${{ steps.complete.outputs.home-sync }}
+      app: ${{ steps.complete.outputs.app }}
       tag: ${{ steps.complete.outputs.tag }}
       image: ${{ steps.complete.outputs.image }}
     enable-openid-connect: true
-  # The PCs take a release once it is published, and a PC that fails it fails the run
-  # (AHT-183); nothing else waits on them, so the image deploys and downstream
-  # workflows start whatever a PC does (PIPT-64).
-  home-sync:
+  # An app's PCs take its release once it is published, through at-update, and a PC that
+  # fails it fails the run (AHT-183, AHT-231); nothing else waits on them, so the image
+  # deploys and downstream workflows start whatever a PC does (PIPT-64).
+  deliver:
     needs: [finalize, publish]
-    if: needs.finalize.outputs.ready == 'true' && needs.finalize.outputs.home-sync == 'true'
-    uses: romaine-life/pipeline-templates/.forgejo/workflows/home-sync.yml@main
+    if: needs.finalize.outputs.ready == 'true' && needs.finalize.outputs.app == 'true'
+    uses: romaine-life/pipeline-templates/.forgejo/workflows/deliver.yml@main
     secrets: inherit
     with:
       release-tag: ${{ needs.finalize.outputs.tag }}

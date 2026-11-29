@@ -43,7 +43,7 @@ test("an external part's fingerprint follows its workflow, what the release read
   assert.notEqual(fp({version:'v0.1.5'}),original);
   assert.notEqual(fp({suite:{files:[{path:'suites/release/complete-external.mjs',oid:'b'}]}}),original);
   assert.notEqual(fp({part:{id:'other',workflow:'build.yml'}}),original);
-  assert.notEqual(fp({cfg:{...cfg,topics:[...cfg.topics,'home-sync'],release:{...cfg.release,homeSync:true}}}),original);
+  assert.notEqual(fp({cfg:{...cfg,topics:[...cfg.topics,'app'],release:{...cfg.release,app:true}}}),original);
   fs.mkdirSync('tests');fs.writeFileSync('tests/model.rs','#[test] fn t() {}\n');fs.writeFileSync('README.md','docs');fs.writeFileSync('.forgejo/workflows/other.yml','jobs: {}\n');commit();
   assert.equal(fp(),original,'tests, documents and other workflows are not what the part ships');
   fs.writeFileSync('.forgejo/workflows/build.yml','jobs: {build: {steps: [{run: echo changed}]}}\n');commit();

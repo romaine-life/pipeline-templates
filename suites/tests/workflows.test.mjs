@@ -116,7 +116,7 @@ test('matrix display names and cache provenance identify only toolchain and targ
 // own identity (actions/forgejo-token, SES-267): nothing reads a stored token.
 const tokenWorkflows=()=>[
   ...fs.readdirSync(suites,{withFileTypes:true}).filter(d=>d.isDirectory()).flatMap(d=>fs.readdirSync(path.join(suites,d.name)).filter(f=>f.endsWith('.yml')).map(f=>path.join(suites,d.name,f))),
-  ...['fleet','tofu-providers','home-sync'].map(name=>path.join(suites,'..','.forgejo','workflows',`${name}.yml`)),
+  ...['fleet','tofu-providers','home-sync','deliver'].map(name=>path.join(suites,'..','.forgejo','workflows',`${name}.yml`)),
 ];
 const tokenOf=(job,step)=>{
   const refs=Object.values(step.env || {}).join(' ').match(/steps\.([\w-]+)\.outputs\.token/g) || [];
@@ -134,7 +134,7 @@ test('each Forgejo token is made, in a job with its identity, just before the st
           assert.ok(maker && /actions\/forgejo-token(@main)?$/.test(maker.uses),`${file} ${name}: ${step.run || step.name}`);
           assert.equal(job['enable-openid-connect'],true,`${file} ${name}`);
           assert.equal(steps.indexOf(maker),i-1,`${file} ${name}: ${maker.id} isn't the step before ${step.run || step.name}`);
-          // A step that takes the token only sometimes (home-sync's other-repository draft) makes it only then.
+          // A step that takes the token only sometimes (deliver's other-repository draft) makes it only then.
           if(!/&&\s*steps\./.test(Object.values(step.env).join(' ')))assert.equal(maker.if,step.if,`${file} ${name}: ${maker.id} runs when its step does`);
         }
       });
@@ -156,15 +156,16 @@ test('every pin publisher and dependency PR writes with a write token',()=>{
   for(const suite of ['web-app','release'])access(`${suite}/dependencies.yml`,/^node _ci\/suites\/packages\.mjs take-up$/,'TOKEN');
 });
 // A PC's failed install once held back auth's image for three releases, since the deploy
-// waited on home-sync (PIPT-64): publishing alone starts the deploy, the downstream
+// waited on the PCs (PIPT-64): publishing alone starts the deploy, the downstream
 // workflows and the PCs.
 test('a release publishes and dispatches once, and only the PCs wait on publishing',()=>{
   const jobs=YAML.parse(fs.readFileSync(path.join(suites,'release/ci.yml'),'utf8')).jobs;
   assert.equal(jobs.publish.if,"needs.finalize.outputs.ready == 'true'");
   assert.ok(jobs.publish.steps.some(step=>step.run==='node _ci/suites/release.mjs publish'));
   assert.equal(jobs.dispatch,undefined);
-  assert.deepEqual(jobs['home-sync'].needs,['finalize','publish']);
-  for(const [name,job] of Object.entries(jobs))if(name!=='home-sync')assert.ok(![job.needs].flat().includes('home-sync'),name);
+  assert.deepEqual(jobs.deliver.needs,['finalize','publish']);
+  assert.equal(jobs.deliver.uses,'romaine-life/pipeline-templates/.forgejo/workflows/deliver.yml@main');
+  for(const [name,job] of Object.entries(jobs))if(name!=='deliver')assert.ok(![job.needs].flat().includes('deliver'),name);
 });
 test("a PR's image check stamps the tag its merge would take and keeps the image for that merge to publish",()=>{
   for(const [suite,kind] of [['web-app','web'],['cluster-service','cluster']]) {

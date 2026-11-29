@@ -106,8 +106,8 @@ function bracedLoopWait(source) {
   return false;
 }
 // A step whose waiting is its job says why on a line of its own, `# waits: <why>` or
-// `// waits: <why>`: the release's delivery to the home PCs, which waits for each PC's
-// result and for a woken PC to answer (AHT-183), is the one.
+// `// waits: <why>`: a delivery to the home PCs (deliver.yml, home-sync.yml), which waits
+// for each PC's result and for a woken PC to answer (AHT-183), is the one.
 export const waitsOnPurpose = commands => /^[ \t]*(?:#|\/\/)[ \t]*waits:[ \t]*\S/m.test(commands);
 export function loopWaits(commands) {
   return shellLoopSleep(commands) || pythonLoopSleep(commands) || bracedLoopWait(commands);

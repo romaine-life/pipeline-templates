@@ -55,7 +55,9 @@ jobs:
           const vm = require('node:vm');
           const yaml = fs.readFileSync('.forgejo/workflows/home-sync.yml', 'utf8').replaceAll('\r', '');
           const checkout = yaml.indexOf('- name: Update the NAS home-profile checkout');
-          assert.ok(checkout >= 0 && checkout < yaml.indexOf('- name: Publish the complete draft'));
+          assert.ok(checkout >= 0 && checkout < yaml.indexOf('- name: Deliver to every PC and wait for each result'));
+          // An app's release goes through deliver.yml (AHT-231): home-sync publishes nothing.
+          assert.ok(!yaml.includes('release-tag') && !yaml.includes('Publish the complete draft') && !yaml.includes('prune-releases'), 'home-sync.yml publishes no release');
           const match = yaml.slice(checkout).match(/node <<'JS'\n([\s\S]*?)\n\s+JS/);
           assert.ok(match, 'execute the actual checkout step');
           const code = match[1].replace(/^ {10}/gm, '');
@@ -92,8 +94,10 @@ jobs:
           const fs = require('node:fs');
           const http = require('node:http');
           const {spawn} = require('node:child_process');
-          const yaml = fs.readFileSync('.forgejo/workflows/home-sync.yml', 'utf8').replaceAll('\r', '');
-          const section = yaml.slice(yaml.indexOf('- name: Publish the complete draft'));
+          const yaml = fs.readFileSync('.forgejo/workflows/deliver.yml', 'utf8').replaceAll('\r', '');
+          const publishAt = yaml.indexOf('- name: Publish the complete draft');
+          assert.ok(publishAt >= 0 && publishAt < yaml.indexOf('- name: Deliver to every PC and wait for each result'), 'deliver.yml publishes before the PCs');
+          const section = yaml.slice(publishAt);
           const match = section.match(/node <<'JS'\n([\s\S]*?)\n\s+JS/);
           assert.ok(match, 'test must run the real publication step');
           const code = match[1].replace(/^ {10}/gm, '');
@@ -160,11 +164,24 @@ jobs:
           const fs = require('node:fs');
           const vm = require('node:vm');
           const {EventEmitter} = require('node:events');
-          const yaml = fs.readFileSync('.forgejo/workflows/home-sync.yml', 'utf8').replaceAll('\r', '');
+          // deliver.yml sends at-update a release with the at-update key; home-sync.yml starts
+          // a home-sync run with the home-sync key. Both wake the treadmill with the home-sync
+          // key, which the NAS's wake entry is keyed to.
+          const flows = [
+            {file: 'deliver.yml', key: '/certs/client/home-sync/at-update_id_ed25519', env: {REPOSITORY: 'owner/app', TAG: 'v1.2.3'},
+              command: /^release owner\/app v1\.2\.3 since \d{4}-\d\d-\d\dT[\d:.]+Z$/},
+            {file: 'home-sync.yml', key: '/certs/client/home-sync/id_ed25519', env: {},
+              command: /^since \d{4}-\d\d-\d\dT[\d:.]+Z$/}
+          ];
+          const wakeKey = '/certs/client/home-sync/id_ed25519';
+          const inventories = [];
+          (async () => { for (const flow of flows) {
+          const yaml = fs.readFileSync(`.forgejo/workflows/${flow.file}`, 'utf8').replaceAll('\r', '');
           const section = yaml.slice(yaml.indexOf('- name: Deliver to every PC and wait for each result'));
           const inventory = section.match(/MACHINES: >-\n([\s\S]*?)\n\s+CHECKED_OUT:/);
           assert.ok(inventory, 'test must read the real inventory');
           const pcs = JSON.parse(inventory[1]);
+          inventories.push(pcs);
           assert.deepEqual(JSON.parse(fs.readFileSync('home-sync/checked-out.json', 'utf8')).filter(n => !pcs.some(pc => pc.name === n)), [], 'checked-out.json names only home PCs');
           const match = section.match(/node <<'JS'\n([\s\S]*?)\n\s+JS/);
           assert.ok(match, 'test must run the real PC step');
@@ -189,15 +206,15 @@ jobs:
               tries: {treadmill: 13}, logs: [/treadmill: still not reachable 3 minutes after its wake packet/]},
             {name: 'a refused key', answers: {'nelson@nelsonpc': [[255, 'Permission denied (publickey).']]}, exit: 1, wakes: 0},
             {name: 'the treadmill refuses its host key and is not woken', answers: {'nelsontreadmill@treadmill': [[255, 'Host key verification failed.']]}, exit: 1, wakes: 0},
-            {name: 'a PC whose home-sync run fails', answers: {'upstairspc@upstairspc': [[1, 'error: step tools failed']]}, exit: 1, wakes: 0},
+            {name: 'a PC whose run fails', answers: {'upstairspc@upstairspc': [[1, 'error: step tools failed']]}, exit: 1, wakes: 0},
             {name: 'a failed wake', answers: {'nelsontreadmill@treadmill': [[255, 'No route to host']], 'Nelson@nas': [[1, 'synonet failed']]}, exit: 1, wakes: 1},
             {name: 'an unknown checked-out PC', away: ['oldpc'], answers: {}, exit: 1, wakes: 0, tries: {all: 0}},
-            {name: 'the checked-out list cannot be read', listStatus: 500, answers: {}, exit: 1, wakes: 0, tries: {all: 0}}
+            {name: 'the checked-out list cannot be read', listStatus: 500, answers: {}, exit: 1, wakes: 0, tries: {all: 0}},
+            ...(flow.file === 'deliver.yml' ? [{name: 'a request at-update would refuse', env: {REPOSITORY: 'owner/app;x'}, answers: {}, exit: 1, wakes: 0, tries: {all: 0}}] : [])
           ];
-          (async () => {
             for (const current of cases) {
               const calls = [], logs = [], used = {};
-              const proc = {env: {MACHINES: inventory[1], CHECKED_OUT: 'checked-out list'}, exitCode: undefined};
+              const proc = {env: {MACHINES: inventory[1], CHECKED_OUT: 'checked-out list', ...flow.env, ...current.env}, exitCode: undefined};
               const spawn = (command, args) => {
                 assert.equal(command, 'ssh');
                 const destination = dest(args);
@@ -236,21 +253,28 @@ jobs:
               }
               if (wakes.length) assert.ok(calls.indexOf(wakes[0]) > calls.findIndex(args => dest(args) === 'nelsontreadmill@treadmill'), 'a wake follows the silent attempt');
               for (const args of calls) {
-                for (const args of calls) {
                 const command = args.slice(args.indexOf(dest(args)) + 1);
-                if (dest(args) === 'Nelson@nas') assert.equal(command.length, 0, 'the wake sends no command');
-                else assert.match(command.join(' '), /^since \d{4}-\d\d-\d\dT[\d:.]+Z$/, `${current.name}: the release's time`);
+                const identity = args[args.indexOf('-i') + 1];
+                if (dest(args) === 'Nelson@nas') {
+                  assert.equal(command.length, 0, 'the wake sends no command');
+                  assert.equal(identity, wakeKey, `${flow.file} ${current.name}: the wake signs in with the key the NAS entry is keyed to`);
+                } else {
+                  assert.match(command.join(' '), flow.command, `${flow.file} ${current.name}: the request`);
+                  assert.equal(identity, flow.key, `${flow.file} ${current.name}: the PC's key`);
+                }
+                for (const option of ['ConnectionAttempts=1', 'StrictHostKeyChecking=yes', 'BatchMode=yes', 'ServerAliveInterval=15']) assert.ok(args.includes(option), `${current.name}: ${option}`);
               }
-              for (const option of ['ConnectionAttempts=1', 'StrictHostKeyChecking=yes', 'BatchMode=yes', 'ServerAliveInterval=15']) assert.ok(args.includes(option), `${current.name}: ${option}`);
-              }
-              assert.equal(proc.exitCode, current.exit, `${current.name}: ${logs.join('\n')}`);
+              assert.equal(proc.exitCode, current.exit, `${flow.file} ${current.name}: ${logs.join('\n')}`);
               for (const pattern of current.logs || []) assert.match(logs.join('\n'), pattern, current.name);
-              console.log(`passed: ${current.name}`);
+              console.log(`passed: ${flow.file} ${current.name}`);
             }
+          }
+          // One inventory of the PCs, in both workflows.
+          assert.deepEqual(inventories[0], inventories[1], 'deliver.yml and home-sync.yml list the same PCs');
           })().catch(error => { console.error(error); process.exitCode = 1; });
           JS
 
-  # The release cleanup step (actions/prune-releases) that home-sync.yml and release jobs run.
+  # The release cleanup step (actions/prune-releases) that deliver.yml and release jobs run.
   prune-releases:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.prune-releases == 'true'

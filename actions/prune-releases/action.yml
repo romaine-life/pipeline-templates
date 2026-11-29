@@ -1,7 +1,7 @@
 name: prune-releases
 description: >-
   Deletes the files of a repo's older releases, keeping those of its newest 10 published
-  releases and of its newest stable one (what home-sync installs). The releases and their
+  releases and of its newest stable one (what at-update installs). The releases and their
   tags stay. A step in the release job, after the release is published (NB-2).
 inputs:
   repository:

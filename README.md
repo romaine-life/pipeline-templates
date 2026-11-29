@@ -125,7 +125,7 @@ naming a commit for another reason carries `version-check: <why>`.
 
 Every release keeps its notes and tag, but only a repo's newest 10 published releases,
 and its newest stable one, keep their files: `romaine-life/pipeline-templates/actions/prune-releases@main`
-deletes the rest. `home-sync.yml` runs it in its own job after publishing a release, so a
+deletes the rest. `deliver.yml` runs it in its own job after publishing a release, so a
 repo released through it needs nothing more. Any other repo whose CI publishes release files
 runs it as the last step of its release job, after the release is published:
 
@@ -145,18 +145,37 @@ branch for pilots. GitHub workflows are unchanged.
 Every repository automatically gets `default`; additional topics select the twelve
 shared suites, including joined releases across toolchains.
 
-## Home sync
+## Home PCs
 
-The reusable `.forgejo/workflows/home-sync.yml` publishes a release's draft, then delivers
-it to every home PC and waits for each result (AHT-183). Each PC's forced SSH command is its
-home-sync run (at-home-tools' `home-sync --task-run`): the job prints that run's progress
-under the PC's name, and a run that fails fails the release. A PC that doesn't answer fails
-the release too, unless `home-sync/checked-out.json` lists it as away; a checked-out PC that
-does answer still takes the release, and one that doesn't takes it from its own next
-home-sync run. Checking a PC out or in is a PR to that file, which the job reads from main. The laptop is reached at its Tailscale address through the runner's tailnet node
-(nelsong6/forgejo, `release-runner`), so it takes releases away from home while it's on; its host key
-is checked under its name.
-The treadmill, the one PC with a wake address, is sent a wake packet through the NAS when it
-doesn't answer and is tried every 15 seconds for 3 minutes. Each PC is told when the release
-asked (`since <time>`), so a run that started after that, such as the one the treadmill's
-wake starts, is reported as the release's run instead of being followed by a second.
+Two reusable workflows reach the home PCs, each over SSH with its own key, which each PC
+forces to one command; both keys live in OpenBao and only the `cluster` runner mounts them
+(nelsong6/forgejo-runner, `runner-home-sync`).
+
+**`.forgejo/workflows/deliver.yml` delivers an app's release (AHT-231).** The release suite
+calls it for a repository with the `app` topic, after the release is published; another
+repository's release workflow can call it with `release-tag`, and a dispatch here with
+`target-repository` recovers a draft. It publishes the complete draft, then sends every PC
+`release <owner/repo> <tag> since <time>` with the at-update key, whose forced command is
+`at-update --task-run`: at-update installs that one app's release and moves its running
+copies onto it. The job prints each PC's run under the PC's name, and a run that fails fails
+the release. at-update queues requests on each PC, so deliveries share no concurrency group:
+two repositories' run at once. A last job prunes the repository's old release files ([Release cleanup](#release-cleanup-nb-2)).
+
+**`.forgejo/workflows/home-sync.yml` syncs settings.** A configuration repository calls it
+with `config-merge` after a merge, and the home profile also with `update-home-checkout`,
+which first fast-forwards the NAS checkout (one at a time, whichever repository starts it). It
+starts each PC's home-sync run (at-home-tools' `home-sync --task-run`) with the home-sync key
+and waits for each result. It publishes no release.
+
+Both deliver to every PC the same way (AHT-183). A PC that doesn't answer fails the run,
+unless `home-sync/checked-out.json` lists it as away; a checked-out PC that does answer still
+takes the run, and one that doesn't catches up at its own next run (both run at logon and
+on resume, home-sync also daily). Checking a PC out or in is a PR to that file, which
+both read from main. The laptop is reached at its Tailscale address through the runner's
+tailnet node (nelsong6/forgejo, `release-runner`), so it takes runs away from home while it's
+on; its host key is checked under its name. The treadmill, the one PC with a wake address, is
+sent a wake packet through the NAS when it doesn't answer and is tried every 15 seconds for 3
+minutes; the NAS entry that forces the wake is keyed to the home-sync key, so deliver.yml
+wakes with that key too. Each PC is told when the run asked (`since <time>`), so a run that
+started after that, such as the one the treadmill's wake starts, is reported instead of being
+followed by a second.

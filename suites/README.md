@@ -60,7 +60,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 | `rust-build-windows-amd64`, `rust-build-windows-arm64`, `rust-build-linux-amd64`, `rust-build-linux-arm64`, `rust-build-gba` | The Rust release targets (`gba` is a Game Boy Advance ROM); with none, Linux x86_64 |
 | `version-from-manifest` | The version series comes from the root manifest's version, or a fork's `VERSION` file; for a release that builds nothing, from its pinned download's ([What a release downloads](#what-a-release-downloads)) |
 | `version-four-part` | Versions take a fourth part, `.0` |
-| `home-sync` | A release starts home-sync on every PC |
+| `app` | The release is an app: once published, at-update installs it on every home PC ([`deliver.yml`](../README.md#home-sync), AHT-231) |
 | `release-external` | The repository's own `.forgejo/workflows/build.yml` builds a release part: the release dispatches it with the tag it reserved, and publishes the files that build uploads (`release/complete-external.mjs`). On a pull request that changes what the release reads, it builds the part too, stamped with the tag its merge would take, and keeps the files ([below](#a-release-external-part-on-a-pull-request)), which the merge publishes instead of dispatching it |
 | `release-tofu-provider` | The repository, `terraform-provider-<type>`, is an OpenTofu provider: its release publishes it to Artifact Keeper ([OpenTofu providers](#opentofu-providers-on-artifact-keeper)) |
 
@@ -131,9 +131,9 @@ platform (`tuimail-x86_64-pc-windows-msvc.exe` as `tuimail-windows-amd64.exe`) a
 ROM publishes with its part's `release/assets/rust-thumbv4t-none-eabi/` files as one
 `<program>.zip`, since the emulator loads them together (power-lines-gba's `power-lines.zip`:
 the ROM and its mGBA script); like every ZIP a release publishes, it is signed by at Terminal's
-certificate in `<program>.zip.signature.json`, which home-sync checks. A .NET
+certificate in `<program>.zip.signature.json`, which at-update checks. A .NET
 release publishes each project that is neither a test project nor referenced by another. A
-consumer that wants other names (home-sync) renames on install.
+consumer that wants other names (at-update) renames on install.
 
 A few other things come from the repository rather than the list (`suites/conventions.mjs`): its
 Rust toolchain is its `rust-toolchain.toml` (channel and components), as rustup reads it, else
@@ -149,7 +149,7 @@ forks has it (PIPT-7). Some are the same everywhere: OpenTofu 1.11.0,
 with each repository's state at `<repo>.tfstate` in the `nelsontofu` account's `tfstate`
 container, `README.md` the one document the docs suite requires, and each test service's
 image (Postgres 18.6, Manticore 29.9.0, GreenMail 2.1.3). And a Go release builds what its `.goreleaser.yaml` lists, through `goreleaser build` (the
-suite keeps versions, upload and home-sync): one Linux job builds the programs, the Windows
+suite keeps versions, upload and delivery): one Linux job builds the programs, the Windows
 runner the `c-shared` DLLs, and each file GoReleaser builds publishes under the name its
 `binary` gives it. Every program under `cmd/` must be one of its builds, every program and
 DLL must carry the release's `VERSION`, and a Windows
@@ -427,8 +427,8 @@ it (`tofu/providers.mjs`). A new provider or version is a change to `providers.t
    tools, OpenTofu providers).
 4. No job holds a runner while it waits on something else; test services start on the
    job's own Docker network and are ready on Docker's health events. The one exception
-   is a release's delivery to the home PCs (`home-sync.yml`, AHT-183), whose job is to
-   wait for each PC's result: its step says so on a line of its own, `// waits: <why>`,
+   is a delivery to the home PCs (`deliver.yml` for a release, `home-sync.yml` for a
+   configuration merge, AHT-183), whose job is to wait for each PC's result: its step says so on a line of its own, `// waits: <why>`,
    which the rules check accepts in place of the loop it would otherwise refuse.
 5. A new push cancels the out-of-date PR run; a run on the default branch is never
    cancelled.
