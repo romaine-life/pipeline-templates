@@ -173,8 +173,9 @@ test('a release publishes and dispatches once, and only the PCs wait on publishi
     assert.equal(jobs.finalize.outputs[flag],`\${{ steps.complete.outputs.${flag} }}`);
     for(const [name,job] of Object.entries(jobs))assert.ok(![job.needs].flat().includes(pcs),name);
   }
-  // The job strip-owner follows inside either workflow is named pcs (agent-tools pr/pcs.go).
-  for(const workflow of ['home-sync','deliver'])assert.ok(YAML.parse(fs.readFileSync(path.join(suites,'..','.forgejo','workflows',`${workflow}.yml`),'utf8')).jobs.pcs,workflow);
+  // The job that reaches the PCs has a name of its own in each workflow: the suite calls both,
+  // one always skipped, and two jobs of one name write one commit status (SES-318).
+  for(const [workflow,job] of [['home-sync','pcs'],['deliver','apps']])assert.ok(YAML.parse(fs.readFileSync(path.join(suites,'..','.forgejo','workflows',`${workflow}.yml`),'utf8')).jobs[job],workflow);
 });
 test("a PR's image check stamps the tag its merge would take and keeps the image for that merge to publish",()=>{
   for(const [suite,kind] of [['web-app','web'],['cluster-service','cluster']]) {

@@ -35,8 +35,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # strip-owner (agent-tools pr/pcs.go) finds this job by its name, pcs.
-  pcs:
+  # Its own name, apps: home-sync.yml's job is pcs, and the release suite calls both
+  # workflows (one always skipped), so two jobs of one name wrote the same commit status
+  # and the skipped one's could win (SES-318).
+  apps:
     # The `cluster` runner, on the home network with the PCs. This job reads none of the
     # keys mounted there: its certificate comes from its own identity (enable-openid-connect).
     runs-on: [linux, cluster]
@@ -272,7 +274,7 @@ jobs:
   # A job of its own, after the release is published: a cleanup that fails shows as this
   # run's failure without holding back the PCs' update.
   prune-releases:
-    needs: pcs
+    needs: apps
     runs-on: ubuntu-latest
     enable-openid-connect: true
     timeout-minutes: 10
