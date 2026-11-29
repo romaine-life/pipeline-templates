@@ -1,17 +1,31 @@
 import fs from 'node:fs';
 import {capture, run, requirePublish} from '../lib.mjs';
 import {proposeDependencies} from '../deps-pr.mjs';
+import {mergeUp} from './conflicts.mjs';
 import {ownRequires, prefix} from './modules.mjs';
 requirePublish();
-// Every github.com/romaine-life/ module go.mod requires (go/modules.mjs).
-const modules = fs.existsSync('go.mod') ? ownRequires(fs.readFileSync('go.mod', 'utf8')) : [];
-if (!modules.length) { console.log(`go.mod requires no ${prefix} module`); process.exit(0); }
-const token=process.env.TOKEN;
-if (!token) throw new Error('missing TOKEN, a Forgejo write token from actions/forgejo-token');
-const env = {...process.env, GOPRIVATE: `${prefix}*`, GONOSUMDB: `${prefix}*`,
+const writeToken = () => {
+  if (!process.env.TOKEN) throw new Error('missing TOKEN, a Forgejo write token from actions/forgejo-token');
+  return process.env.TOKEN;
+};
+// Fetching our modules from Forgejo, and git's credential for it and for pushing.
+const goEnv = token => ({...process.env, GOPRIVATE: `${prefix}*`, GONOSUMDB: `${prefix}*`,
   GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: `url.${process.env.GITHUB_SERVER_URL}/romaine-life/.insteadOf`,
   GIT_CONFIG_VALUE_0: `https://${prefix}`,
-  GIT_CONFIG_KEY_1: 'http.extraHeader', GIT_CONFIG_VALUE_1: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`};
+  GIT_CONFIG_KEY_1: 'http.extraHeader', GIT_CONFIG_VALUE_1: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`});
+// Dispatched by merge-queue with a PR whose go.mod or go.sum conflicts with the default
+// branch (MERGE_UP_PR, and MERGE_UP_HEAD, the head it judged): merge it up (go/conflicts.mjs).
+if (process.env.MERGE_UP_PR) {
+  if (!/^\d+$/.test(process.env.MERGE_UP_PR) || !/^[0-9a-f]{40}$/.test(process.env.MERGE_UP_HEAD || '')) throw new Error('a merge-up takes MERGE_UP_PR, a number, and MERGE_UP_HEAD, its head commit');
+  const token = writeToken();
+  await mergeUp({number: Number(process.env.MERGE_UP_PR), head: process.env.MERGE_UP_HEAD, token, env: goEnv(token)});
+  process.exit(0);
+}
+// Otherwise a take-up: every github.com/romaine-life/ module go.mod requires (go/modules.mjs).
+const modules = fs.existsSync('go.mod') ? ownRequires(fs.readFileSync('go.mod', 'utf8')) : [];
+if (!modules.length) { console.log(`go.mod requires no ${prefix} module`); process.exit(0); }
+const token = writeToken();
+const env = goEnv(token);
 run('go', ['get', '-p', '4', ...modules.map(m => `${m}@latest`)], {env});
 run('go', ['mod', 'tidy'], {env});
 if (capture('git', ['diff', '--name-only', '--', 'go.mod', 'go.sum'])) {

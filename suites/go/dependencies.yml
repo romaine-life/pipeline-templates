@@ -1,8 +1,20 @@
 name: Suite Go dependencies
 'on':
-  workflow_dispatch: null
+  # A take-up, dispatched with no inputs when a module it requires releases (go/modules.mjs),
+  # or a merge-up of a PR whose go.mod or go.sum conflicts with the default branch, which
+  # merge-queue dispatches with the PR and the head it judged (go/conflicts.mjs, PIPT-66).
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: A PR to merge the default branch into, settling go.mod and go.sum
+        type: string
+        default: ''
+      head:
+        description: The PR head merge-queue judged
+        type: string
+        default: ''
 concurrency:
-  group: suite-go-dependencies-${{ github.ref }}
+  group: suite-go-dependencies-${{ github.ref }}-${{ inputs.pr }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -35,3 +47,5 @@ jobs:
     - run: node _ci/suites/go/dependencies.mjs
       env:
         TOKEN: ${{ steps.forgejo-write.outputs.token }}
+        MERGE_UP_PR: ${{ inputs.pr }}
+        MERGE_UP_HEAD: ${{ inputs.head }}

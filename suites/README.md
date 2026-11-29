@@ -163,6 +163,21 @@ links the package (`main` is the program's own) and `go doc` that the package de
 variable. Every build that fails is listed at once. Whether a program reads its version is its
 own business; the check is about the stamp landing.
 
+## A Go PR whose go.mod conflicts with its base
+
+A PR that takes a module's new release itself and the take-up that took it too change the same
+`go.mod` and `go.sum` lines, so once one lands the other conflicts and Forgejo can't update it
+(PIPT-66). merge-queue then dispatches `go/dependencies.yml` on the default branch with the
+PR's number and the head it judged (`pr`, `head`), and the job merges up instead of taking up
+(`go/conflicts.mjs`): it merges the default branch into the PR's branch, keeps each module at
+the newer of the two versions, keeps what only the PR added or dropped, takes the newer `go`
+and `toolchain`, unions `go.sum`, runs `go mod tidy`, and pushes the merge, a new head
+merge-queue carries on with. It runs on the default branch because `ci-repo-write`, the write
+token's integration, is limited to it. A conflict it can't settle (in another file, or a PR
+that changes `go.mod`'s `replace` or other directives) is written to the head as a failed
+`go.mod merge` status, linking the run, and merge-queue reports it as the conflict. A PR that
+moved or closed meanwhile is left to its own events.
+
 ## An image joined to a release
 
 A repository that releases and builds an image (its `cluster-image` or `web-image` topic)
