@@ -162,23 +162,38 @@ jobs:
           node <<'JS'
           const assert = require('node:assert/strict');
           const fs = require('node:fs');
+          const os = require('node:os');
+          const path = require('node:path');
           const vm = require('node:vm');
           const {EventEmitter} = require('node:events');
-          // deliver.yml sends at-update a release with the at-update key; home-sync.yml starts
-          // a home-sync run with the home-sync key. Both wake the treadmill with the home-sync
-          // key, which the NAS's wake entry is keyed to.
+          // deliver.yml sends at-update a release and holds no key (AHT-231): for each purpose
+          // it makes a key, exchanges this job's token for a ten-minute certificate from auth,
+          // and deletes both when it is done. home-sync.yml starts a home-sync run with the
+          // home-sync key, and wakes the treadmill with it.
+          const tokenUrl = 'http://localhost/api/actions/token?run=1';
           const flows = [
-            {file: 'deliver.yml', key: '/certs/client/home-sync/at-update_id_ed25519', env: {REPOSITORY: 'owner/app', TAG: 'v1.2.3'},
+            {file: 'deliver.yml', certificate: true,
+              env: {REPOSITORY: 'owner/app', TAG: 'v1.2.3', AUTH: 'http://localhost/auth', KNOWN_HOSTS: 'known hosts file',
+                ACTIONS_ID_TOKEN_REQUEST_URL: tokenUrl, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'runtime-token'},
               command: /^release owner\/app v1\.2\.3 since \d{4}-\d\d-\d\dT[\d:.]+Z$/},
             {file: 'home-sync.yml', key: '/certs/client/home-sync/id_ed25519', env: {},
               command: /^since \d{4}-\d\d-\d\dT[\d:.]+Z$/}
           ];
           const wakeKey = '/certs/client/home-sync/id_ed25519';
+          const hostKeys = 'nelsonpc ssh-ed25519 AAAAhost\nnas ssh-ed25519 AAAAnas\n';
           const inventories = [];
           // The step's pause between tries, made instant.
           const timers = {setTimeout: () => Promise.resolve()};
           (async () => { for (const flow of flows) {
           const yaml = fs.readFileSync(`.forgejo/workflows/${flow.file}`, 'utf8').replaceAll('\r', '');
+          // No stored key, and no host keys from the runner's mount: the public host keys are
+          // this repository's file.
+          if (flow.certificate) {
+            assert.ok(!yaml.includes('/certs/'), 'deliver.yml reads nothing from the runner\'s mounted keys');
+            assert.ok(fs.existsSync('home-sync/known_hosts'), 'home-sync/known_hosts is in the repository');
+            assert.match(yaml, /KNOWN_HOSTS: .*\/romaine-life\/pipeline-templates\/raw\/branch\/main\/home-sync\/known_hosts\n/);
+            assert.match(yaml.slice(yaml.indexOf('\n  pcs:\n'), yaml.indexOf('\n  prune-releases:\n')), /\n {4}enable-openid-connect: true\n/, 'the job has its own identity for the certificate');
+          }
           const section = yaml.slice(yaml.indexOf('- name: Deliver to every PC and wait for each result'));
           const inventory = section.match(/MACHINES: >-\n([\s\S]*?)\n\s+CHECKED_OUT:/);
           assert.ok(inventory, 'test must read the real inventory');
@@ -210,21 +225,72 @@ jobs:
             {name: 'a failed wake', answers: {'nelsontreadmill@treadmill': [[255, 'No route to host']], 'Nelson@nas': [[1, 'synonet failed']]}, exit: 1, wakes: 1},
             {name: 'an unknown checked-out PC', away: ['oldpc'], answers: {}, exit: 1, wakes: 0, tries: {all: 0}},
             {name: 'the checked-out list cannot be read', listStatus: 500, answers: {}, exit: 1, wakes: 0, tries: {all: 0}},
-            ...(flow.file === 'deliver.yml' ? [{name: 'a request at-update would refuse', env: {REPOSITORY: 'owner/app;x'}, answers: {}, exit: 1, wakes: 0, tries: {all: 0}}] : [])
+            ...(flow.certificate ? [
+              {name: 'a request at-update would refuse', env: {REPOSITORY: 'owner/app;x'}, answers: {}, exit: 1, wakes: 0, tries: {all: 0}},
+              // The file as it is before the real host keys are added: comments only.
+              {name: 'known_hosts with no host keys', hosts: '# no keys yet\n\n', answers: {}, exit: 1, wakes: 0, tries: {all: 0},
+                logs: [/home-sync\/known_hosts holds no host keys/]},
+              {name: 'known_hosts cannot be read', hostsStatus: 404, answers: {}, exit: 1, wakes: 0, tries: {all: 0}, logs: [/known_hosts: HTTP 404/]},
+              {name: 'a job with no identity of its own', env: {ACTIONS_ID_TOKEN_REQUEST_URL: ''}, answers: {}, exit: 1, wakes: 0, tries: {all: 0},
+                logs: [/enable-openid-connect/]},
+              {name: 'auth refuses the job its certificate', refuse: ['at-update-release'], answers: {}, exit: 1, wakes: 0, tries: {all: 0},
+                mints: {'at-update-release': 1, 'treadmill-wake': 0},
+                logs: [/SSH certificate for at-update-release: auth answered HTTP 403 denied_claims: no rule accepts this job/]},
+              {name: 'auth refuses the wake its certificate', refuse: ['treadmill-wake'], answers: {'nelsontreadmill@treadmill': [silent]}, exit: 1, wakes: 0,
+                mints: {'at-update-release': 1, 'treadmill-wake': 1},
+                logs: [/SSH certificate for treadmill-wake: auth answered HTTP 403/]},
+              {name: 'a key that cannot be made', keygen: 1, answers: {}, exit: 1, wakes: 0, tries: {all: 0}, logs: [/ssh-keygen: exit 1/]},
+              // The PCs share the first certificate; each later try finds it too close to
+              // its end and gets its own.
+              {name: 'a wait that outlives the certificate gets a new one', life: 30, answers: {'nelsontreadmill@treadmill': [silent, silent, [0, 'up to date']]}, exit: undefined, wakes: 1,
+                tries: {treadmill: 3}, mints: {'at-update-release': 3, 'treadmill-wake': 1}}
+            ] : [])
           ];
             for (const current of cases) {
-              const calls = [], logs = [], used = {};
+              const calls = [], logs = [], used = {}, exchanges = [], removed = [], made = [];
+              // The job's files: the step's own folder and what it puts there.
+              const files = new Map();
+              const fakeFs = {
+                constants: fs.constants,
+                accessSync() {},
+                mkdtempSync(prefix) { const dir = `${prefix}${made.length + 1}`; made.push(dir); return dir; },
+                writeFileSync(file, text, options) { files.set(file, {text, mode: options?.mode}); },
+                readFileSync(file) { assert.ok(files.has(file), `${current.name}: reads ${file}`); return files.get(file).text; },
+                rmSync(dir, options) {
+                  assert.ok(options.recursive && options.force);
+                  removed.push(dir);
+                  for (const file of [...files.keys()]) if (file.startsWith(dir + path.sep)) files.delete(file);
+                }
+              };
               const proc = {env: {MACHINES: inventory[1], CHECKED_OUT: 'checked-out list', ...flow.env, ...current.env}, exitCode: undefined};
               const spawn = (command, args) => {
-                assert.equal(command, 'ssh');
-                const destination = dest(args);
-                calls.push(args);
-                const list = current.answers[destination] ?? [[0, '']];
-                const n = used[destination] = (used[destination] ?? 0) + 1;
-                const [status, text] = list[Math.min(n, list.length) - 1];
                 const child = new EventEmitter();
                 child.stdout = new EventEmitter();
                 child.stderr = new EventEmitter();
+                if (command === 'ssh-keygen') {
+                  assert.ok(flow.certificate, 'only deliver.yml makes keys');
+                  const key = args.at(-1);
+                  assert.equal(args.join(' '), `-q -t ed25519 -N  -f ${key}`);
+                  assert.ok(made.includes(path.dirname(key)) && path.dirname(key).startsWith(made[0] + path.sep), `${current.name}: the key is made in a folder of its own inside the run's`);
+                  if (!current.keygen) {
+                    files.set(key, {text: 'private'});
+                    files.set(`${key}.pub`, {text: `ssh-ed25519 AAAAkey${made.length} job\n`});
+                  }
+                  setImmediate(() => child.emit('close', current.keygen ?? 0));
+                  return child;
+                }
+                assert.equal(command, 'ssh');
+                const destination = dest(args);
+                // What the connection would read, at the moment it is made.
+                const identity = args[args.indexOf('-i') + 1];
+                calls.push(Object.assign(args, {
+                  publicKey: files.get(`${identity}.pub`)?.text.trim(),
+                  certificate: files.get(`${identity}-cert.pub`),
+                  hosts: files.get(args.find(a => a.startsWith('UserKnownHostsFile=')).slice('UserKnownHostsFile='.length))
+                }));
+                const list = current.answers[destination] ?? [[0, '']];
+                const n = used[destination] = (used[destination] ?? 0) + 1;
+                const [status, text] = list[Math.min(n, list.length) - 1];
                 setImmediate(() => { if (text) (status ? child.stderr : child.stdout).emit('data', Buffer.from(text)); child.emit('close', status); });
                 return child;
               };
@@ -232,15 +298,35 @@ jobs:
               await vm.runInNewContext(code, {
                 process: proc, AbortSignal, Promise,
                 console: {log: line => logs.push(line), error: line => logs.push(line)},
-                async fetch(url) {
-                  assert.equal(url, proc.env.CHECKED_OUT);
-                  return {ok: !current.listStatus, status: current.listStatus ?? 200, json: async () => current.away ?? []};
+                async fetch(url, options = {}) {
+                  if (url === proc.env.CHECKED_OUT) return {ok: !current.listStatus, status: current.listStatus ?? 200, json: async () => current.away ?? []};
+                  assert.ok(flow.certificate, `${flow.file} fetches only the checked-out list`);
+                  if (url === proc.env.KNOWN_HOSTS) return {ok: !current.hostsStatus, status: current.hostsStatus ?? 200, text: async () => current.hosts ?? hostKeys};
+                  // The job's own token, asked for auth's audience as suites/forgejo-token.mjs asks.
+                  const audience = 'https://auth.romaine.life/ssh-cert'; // # internet: the audience's name, which nothing fetches
+                  if (url === `${tokenUrl}&audience=${encodeURIComponent(audience)}`) {
+                    assert.equal(options.headers.Authorization, 'bearer runtime-token');
+                    return {ok: true, status: 200, json: async () => ({value: 'job-oidc-token'})};
+                  }
+                  assert.equal(url, `${proc.env.AUTH}/api/auth/exchange/ssh-cert/forgejo`);
+                  assert.equal(options.method, 'POST');
+                  assert.equal(options.headers.Authorization, 'Bearer job-oidc-token');
+                  const body = JSON.parse(options.body);
+                  assert.deepEqual(Object.keys(body).sort(), ['public_key', 'purpose'], 'the job sends only its key and a purpose');
+                  assert.match(body.public_key, /^ssh-ed25519 AAAAkey\d+ job$/);
+                  exchanges.push(body);
+                  if (current.refuse?.includes(body.purpose)) return {ok: false, status: 403, json: async () => ({error: 'no rule accepts this job', reason: 'denied_claims'})};
+                  return {ok: true, status: 200, json: async () => ({
+                    certificate: `ssh-ed25519-cert-v01@openssh.com signed-${body.purpose}-${body.public_key.split(' ')[1]}`,
+                    valid_before: Math.floor(Date.now() / 1000) + (current.life ?? 600)})};
                 },
                 require(name) {
                   if (name === 'node:child_process') return {spawn};
                   if (name === 'node:timers/promises') return timers;
+                  if (name === 'node:os') return os;
+                  if (name === 'node:path') return path;
                   assert.equal(name, 'node:fs');
-                  return {accessSync() {}, constants: fs.constants};
+                  return fakeFs;
                 }
               });
               const wakes = calls.filter(args => dest(args) === 'Nelson@nas');
@@ -255,14 +341,34 @@ jobs:
               for (const args of calls) {
                 const command = args.slice(args.indexOf(dest(args)) + 1);
                 const identity = args[args.indexOf('-i') + 1];
-                if (dest(args) === 'Nelson@nas') {
-                  assert.equal(command.length, 0, 'the wake sends no command');
-                  assert.equal(identity, wakeKey, `${flow.file} ${current.name}: the wake signs in with the key the NAS entry is keyed to`);
+                const wake = dest(args) === 'Nelson@nas';
+                if (wake) assert.equal(command.length, 0, 'the wake sends no command');
+                else assert.match(command.join(' '), flow.command, `${flow.file} ${current.name}: the request`);
+                if (flow.certificate) {
+                  // A key this run made, with the certificate auth signed for that key and
+                  // for this connection's purpose beside it, where ssh looks for it.
+                  const purpose = wake ? 'treadmill-wake' : 'at-update-release';
+                  assert.ok(identity.startsWith(made[0] + path.sep), `${current.name}: the key is one this run made`);
+                  assert.ok(args.includes(`CertificateFile=${identity}-cert.pub`), `${current.name}: the certificate beside the key`);
+                  assert.deepEqual(args.certificate, {text: `ssh-ed25519-cert-v01@openssh.com signed-${purpose}-${args.publicKey.split(' ')[1]}\n`, mode: 0o600}, `${current.name}: ${dest(args)} signs in with the ${purpose} certificate`);
+                  assert.deepEqual(args.hosts, {text: current.hosts ?? hostKeys, mode: 0o600}, `${current.name}: host keys from the repository's file`);
+                  assert.ok(!args.some(a => a.includes('/certs/')), `${current.name}: nothing from the runner's mounted keys`);
                 } else {
-                  assert.match(command.join(' '), flow.command, `${flow.file} ${current.name}: the request`);
-                  assert.equal(identity, flow.key, `${flow.file} ${current.name}: the PC's key`);
+                  assert.equal(identity, wake ? wakeKey : flow.key, `${flow.file} ${current.name}: the key`);
                 }
-                for (const option of ['ConnectionAttempts=1', 'StrictHostKeyChecking=yes', 'BatchMode=yes', 'ServerAliveInterval=15']) assert.ok(args.includes(option), `${current.name}: ${option}`);
+                for (const option of ['ConnectionAttempts=1', 'StrictHostKeyChecking=yes', 'BatchMode=yes', 'ServerAliveInterval=15', 'IdentitiesOnly=yes']) assert.ok(args.includes(option), `${current.name}: ${option}`);
+              }
+              if (flow.certificate) {
+                // One certificate serves every PC, and the wake has its own.
+                const pcCalls = calls.length - wakes.length;
+                const mints = current.mints ?? {'at-update-release': pcCalls ? 1 : 0, 'treadmill-wake': wakes.length ? 1 : 0};
+                for (const [purpose, count] of Object.entries(mints)) assert.equal(exchanges.filter(e => e.purpose === purpose).length, count, `${current.name}: ${purpose} certificates`);
+                assert.equal(exchanges.length, mints['at-update-release'] + mints['treadmill-wake'], `${current.name}: no other certificate`);
+                assert.equal(new Set(exchanges.map(e => e.public_key)).size, exchanges.length, `${current.name}: a key for each certificate`);
+                // Whatever the result, nothing the run made is left behind.
+                assert.deepEqual(removed, made.slice(0, 1), `${current.name}: the run's folder is deleted`);
+                assert.equal(files.size, 0, `${current.name}: no key, certificate or host key file is left: ${[...files.keys()]}`);
+                assert.doesNotMatch(logs.join('\n'), /job-oidc-token|runtime-token|signed-|AAAAkey/, `${current.name}: no token, key or certificate in the log`);
               }
               assert.equal(proc.exitCode, current.exit, `${flow.file} ${current.name}: ${logs.join('\n')}`);
               for (const pattern of current.logs || []) assert.match(logs.join('\n'), pattern, current.name);

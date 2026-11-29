@@ -1,0 +1,5 @@
+# Public SSH host keys of the home PCs and the NAS, in known_hosts format: deliver.yml
+# reads this file from main and refuses any host whose key isn't here (AHT-231).
+# One line per name deliver.yml connects to: nelsonpc, upstairspc, treadmill,
+# nelsonlaptop (reached at its Tailscale address, checked under its name) and nas.
+# No keys yet: until they are added, deliver.yml stops before it reaches any PC.

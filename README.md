@@ -147,19 +147,49 @@ shared suites, including joined releases across toolchains.
 
 ## Home PCs
 
-Two reusable workflows reach the home PCs, each over SSH with its own key, which each PC
-forces to one command; both keys live in OpenBao and only the `cluster` runner mounts them
-(nelsong6/forgejo-runner, `runner-home-sync`).
+Two reusable workflows reach the home PCs over SSH, each able to run one command there.
+Both run on the `cluster` runner, which is on the home network. deliver.yml stores no key:
+its job gets a ten-minute certificate from auth. home-sync.yml still signs in with the
+home-sync key, which lives in OpenBao and only that runner mounts (nelsong6/forgejo-runner,
+`runner-home-sync`).
 
 **`.forgejo/workflows/deliver.yml` delivers an app's release (AHT-231).** The release suite
 calls it for a repository with the `app` topic, after the release is published; another
 repository's release workflow can call it with `release-tag`, and a dispatch here with
 `target-repository` recovers a draft. It publishes the complete draft, then sends every PC
-`release <owner/repo> <tag> since <time>` with the at-update key, whose forced command is
+`release <owner/repo> <tag> since <time>`, signed in with a certificate whose one command is
 `at-update --task-run`: at-update installs that one app's release and moves its running
 copies onto it. The job prints each PC's run under the PC's name, and a run that fails fails
 the release. at-update queues requests on each PC, so deliveries share no concurrency group:
 two repositories' run at once. A last job prunes the repository's old release files ([Release cleanup](#release-cleanup-nb-2)).
+
+The certificate replaces a stored key. In the job, the step makes an ed25519 key in a
+temporary folder (`ssh-keygen -q -t ed25519 -N ""`), asks Forgejo for the job's own token
+(`enable-openid-connect: true`, audience `https://auth.romaine.life/ssh-cert`, the request
+`suites/forgejo-token.mjs` makes) and posts `{public_key, purpose}` to
+`https://auth.romaine.life/api/auth/exchange/ssh-cert/forgejo` with that token as the bearer.
+auth decides which jobs it signs for and fixes the rest (romaine-life/auth README, A release
+job's certificate): ten minutes, and one command per purpose.
+
+| Purpose | Signs in as | The one command |
+|---|---|---|
+| `at-update-release` | each PC's own login | `"C:\Program Files\at-home\at-update\current\at-update.exe" --task-run` |
+| `treadmill-wake` | `Nelson@nas` | `sudo /usr/syno/sbin/synonet --wake E8:FF:1E:D8:9B:FB eth0` |
+
+The certificate is written beside the key as `<key>-cert.pub` and ssh is given both. One
+`at-update-release` certificate serves every PC in the run; a connection that would start
+in a certificate's last minute (a woken PC's later tries) gets a new key and certificate.
+The folder is deleted when the last PC is done, whatever the result, and neither token nor
+certificate is printed. A PC accepts the certificate once home-sync has installed the
+principal's line there (at-home-tools docs/home-sync.md, `ssh.releasePrincipal`), and the
+NAS once its `authorized_keys` trusts auth's CA for `forgejo-release:nas-wake`. A job auth
+refuses fails the delivery with auth's reason.
+
+Host keys are checked against `home-sync/known_hosts` in this repository, read from main:
+the public host keys of the PCs and the NAS, one line per name the job connects to
+(`nelsonpc`, `upstairspc`, `treadmill`, `nelsonlaptop`, `nas`). A host whose key isn't in it
+is refused, and a file with no keys stops the delivery before it reaches any PC. A PC's new
+host key is a PR to that file.
 
 **`.forgejo/workflows/home-sync.yml` syncs settings.** A configuration repository calls it
 with `config-merge` after a merge, and the home profile also with `update-home-checkout`,
@@ -175,7 +205,7 @@ both read from main. The laptop is reached at its Tailscale address through the 
 tailnet node (nelsong6/forgejo, `release-runner`), so it takes runs away from home while it's
 on; its host key is checked under its name. The treadmill, the one PC with a wake address, is
 sent a wake packet through the NAS when it doesn't answer and is tried every 15 seconds for 3
-minutes; the NAS entry that forces the wake is keyed to the home-sync key, so deliver.yml
-wakes with that key too. Each PC is told when the run asked (`since <time>`), so a run that
+minutes; home-sync.yml wakes with the home-sync key, which the NAS's entry forces to the
+wake, and deliver.yml with its `treadmill-wake` certificate. Each PC is told when the run asked (`since <time>`), so a run that
 started after that, such as the one the treadmill's wake starts, is reported instead of being
 followed by a second.
