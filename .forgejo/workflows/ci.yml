@@ -175,6 +175,8 @@ jobs:
           ];
           const wakeKey = '/certs/client/home-sync/id_ed25519';
           const inventories = [];
+          // The step's pause between tries, made instant.
+          const timers = {setTimeout: () => Promise.resolve()};
           (async () => { for (const flow of flows) {
           const yaml = fs.readFileSync(`.forgejo/workflows/${flow.file}`, 'utf8').replaceAll('\r', '');
           const section = yaml.slice(yaml.indexOf('- name: Deliver to every PC and wait for each result'));
@@ -186,8 +188,6 @@ jobs:
           const match = section.match(/node <<'JS'\n([\s\S]*?)\n\s+JS/);
           assert.ok(match, 'test must run the real PC step');
           const code = match[1].replace(/^ {10}/gm, '');
-          // The step's pause between tries, made instant.
-          const timers = {setTimeout: () => Promise.resolve()};
           // The destination follows the last option; a PC's call adds the release's time.
           const dest = args => args.find(a => a.includes('@'));
           const silent = [255, 'ssh: connect to host pc port 22: Connection timed out'];
