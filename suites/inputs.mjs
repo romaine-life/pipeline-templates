@@ -85,11 +85,11 @@ export async function scope(suite) {
   }
   // A push to the default branch of a repository with the home-sync-push topic starts each PC's
   // home-sync run, in full or Claude config alone, when it changed a file the PCs take
-  // (release/home-sync.mjs, pushMode; PIPT-85).
+  // (default/home-sync-push.mjs; PIPT-85).
   if (suite === 'default') {
     let homeSync = '';
     if (cfg.homeSync && process.env.GITHUB_EVENT_NAME === 'push') {
-      const {claudeFolder, homeSyncFile, homeSyncPaths, pushMode} = await import('./release/home-sync.mjs');
+      const {claudeFolder, homeSyncFile, homeSyncPaths, pushMode} = await import('./default/home-sync-push.mjs');
       const files = capture('git', ['ls-files', '-z']).split('\0').filter(Boolean);
       const mode = await pushMode({folder: claudeFolder(files), paths: homeSyncPaths(fs.existsSync(homeSyncFile) ? fs.readFileSync(homeSyncFile, 'utf8') : null),
         sha: process.env.GITHUB_SHA, runId: process.env.GITHUB_RUN_ID, get: part => request(`${api()}/${part}`),

@@ -161,7 +161,7 @@ test('the runs are read a page at a time until a short page', async () => {
 });
 
 test("a push's home-sync run: none when no file the PCs take changed, Claude config alone, or full (PIPT-85)", async () => {
-  const {homeSyncPaths, pushMode, claudeFolder} = await import('../release/home-sync.mjs');
+  const {homeSyncPaths, pushMode, claudeFolder} = await import('../default/home-sync-push.mjs');
   const runs = {workflow_runs: [{id: 9, workflow_id: 'default/ci.yml', event: 'push', status: 'success', commit_sha: 'b'.repeat(40)}, {id: 10, workflow_id: 'default/ci.yml', event: 'push', status: 'running', commit_sha: 'h'}]};
   const mode = (changed, paths, folder = 'claude/') => pushMode({folder, paths, sha: 'h', runId: '10', get: async () => runs, diff: () => changed, log: () => {}});
   const menus = homeSyncPaths('{"paths": ["trees/*-menu.json", "!trees/profile-*-menu.json"]}');

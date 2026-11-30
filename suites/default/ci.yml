@@ -205,7 +205,7 @@ jobs:
         shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
 
   # Each home PC's home-sync run after a push to the default branch of a repository with the
-  # home-sync-push topic, in full or its Claude config alone (scope: release/home-sync.mjs pushMode;
+  # home-sync-push topic, in full or its Claude config alone (scope: default/home-sync-push.mjs;
   # PIPT-85). The forced-command keys are mounted only into the cluster runner.
   pcs:
     needs: scope

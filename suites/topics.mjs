@@ -81,7 +81,7 @@ export function resolve(entry, topics, repo = 'owner/repo') {
   // build uploads (complete-external.mjs), so nothing here names them (PIPT-42).
   if (on.has('release-external')) section('release').external = [{id: 'build', workflow: 'build.yml'}];
   // A push to the default branch starts each home PC's home-sync run (default/ci.yml's pcs job,
-  // release/home-sync.mjs): the configuration repositories, and at's menus (PIPT-85).
+  // default/home-sync-push.mjs): the configuration repositories, and at's menus (PIPT-85).
   if (on.has('home-sync-push')) cfg.homeSync = true;
   if (on.has('release-module')) section('release').module = true;
   const toolchains = releaseToolchains.filter(kind => on.has(`release-${kind}`));
