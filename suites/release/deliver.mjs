@@ -5,7 +5,8 @@
 // (at-update task/answer.go): it installs this repository's release, prints the run's
 // progress, and its exit code is that PC's result. A PC that doesn't answer fails the
 // release, unless home-sync/checked-out.json lists it as away; a checked-out PC that answers
-// still takes the release. The treadmill, asleep, is woken and tried again until it answers.
+// still takes the release. The treadmill, asleep, is woken and tried again until it answers,
+// and a PC whose session the network drops mid-run is asked again the same way (PIPT-74).
 //
 // Each PC is told when the release asked ("since <time>", now, after the draft is
 // published): a run there that started later and reached this release already answers it, so
@@ -41,7 +42,9 @@ export const audience = 'https://auth.romaine.life/ssh-cert'; // # internet: the
 // A certificate with less life left than this is replaced rather than used: a connection has
 // to be accepted while it is still valid.
 const spare = 60000;
-const wakeTries = 12, wakeGap = 15000;
+// A PC tried again (woken, or its session dropped) gets this many more tries this far
+// apart, about three minutes, before it fails.
+const retries = 12, retryGap = 15000;
 const validTag = tag => /^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(tag ?? '');
 
 export async function publishDraft({api, tag, token, fetch = globalThis.fetch, log = console.log}) {
@@ -150,36 +153,48 @@ export async function deliverRelease({repository, tag, server, env = process.env
         if (partial.trim()) log(`${name}: ${partial}`);
         if (code === 0) return resolve();
         const error = new Error(`${name}: SSH exit ${code}`);
-        error.unreachable = code === 255 && /timed out|No route to host|Could not resolve hostname|Network is unreachable/.test(output);
+        // ssh's own word is its last line: no connection at all, or a session the network
+        // dropped (a woken PC's, before its network is steady). Anything else, a refused
+        // certificate or host key included, is a real failure.
+        const last = code === 255 ? output.trim().split(/\r?\n/).at(-1) : '';
+        error.unreachable = /timed out|No route to host|Could not resolve hostname|Network is unreachable/.test(last);
+        error.dropped = !error.unreachable && /Timeout, server .* not responding|Connection reset|closed by remote host|Broken pipe|kex_exchange_identification|banner exchange/.test(last);
         reject(error);
       });
     });
   }
   const install = pc => ssh(pc.name, pcPurpose, `${pc.user}@${pc.host ?? pc.name}`, request, pc.host && pc.name);
+  // Asking again is safe: at-update runs one run at a time, and answers a request that a
+  // run in progress or already finished meets (the same "since") from that run
+  // (at-update task/follow.go), so what this prints is the PC's own result.
   async function deliver(pc, away) {
-    try {
-      return await install(pc);
-    } catch (error) {
-      // A refused certificate or a failed run is a real failure; only silence is absence.
-      if (!error.unreachable) throw error;
-      if (away.includes(pc.name)) {
-        log(`${pc.name}: checked out and not reachable, so it takes the release at its next at-update run`);
-        return;
-      }
-      if (!pc.mac) throw new Error(`${pc.name}: not reachable, and it isn't checked out (home-sync/checked-out.json)`);
-    }
-    // Docker's bridge drops LAN broadcasts, so the NAS sends the packet: the wake
-    // certificate runs only sudo /usr/syno/sbin/synonet --wake E8:FF:1E:D8:9B:FB eth0.
-    await ssh(`${pc.name} wake ${pc.mac}`, wakePurpose, 'Nelson@nas');
-    log(`${pc.name}: asleep, so it was sent a wake packet`);
-    for (let tries = 1; ; tries++) {
-      await pause(wakeGap);
+    let after, woken = false; // after: what the PC is being tried again after
+    for (let tries = 0; ; tries++) {
+      if (after) await pause(retryGap);
       try {
         return await install(pc);
       } catch (error) {
-        if (!error.unreachable) throw error;
-        if (tries === wakeTries) throw new Error(`${pc.name}: still not reachable ${wakeTries * wakeGap / 60000} minutes after its wake packet`);
+        // A refused certificate or a failed run is a real failure; only silence is absence.
+        if (!error.unreachable && !error.dropped) throw error;
+        if (error.unreachable && away.includes(pc.name)) {
+          log(`${pc.name}: checked out and not reachable, so it takes the release at its next at-update run`);
+          return;
+        }
+        if (after && tries === retries) throw new Error(`${pc.name}: still not reachable ${retries * retryGap / 60000} minutes after ${after}`);
+        if (error.dropped) {
+          log(`${pc.name}: its session dropped, so it is asked again`);
+          after ??= 'its session dropped';
+          continue;
+        }
+        if (woken || (after && !pc.mac)) continue;
+        if (!pc.mac) throw new Error(`${pc.name}: not reachable, and it isn't checked out (home-sync/checked-out.json)`);
       }
+      // Docker's bridge drops LAN broadcasts, so the NAS sends the packet: the wake
+      // certificate runs only sudo /usr/syno/sbin/synonet --wake E8:FF:1E:D8:9B:FB eth0.
+      await ssh(`${pc.name} wake ${pc.mac}`, wakePurpose, 'Nelson@nas');
+      log(`${pc.name}: asleep, so it was sent a wake packet`);
+      after = 'its wake packet';
+      woken = true;
     }
   }
   const response = await fetch(`${main}/checked-out.json`, {signal: AbortSignal.timeout(30000)});

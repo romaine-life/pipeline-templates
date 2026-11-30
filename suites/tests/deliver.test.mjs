@@ -55,7 +55,7 @@ const identity = {ACTIONS_ID_TOKEN_REQUEST_URL: 'https://f.example/id?run=1', AC
 async function attempt(t, current) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'deliver-test-'));
   t.after(() => fs.rmSync(temp, {recursive: true, force: true}));
-  const calls = [], logs = [], used = {}, minted = [];
+  const calls = [], logs = [], used = {}, minted = [], pauses = [];
   const spawn = (command, args) => {
     const child = new EventEmitter();
     child.stdout = new EventEmitter();
@@ -99,12 +99,12 @@ async function attempt(t, current) {
     return {ok: true, status: 200, json: async () => ({certificate: 'ssh-ed25519-cert-v01@openssh.com AAAAcert', valid_before: Math.floor((Date.now() + (current.life ?? 600000)) / 1000)})};
   };
   const options = {repository: current.repository ?? 'romaine-life/at-update', tag: current.tag ?? 'v1.2.3', server, env: current.env ?? identity,
-    spawn, fetch, pause: async () => {}, log: line => logs.push(line), temp};
+    spawn, fetch, pause: async ms => { pauses.push(ms); }, log: line => logs.push(line), temp};
   let failures, error;
   try { failures = await deliverRelease(options); } catch (caught) { error = caught; }
   // Nothing of the run (keys, certificates, host keys) is left behind.
   assert.deepEqual(fs.readdirSync(temp), [], `${current.name}: the run's folder is removed`);
-  return {calls, logs, minted, failures, error};
+  return {calls, logs, minted, failures, error, pauses};
 }
 
 test("each PC's delivery waits for its result, and only a checked-out PC may be absent", async t => {
@@ -124,12 +124,49 @@ test("each PC's delivery waits for its result, and only a checked-out PC may be 
     {name: 'a PC whose at-update run fails', answers: {'upstairspc@upstairspc': [[1, 'error: install failed']]}, failures: [/upstairspc: SSH exit 1/], wakes: 0,
       logs: [/^upstairspc: error: install failed$/m]},
     {name: 'a failed wake', answers: {'nelsontreadmill@treadmill': [[255, 'No route to host']], 'Nelson@nas': [[1, 'synonet failed']]}, failures: [/treadmill wake E8:FF:1E:D8:9B:FB: SSH exit 1/], wakes: 1},
+    // at-home-tools v1.0.579's run 4286: the woken treadmill's first session attached to the
+    // run its wake started, then its network dropped it; asked again, it answers from that run.
+    {name: 'a woken PC whose session drops is asked again and reports its run', answers: {'nelsontreadmill@treadmill': [
+      [255, 'ssh: connect to host treadmill port 22: Connection timed out'],
+      [255, [
+        'waiting for the run already in progress',
+        '2026-11-29T23:10:52.272-08:00 pid=14816 info run started',
+        '2026-11-29T23:10:52.273-08:00 pid=14816 info step name="Defender exclusion"',
+        '2026-11-29T23:10:54.246-08:00 pid=14816 info step name="signing certificate"',
+        '2026-11-29T23:10:54.251-08:00 pid=14816 info step name="Forgejo token"',
+        '2026-11-29T23:10:55.027-08:00 pid=14816 info step name="app repositories"',
+        'Timeout, server treadmill not responding.'].join('\n')],
+      [0, 'already answered by the run that started at 11:10:52 PM\nUpgraded tool at-home-tools from v1.0.578 to v1.0.579 (a new release was published)\n']]},
+    failures: [], wakes: 1, tries: {treadmill: 3}, pauses: 2,
+    logs: [/^treadmill: asleep, so it was sent a wake packet$/m, /^treadmill: Timeout, server treadmill not responding\.$/m,
+      /^treadmill: its session dropped, so it is asked again$/m, /^treadmill: Upgraded tool at-home-tools from v1\.0\.578 to v1\.0\.579/m]},
+    {name: 'a PC whose session drops mid-run is asked again without a wake', answers: {'upstairspc@upstairspc': [[255, 'info step name="app at-home-tools"\nConnection to upstairspc closed by remote host.'], [0, 'up to date']]},
+      failures: [], wakes: 0, tries: {upstairspc: 2}, pauses: 1, logs: [/^upstairspc: its session dropped, so it is asked again$/m, /^upstairspc: up to date$/m]},
+    {name: 'a session that keeps dropping fails after its tries', answers: {'nelson@nelsonpc': [[255, 'client_loop: send disconnect: Broken pipe']]},
+      failures: [/^nelsonpc: still not reachable 3 minutes after its session dropped$/], wakes: 0, tries: {nelsonpc: 13}, pauses: 12},
+    {name: 'a reset during the key exchange is asked again', answers: {'nelson@nelsonpc': [[255, 'kex_exchange_identification: read: Connection reset by peer'], [0, 'up to date']]},
+      failures: [], wakes: 0, tries: {nelsonpc: 2}},
+    // Only ssh's own last line says how the session ended, never a line of the PC's run.
+    {name: "a PC's own timed-out line is not silence", answers: {'nelson@nelsonpc': [[255, 'error: GET example: timed out\nTimeout, server nelsonpc not responding.'], [0, 'up to date']]},
+      failures: [], wakes: 0, tries: {nelsonpc: 2}},
+    {name: 'a run that fails after a reconnect fails at once', answers: {'nelsontreadmill@treadmill': [silent, [255, 'Timeout, server treadmill not responding.'], [1, 'error: install failed']]},
+      failures: [/^treadmill: SSH exit 1$/], wakes: 1, tries: {treadmill: 3}, logs: [/^treadmill: error: install failed$/m]},
+    {name: 'a refused certificate after a reconnect fails at once', answers: {'upstairspc@upstairspc': [[255, 'Connection reset by 10.0.0.2 port 22'], [255, 'Permission denied (publickey).']]},
+      failures: [/^upstairspc: SSH exit 255$/], wakes: 0, tries: {upstairspc: 2}},
+    {name: 'a PC that drops and then goes silent is tried until its tries run out', answers: {'upstairspc@upstairspc': [[255, 'Broken pipe'], silent]},
+      failures: [/^upstairspc: still not reachable 3 minutes after its session dropped$/], wakes: 0, tries: {upstairspc: 13}},
+    {name: 'an awake treadmill that drops, then sleeps, is woken', answers: {'nelsontreadmill@treadmill': [[255, 'Timeout, server treadmill not responding.'], silent, [0, 'up to date']]},
+      failures: [], wakes: 1, tries: {treadmill: 3}},
   ];
   for (const current of cases) {
-    const {calls, logs, minted, failures, error} = await attempt(t, current);
+    const {calls, logs, minted, failures, error, pauses} = await attempt(t, current);
     assert.equal(error, undefined, current.name);
+    // strip-owner (agent-tools pr/pcwords.go gaveUp) reads these as a PC's failure: a PC
+    // asked again and delivered never has one in the log.
+    if (!current.failures.length) assert.doesNotMatch(logs.join('\n'), /^\w+: (SSH exit |not reachable|still not reachable)/m, `${current.name}: no failure line`);
     assert.equal(failures.length, current.failures.length, `${current.name}: ${failures.join('; ')}`);
     current.failures.forEach((pattern, i) => assert.match(failures[i], pattern, current.name));
+    if (current.pauses !== undefined) assert.deepEqual(pauses, Array(current.pauses).fill(15000), `${current.name}: pauses`);
     const wakes = calls.filter(args => dest(args) === 'Nelson@nas');
     assert.equal(wakes.length, current.wakes, `${current.name}: wake packets`);
     for (const pc of machines) {
