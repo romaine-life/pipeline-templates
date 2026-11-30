@@ -429,6 +429,16 @@
         "release-go"
       ]
     },
+    "romaine-life/buildinfo": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
+      ]
+    },
     "romaine-life/chess-tactics": {
       "suites": [
         "cluster-service",
@@ -831,6 +841,26 @@
         "app",
         "go-test-windows",
         "release-go"
+      ]
+    },
+    "romaine-life/netclient": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
+      ]
+    },
+    "romaine-life/netfs": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
       ]
     },
     "romaine-life/one-copy": {
