@@ -439,6 +439,17 @@
         "release-go"
       ]
     },
+    "romaine-life/claude-transcripts": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/composer": {
       "suites": [
         "go",
@@ -742,6 +753,17 @@
         "release-module",
         "rust-test-linux",
         "rust-test-windows"
+      ]
+    },
+    "romaine-life/owner-guard": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
       ]
     },
     "romaine-life/ozzy-mari-extravaganza": {
