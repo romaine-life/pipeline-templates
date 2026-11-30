@@ -174,7 +174,7 @@ configuration merge (`config-merge`) and waits for each result (AHT-183); for th
 profile it first fast-forwards the NAS checkout (`update-home-checkout`). It delivers no
 release: at-update installs each app from its own release ([App delivery](#app-delivery),
 AHT-231). Its job runs `suites/release/home-sync.mjs` from main. Each PC's forced SSH command is its
-home-sync run (at-home-tools' `home-sync --task-run`): the job prints that run's progress
+home-sync run (romaine-life/home-sync's `home-sync --task-run`): the job prints that run's progress
 under the PC's name, and a run that fails fails the job. A PC that doesn't answer fails
 it too, unless `home-sync/checked-out.json` lists it as away; a checked-out PC that
 does answer still runs, and one that doesn't takes the change at its own next

@@ -30,9 +30,9 @@ prints what the merge would change, and the merge changes it.
 
 An entry is `{"suites": [...], "topics": [...]}`. `config.mjs` validates it; an unknown field
 or topic fails. An entry also names what applies the repository where it runs, when something
-other than a release does, and agent-tools' strip-owner waits for that before a merge is
+other than a release does, and strip-owner waits for that before a merge is
 delivered: `"nas": true` is homesvc on the NAS applying each merge to its default branch there
-(at-home-tools, which reads the flag, AHT-177), and `"applier": "<service>/<where>"` is any other
+(strip-owner, which reads the flag, AHT-177), and `"applier": "<service>/<where>"` is any other
 service, by the source it reports as on ntfy's `activity` topic: avatar-pack's is
 `avatars/home`, home's avatars service loading each of its releases (AVATARS-6).
 
@@ -459,7 +459,7 @@ it (`tofu/providers.mjs`). A new provider or version is a change to `providers.t
    context used where it isn't available, an unknown key) fails on the pull request rather
    than when Forgejo first runs it; and `check-logs` (`default/logs.mjs`, AHT-204), which
    fails code that writes a log another way than the estate's one line, logline
-   (at-home-tools `docs/app-logs.md`): Go's `log`, `log/slog`, logrus, zap or zerolog; Rust's
+   (log-ship's `docs/app-logs.md`): Go's `log`, `log/slog`, logrus, zap or zerolog; Rust's
    tracing-subscriber, env_logger and the like, or a `log` backend of its own; `console.*`,
    morgan, winston or pino in what a Node image runs (its Dockerfile's `node` entry and
    everything that reaches); `Console.Error` in a C# library; `Start-Transcript`; and any

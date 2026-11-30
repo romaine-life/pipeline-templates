@@ -5,7 +5,7 @@ import {readJSON, suites, tracked} from '../lib.mjs';
 import {currentRepository} from '../config.mjs';
 import {matches, unshipped} from '../input-patterns.mjs';
 
-// The estate's one log line is logline's (AHT-204, at-home-tools docs/app-logs.md): a
+// The estate's one log line is logline's (AHT-204, log-ship's docs/app-logs.md): a
 // program writes it with the logline library of its language, a script with the logline
 // command. This check fails a pull request whose code writes a log another way. What it
 // doesn't hold (upstream code in a fork, the standard's own implementation) is listed,
@@ -20,7 +20,7 @@ export function exempt(file, repository, list) {
   return list.some(e => e.repo.toLowerCase() === repository.toLowerCase() && (!e.paths || e.paths.some(p => matches(file, p))));
 }
 
-const docs = 'see docs/app-logs.md in romaine-life/at-home-tools';
+const docs = 'see docs/app-logs.md in romaine-life/log-ship';
 const lineOf = (text, index) => text.slice(0, index).split('\n').length;
 // A source's lines without its whole-line comments, kept in place so line numbers hold.
 const uncommented = (text, marker) => text.split('\n').map(line => marker.test(line) ? '' : line).join('\n');
