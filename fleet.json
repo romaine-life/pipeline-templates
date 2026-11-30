@@ -439,6 +439,17 @@
         "web-image"
       ]
     },
+    "romaine-life/cursor-record": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/dungeon-crawler": {
       "suites": [
         "cluster-service",
@@ -689,6 +700,17 @@
         "release-go"
       ]
     },
+    "romaine-life/phone": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/pokemon-generator": {
       "suites": [
         "cluster-service",
@@ -879,6 +901,28 @@
         "rust-test-windows",
         "service-greenmail",
         "version-from-manifest"
+      ]
+    },
+    "romaine-life/where-nelson": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
+    "romaine-life/window-shot": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
       ]
     }
   }
