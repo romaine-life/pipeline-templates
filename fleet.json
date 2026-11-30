@@ -623,6 +623,17 @@
         "release-go"
       ]
     },
+    "romaine-life/ics-to-gcal": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/infra-bootstrap": {
       "suites": [
         "tofu"
@@ -677,6 +688,17 @@
     "romaine-life/macrocraft": {
       "suites": [
         "docs"
+      ]
+    },
+    "romaine-life/magnet-open": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
       ]
     },
     "romaine-life/merge-queue": {
