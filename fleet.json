@@ -362,6 +362,7 @@
       "topics": [
         "app",
         "go-test-windows",
+        "no-take-up",
         "release-go"
       ]
     },

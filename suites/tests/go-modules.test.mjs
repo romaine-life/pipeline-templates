@@ -30,19 +30,21 @@ test('a repository releases the module its root go.mod names under github.com/ro
   assert.equal(ownModule(() => null), null);
 });
 
-test("a module's take-up goes to each other fleet repository with the go suite whose go.mod requires it", async () => {
+test("a module's take-up goes to each other fleet repository with the go suite whose go.mod requires it, unless it is no-take-up", async () => {
   const repos = {
     'romaine-life/fzt': {suites: ['go', 'release']},
     'romaine-life/fzt-terminal': {suites: ['go', 'release']},
     'romaine-life/guitar-tabs': {suites: ['go', 'release']},
     'romaine-life/lights': {suites: ['go']},
     'romaine-life/landing-page': {suites: ['web-app']},
+    'romaine-life/at-home-tools': {suites: ['go', 'release'], topics: ['no-take-up']},
     'romaine-life/gone': {suites: ['go']},
     'romaine-life/no-mod': {suites: ['go']},
   };
   const mods = {
     'romaine-life/fzt': 'module github.com/romaine-life/fzt\n',
     'romaine-life/fzt-terminal': goMod,
+    'romaine-life/at-home-tools': 'module github.com/romaine-life/at-home-tools\n\nrequire github.com/romaine-life/fzt v0.2.0\n',
     'romaine-life/guitar-tabs': 'module forgejo.romaine.life/romaine-life/guitar-tabs\n\nrequire (\n\tgithub.com/romaine-life/fzt v0.2.0 // indirect\n)\n',
     'romaine-life/lights': 'module github.com/romaine-life/lights\n\nrequire github.com/romaine-life/fzt-picker v0.1.0\n',
   };
@@ -63,6 +65,6 @@ test("a module's take-up goes to each other fleet repository with the go suite w
       {repository: 'romaine-life/fzt-terminal', workflow: 'go/dependencies.yml', branch: 'main'},
       {repository: 'romaine-life/guitar-tabs', workflow: 'go/dependencies.yml', branch: 'master'},
     ]);
-    assert.ok(!asked.includes('romaine-life/fzt') && !asked.includes('romaine-life/landing-page'));
+    assert.ok(!asked.includes('romaine-life/fzt') && !asked.includes('romaine-life/landing-page') && !asked.includes('romaine-life/at-home-tools'));
   } finally { globalThis.fetch = saved; }
 });

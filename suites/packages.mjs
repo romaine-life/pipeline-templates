@@ -110,6 +110,7 @@ const dependsOn = (manifest, name) => [manifest.dependencies, manifest.devDepend
 export async function consumers(name, {token, repos = fleet(), base = server()} = {}) {
   const found = [];
   for (const [repository, entry] of Object.entries(repos)) {
+    if (entry.topics?.includes('no-take-up')) continue;
     const workflow = entry.suites?.includes('web-app') ? 'web-app/dependencies.yml' : entry.suites?.includes('release') ? 'release/dependencies.yml' : null;
     const repo = await request(`${base}/api/v1/repos/${repository}`, {token, allow404: true});
     if (!repo || repo.empty || repo.archived) continue;

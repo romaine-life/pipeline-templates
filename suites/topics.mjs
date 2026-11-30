@@ -30,7 +30,7 @@ export const settingTopics = [
   'release-source', 'release-module', ...releaseToolchains.map(kind => `release-${kind}`),
   'version-from-manifest', 'version-four-part', 'app',
   ...Object.keys(rustBuilds).map(platform => `rust-build-${platform}`),
-  'release-external', 'release-tofu-provider',
+  'release-external', 'release-tofu-provider', 'no-take-up',
 ];
 const known = new Set(settingTopics);
 export const isSettingTopic = topic => known.has(topic);

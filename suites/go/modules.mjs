@@ -49,7 +49,8 @@ export function ownRequires(text) {
 export async function consumers(module, {token, repos = fleet(), base = server(), self = currentRepository()} = {}) {
   const found = [];
   for (const [repository, entry] of Object.entries(repos)) {
-    if (repository === self || !entry.suites?.includes('go')) continue;
+    // A no-take-up repository's requirements move only by hand (at-home-tools while AHT-231 dismantles it).
+    if (repository === self || !entry.suites?.includes('go') || entry.topics?.includes('no-take-up')) continue;
     const repo = await request(`${base}/api/v1/repos/${repository}`, {token, allow404: true});
     if (!repo || repo.empty || repo.archived) continue;
     const text = await request(`${base}/api/v1/repos/${repository}/raw/go.mod?ref=${encodeURIComponent(repo.default_branch)}`, {token, allow404: true, text: true});
