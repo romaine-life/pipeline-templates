@@ -39,14 +39,29 @@ export function ownModule(read = file => fs.existsSync(file) ? fs.readFileSync(f
   return module?.startsWith(prefix) ? module : null;
 }
 
-// The modules under the prefix a go.mod requires: what a take-up takes.
+// The modules under the prefix a go.mod requires.
 export function ownRequires(text) {
   const {module, requires} = parseGoMod(text);
   return [...new Set(requires.filter(path => path.startsWith(prefix) && path !== module))].sort();
 }
 
-// The fleet repositories with the go suite whose root go.mod requires a module.
+// Modules no take-up takes while their repositories are taken apart (AHT-231 stage 6,
+// AGT-85). Each merge to one released it into every repository requiring it, each of those
+// then released and delivered to every PC, and the split's merges queued 160 jobs on
+// 2026-11-29. Their shared packages move to repositories of their own; a repository moves
+// to those by hand, and keeps the version it has of these. Neither the release's dispatch
+// nor the take-up job (whoever dispatched it, strip-owner included) takes them.
+export const heldModules = new Set([`${prefix}agent-tools`, `${prefix}at-home-tools`]);
+
+// What a take-up takes: the modules under the prefix a go.mod requires, held ones aside.
+export function takenUp(text) {
+  return ownRequires(text).filter(module => !heldModules.has(module));
+}
+
+// The fleet repositories with the go suite whose root go.mod requires a module; none for a
+// held module.
 export async function consumers(module, {token, repos = fleet(), base = server(), self = currentRepository()} = {}) {
+  if (heldModules.has(module)) return [];
   const found = [];
   for (const [repository, entry] of Object.entries(repos)) {
     // A no-take-up repository's requirements move only by hand (at-home-tools while AHT-231 dismantles it).

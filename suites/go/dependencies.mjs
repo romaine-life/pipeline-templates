@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import {capture, run, requirePublish} from '../lib.mjs';
 import {proposeDependencies} from '../deps-pr.mjs';
 import {mergeUp} from './conflicts.mjs';
-import {ownRequires, prefix} from './modules.mjs';
+import {heldModules, ownRequires, prefix, takenUp} from './modules.mjs';
 requirePublish();
 const writeToken = () => {
   if (!process.env.TOKEN) throw new Error('missing TOKEN, a Forgejo write token from actions/forgejo-token');
@@ -21,9 +21,13 @@ if (process.env.MERGE_UP_PR) {
   await mergeUp({number: Number(process.env.MERGE_UP_PR), head: process.env.MERGE_UP_HEAD, token, env: goEnv(token)});
   process.exit(0);
 }
-// Otherwise a take-up: every github.com/romaine-life/ module go.mod requires (go/modules.mjs).
-const modules = fs.existsSync('go.mod') ? ownRequires(fs.readFileSync('go.mod', 'utf8')) : [];
-if (!modules.length) { console.log(`go.mod requires no ${prefix} module`); process.exit(0); }
+// Otherwise a take-up: every github.com/romaine-life/ module go.mod requires, held ones aside
+// (go/modules.mjs).
+const text = fs.existsSync('go.mod') ? fs.readFileSync('go.mod', 'utf8') : '';
+const held = ownRequires(text).filter(module => heldModules.has(module));
+if (held.length) console.log(`held, not taken up: ${held.join(', ')}`);
+const modules = takenUp(text);
+if (!modules.length) { console.log(`go.mod requires no ${prefix} module to take up`); process.exit(0); }
 const token = writeToken();
 const env = goEnv(token);
 run('go', ['get', '-p', '4', ...modules.map(m => `${m}@latest`)], {env});

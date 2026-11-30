@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {consumers, ownModule, ownRequires, parseGoMod} from '../go/modules.mjs';
+import {consumers, heldModules, ownModule, ownRequires, parseGoMod, takenUp} from '../go/modules.mjs';
 
 const goMod = `module github.com/romaine-life/fzt-terminal // the terminal
 
@@ -66,5 +66,17 @@ test("a module's take-up goes to each other fleet repository with the go suite w
       {repository: 'romaine-life/guitar-tabs', workflow: 'go/dependencies.yml', branch: 'master'},
     ]);
     assert.ok(!asked.includes('romaine-life/fzt') && !asked.includes('romaine-life/landing-page') && !asked.includes('romaine-life/at-home-tools'));
+  } finally { globalThis.fetch = saved; }
+});
+
+test('a take-up takes no held module, and a held module asks no repository about a take-up', async () => {
+  const text = 'module github.com/romaine-life/phone\n\nrequire (\n\tgithub.com/romaine-life/at-home-tools v1.0.570\n\tgithub.com/romaine-life/agent-tools v0.0.0-20261129-abc\n\tgithub.com/romaine-life/auth v0.1.9\n)\n';
+  assert.ok(heldModules.has('github.com/romaine-life/at-home-tools') && heldModules.has('github.com/romaine-life/agent-tools'));
+  assert.deepEqual(ownRequires(text), ['github.com/romaine-life/agent-tools', 'github.com/romaine-life/at-home-tools', 'github.com/romaine-life/auth']);
+  assert.deepEqual(takenUp(text), ['github.com/romaine-life/auth']);
+  const saved = globalThis.fetch;
+  globalThis.fetch = async url => assert.fail(`a held module's release asked ${url}`);
+  try {
+    assert.deepEqual(await consumers('github.com/romaine-life/at-home-tools', {token: 't', repos: {'romaine-life/phone': {suites: ['go', 'release']}}, base: 'https://f.example', self: 'romaine-life/at-home-tools'}), []);
   } finally { globalThis.fetch = saved; }
 });
