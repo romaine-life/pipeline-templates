@@ -9,7 +9,7 @@ import {ciOnly, command, condition, plan} from '../check.mjs';
 import {suiteNames} from '../config.mjs';
 import {suites} from '../lib.mjs';
 
-test('ci-check can read every suite check job: its condition and each command, or why a PC skips it', () => {
+test('pull-request check can read every suite check job: its condition and each command, or why a PC skips it', () => {
   const jobs = new Set();
   for (const suite of suiteNames) {
     for (const [id, job] of Object.entries(YAML.parse(fs.readFileSync(path.join(suites, suite, 'ci.yml'), 'utf8')).jobs)) {
@@ -49,8 +49,8 @@ test('a PowerShell step runs in the PowerShell its job names', () => {
   assert.throws(() => condition("needs.check-build.result == 'success'"), /can't read the job condition/);
 });
 
-test('ci-check runs the docs suite on the commits since the default branch and fails on what CI would', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-check-'));
+test('pull-request check runs the docs suite on the commits since the default branch and fails on what CI would', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-check-'));
   const repo = path.join(root, 'work');
   const git = (...args) => { const r = spawnSync('git', args, {cwd: repo, encoding: 'utf8'}); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   fs.mkdirSync(repo);
@@ -77,6 +77,6 @@ test('ci-check runs the docs suite on the commits since the default branch and f
   git('add', '.'); git('commit', '-qm', 'add the page');
   result = runCheck();
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /ci-check: 1 check job\(s\) ran, all passed\./);
+  assert.match(result.stdout, /pull-request check: 1 check job\(s\) ran, all passed\./);
   fs.rmSync(root, {recursive: true, force: true});
 });

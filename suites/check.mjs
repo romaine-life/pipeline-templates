@@ -1,4 +1,4 @@
-// ci-check (at-home-tools) runs this from a repository's worktree before a push: the
+// pull-request check (romaine-life/pull-request) runs this from a repository's worktree before a push: the
 // checks its suites' pull-request run would start for the commits since the default
 // branch, through the same scripts. Each suite's ci.yml is read for its check jobs, their
 // conditions and their commands, so nothing here lists what a suite runs; the repository's
@@ -36,7 +36,7 @@ export function condition(expression) {
     // image's check-package, whose release may build nothing of its own): which jobs ran is CI's.
     if (['always()', '!cancelled()', "needs.scope.result == 'success'"].includes(part) || /^needs\.[\w-]+\.result != 'failure'$/.test(part)) continue;
     const term = part.match(/^needs\.scope\.outputs\.([\w-]+) == '([^']*)'$/);
-    if (!term) throw new Error(`ci-check can't read the job condition: ${part}`);
+    if (!term) throw new Error(`pull-request check can't read the job condition: ${part}`);
     terms.push({name: term[1], value: term[2]});
   }
   return terms;
@@ -47,7 +47,7 @@ export function command(step) {
   const node = parts[0] === 'node';
   const [script, ...args] = node ? parts.slice(1) : parts;
   if (!/^(?:\.\/)?_ci\/suites\/[\w/.-]+\.(?:mjs|ps1)$/.test(script) || node !== script.endsWith('.mjs') || args.some(a => !/^[\w-]+$/.test(a))) {
-    throw new Error(`ci-check can't run the step: ${step.run}`);
+    throw new Error(`pull-request check can't run the step: ${step.run}`);
   }
   const file = path.join(templates, script.replace(/^(?:\.\/)?_ci\//, ''));
   if (node) return {file: process.execPath, args: [file, ...args]};
@@ -59,9 +59,9 @@ export function command(step) {
 export function matrixJobs(job, outputs) {
   if (job.strategy?.matrix === undefined) return [null];
   const from = String(job.strategy.matrix).match(/^\$\{\{\s*fromJSON\(needs\.scope\.outputs\.([\w-]+)\)\s*\}\}$/);
-  if (!from) throw new Error(`ci-check can't read the job matrix: ${job.strategy.matrix}`);
+  if (!from) throw new Error(`pull-request check can't read the job matrix: ${job.strategy.matrix}`);
   const {include, ...axes} = JSON.parse(outputs[from[1]] || '{}');
-  if (include && Object.keys(axes).length) throw new Error(`ci-check can't read a matrix with both axes and include: ${outputs[from[1]]}`);
+  if (include && Object.keys(axes).length) throw new Error(`pull-request check can't read a matrix with both axes and include: ${outputs[from[1]]}`);
   if (include) return include;
   let jobs = [{}];
   for (const [key, values] of Object.entries(axes)) jobs = jobs.flatMap(partial => values.map(value => ({...partial, [key]: value})));
@@ -107,7 +107,7 @@ export function base(branch = defaultBranch()) {
 }
 
 async function outputs(suite) {
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ci-check-')), 'outputs');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pr-check-')), 'outputs');
   const saved = process.env.GITHUB_OUTPUT;
   process.env.GITHUB_OUTPUT = file;
   try {
@@ -152,7 +152,7 @@ export async function check({platform = process.platform, branch, from} = {}) {
   const own = runOwn({root: capture('git', ['rev-parse', '--show-toplevel']), repository, base: from,
     branch: branch ?? 'main', files: changed(from), platform});
   ran += own.ran; failed.push(...own.failed); skipped.push(...own.skipped);
-  console.log(`\nci-check: ${ran} check job(s) ran${failed.length ? `, ${failed.length} failed` : ', all passed'}.`);
+  console.log(`\npull-request check: ${ran} check job(s) ran${failed.length ? `, ${failed.length} failed` : ', all passed'}.`);
   for (const line of failed) console.log(`  failed  ${line}`);
   for (const line of skipped) console.log(`  on the PR only  ${line}`);
   if (failed.length) process.exitCode = 1;

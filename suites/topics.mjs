@@ -1,7 +1,7 @@
 // A repository's CI selections are its Forgejo topics (PIPT-12): the Fleet workflow applies
 // them from fleet.json, and a suite reads them from Forgejo's API when it runs, never from the
 // pull request's checkout, so a change can't alter its own gate. The suite action reads them
-// once per job into CI_TOPICS; ci-check reads them the same way before it runs the checks.
+// once per job into CI_TOPICS; pull-request check reads them the same way before it runs the checks.
 // Topics starting `ci-` are the Forgejo patch's suites, not settings.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -96,9 +96,9 @@ export function providerType(repository) {
   return match[1];
 }
 
-// The topics the running repository carries, as the suite action or ci-check read them.
+// The topics the running repository carries, as the suite action or pull-request check read them.
 export function currentTopics(value = process.env.CI_TOPICS) {
-  if (value === undefined) throw new Error("the repository's topics weren't read: the suite action sets CI_TOPICS from Forgejo's API (suites/topics.mjs), and ci-check reads them itself");
+  if (value === undefined) throw new Error("the repository's topics weren't read: the suite action sets CI_TOPICS from Forgejo's API (suites/topics.mjs), and pull-request check reads them itself");
   const topics = JSON.parse(value);
   if (!Array.isArray(topics) || topics.some(topic => typeof topic !== 'string')) throw new Error('CI_TOPICS must be a JSON list of topic names');
   return topics;

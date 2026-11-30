@@ -41,7 +41,7 @@ service, by the source it reports as on ntfy's `activity` topic: avatar-pack's i
 A CI selection is a property of the repository: one of its Forgejo topics. A suite reads the
 running repository's topics from Forgejo's API when it runs, never from the pull request's
 checkout, so a change can't alter its own gate: the suite action reads them with the job's
-token into `CI_TOPICS` (the suites pass it `token: ${{ github.token }}`), and `ci-check`
+token into `CI_TOPICS` (the suites pass it `token: ${{ github.token }}`), and `pull-request check`
 reads them with the PC's Forgejo sign-in (`FORGEJO_TOKEN`, else git's credential helper).
 A check's fingerprint includes them, so a topic change never reuses an earlier pass.
 Without its topic a setting is off. `topics.mjs` lists them.
@@ -338,7 +338,7 @@ other npm command working.
 
 Nothing stores a credential for them (nelsong6/forgejo README, Package sign-in). In CI
 the suite action sets `FORGEJO_PACKAGES_TOKEN` to the job's own short-lived token, so its jobs
-that read or publish packages set `enable-openid-connect`; `ci-check` sets it to the token
+that read or publish packages set `enable-openid-connect`; `pull-request check` sets it to the token
 OpenBao signs for the PC's role `forgejo-packages`. A Docker build gets it as the secret
 `FORGEJO_PACKAGES_TOKEN`:
 
@@ -480,7 +480,7 @@ private port come from Forgejo.
 
 ## Before a push
 
-`ci-check` (at-home-tools) runs `suites/check.mjs` in a repository's worktree: for the
+`pull-request check` (romaine-life/pull-request) runs `suites/check.mjs` in a repository's worktree: for the
 commits since the default branch, the check jobs its suites' pull-request run would start,
 through the same scripts. It reads each suite's `ci.yml` for the jobs, their conditions
 and their commands, so a suite change reaches it with no edit there. A test job runs only on
@@ -493,7 +493,7 @@ The repository's own workflows (`.forgejo/workflows`, else `.github/workflows`) 
 own steps and shells, after the jobs it needs, whose outputs decide its condition, or is
 named with why the pull request runs it instead. Secrets and variables, a matrix,
 containers, system package installs, reusable workflows, actions that aren't a composite
-action ci-check holds, and setting up the runner's machine leave a job to the pull request;
+action pull-request check holds, and setting up the runner's machine leave a job to the pull request;
 pipeline-templates' toolchain setup actions and `actions/setup-*` are skipped, the PC's own
 tools standing in as they do for the suites' checks. A job for the other system runs too,
 but its failing is reported as the pull request's to decide, and one whose twin for this

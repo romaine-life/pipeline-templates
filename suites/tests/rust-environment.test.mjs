@@ -10,7 +10,7 @@ test('a Forgejo git dependency is fetched through git with the token, and nothin
   assert.equal(env.GIT_CONFIG_VALUE_0, `Authorization: Basic ${Buffer.from('x-access-token:t0k').toString('base64')}`);
   assert.deepEqual(rustEnvironment('t0k', 'source = "registry+https://github.com/rust-lang/crates.io-index"'), {});
   assert.throws(() => rustEnvironment('', forgejo), /PRIVATE_GIT_TOKEN/);
-  // ci-check gives it this PC's sign-in when the lock names one (check.mjs).
+  // pull-request check gives it this PC's sign-in when the lock names one (check.mjs).
   assert.equal(forgejoGitDependency(forgejo), true);
   assert.equal(forgejoGitDependency('source = "registry+https://github.com/rust-lang/crates.io-index"'), false);
 });

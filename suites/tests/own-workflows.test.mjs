@@ -32,7 +32,7 @@ test("a custom shell line splits as the runner's does", () => {
   assert.deepEqual(words(line), ['pwsh', '-NoLogo', '-Command', "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}')))"]);
 });
 
-// The case ci-check missed (AHT-168): pipeline-templates' own suite tests, run by its CI on
+// The case pull-request check missed (AHT-168): pipeline-templates' own suite tests, run by its CI on
 // both systems, ran nowhere before a push.
 test("this repository's own suite tests run here on either system, the other system's job named as its twin", () => {
   const workflow = YAML.parse(fs.readFileSync(path.join(templates, '.forgejo/workflows/ci.yml'), 'utf8'));

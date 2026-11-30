@@ -23,7 +23,7 @@ export function output(name, value) {
   else console.log(`${name}=${value}`);
 }
 // Caches stay off a Windows PC's system drive (PIPT-47): CI_CACHE_ROOT, which home-sync's state
-// sets, else a runner's in D:\agents\ci\cache and a local run's (ci-check) in
+// sets, else a runner's in D:\agents\ci\cache and a local run's (pull-request check) in
 // D:\agents\ci-suites when the PC has a D: drive, under D:\agents with the other tool folders
 // rather than at the drive's root (SES-291).
 export function cacheRoot() {

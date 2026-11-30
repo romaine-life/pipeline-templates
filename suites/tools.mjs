@@ -17,7 +17,7 @@ export const tools = {
     linux:['0.10.0',`${mirror}/github/mozilla/sccache/releases/download/v0.10.0/sccache-v0.10.0-x86_64-unknown-linux-musl.tar.gz`,'1fbb35e135660d04a2d5e42b59c7874d39b3deb17de56330b25b713ec59f849b','sccache-v0.10.0-x86_64-unknown-linux-musl/sccache'],
     win32:['0.10.0',`${mirror}/github/mozilla/sccache/releases/download/v0.10.0/sccache-v0.10.0-x86_64-pc-windows-msvc.zip`,'6d8823b5c13e0dba776d88c537229256ecb2f01a1d775b507fd141cb55d30578','sccache-v0.10.0-x86_64-pc-windows-msvc/sccache.exe']
   },
-  // Windows builds too, so ci-check renders a repository's manifests on a home PC. Helm and
+  // Windows builds too, so pull-request check renders a repository's manifests on a home PC. Helm and
   // kustomize are the versions the home cluster's Argo CD (v3.6.1) bundles, so a check renders
   // a chart as Argo CD does (argo-cd hack/tool-versions.sh); they move with an Argo CD upgrade.
   helm: {

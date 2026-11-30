@@ -1,4 +1,4 @@
-// ci-check's half for a repository's own workflow files (.forgejo/workflows, else
+// pull-request check's half for a repository's own workflow files (.forgejo/workflows, else
 // .github/workflows), beside its suites: the jobs a pull request would start there. Each one
 // either runs here through its own steps, in the shell it names, or is named with why the
 // pull request is left to run it; none is left out of the report (AHT-168).
@@ -202,7 +202,7 @@ function evaluate(ast, ctx, failed) {
     case '<=': return Number(e(ast.a)) <= Number(e(ast.b));
     case '>=': return Number(e(ast.a)) >= Number(e(ast.b));
   }
-  throw new Error('ci-check: an expression it could not read');
+  throw new Error('pull-request check: an expression it could not read');
 }
 
 function resolve(ref, ctx) {
@@ -223,7 +223,7 @@ function resolve(ref, ctx) {
   if (head === 'inputs') return ctx.inputs?.[rest[0]] ?? '';
   if (head === 'steps') return rest[1] === 'outputs' ? ctx.steps?.[rest[0]]?.outputs?.[rest[2]] ?? '' : ctx.steps?.[rest[0]]?.outcome ?? '';
   if (head === 'needs') return rest[1] === 'result' ? ctx.needs?.[rest[0]]?.result ?? '' : ctx.needs?.[rest[0]]?.outputs?.[rest[2]] ?? '';
-  throw new Error(`ci-check can't read ${ref}`);
+  throw new Error(`pull-request check can't read ${ref}`);
 }
 const fill = (value, ctx) => String(value).replace(/\$\{\{\s*(.*?)\s*\}\}/gs, (_, e) => text(evaluate(parse(e), ctx, false)));
 const fillAll = (map, ctx) => Object.fromEntries(Object.entries(map || {}).map(([k, v]) => [k, fill(v, ctx)]));
@@ -266,7 +266,7 @@ function readAction(dir) {
   return null;
 }
 
-// What a `uses:` step is here: the checkout ci-check runs in, a toolchain setup the PC's
+// What a `uses:` step is here: the checkout pull-request check runs in, a toolchain setup the PC's
 // own tools stand in for, a check the default suite runs, a composite action to run, or
 // why it can't be any of those.
 export function action(uses, {root, repository, step = {}}) {
@@ -281,7 +281,7 @@ export function action(uses, {root, repository, step = {}}) {
   if (shared && provisioning.has(shared[1]) || /^actions\/setup-[\w-]+@/.test(uses)) return {kind: 'toolchain'};
   if (shared && shared[1] === 'check-fetches') return {kind: 'covered'};
   if (shared) {
-    if (shared[2] !== 'main') return {why: `uses ${uses}, and ci-check holds pipeline-templates' main`};
+    if (shared[2] !== 'main') return {why: `uses ${uses}, and pull-request check holds pipeline-templates' main`};
     const found = readAction(path.join(templates, 'actions', shared[1]));
     return found ? {kind: 'composite', action: found} : {why: `uses ${uses}, which isn't a composite action`};
   }
@@ -414,7 +414,7 @@ export function words(line) {
 export function shellCommand(shell, script, dir, jobOS) {
   const name = shell || (jobOS === 'win32' ? 'pwsh' : 'bash');
   const kind = /^(?:pwsh|powershell)\b/.test(name) ? 'ps' : /^cmd\b/.test(name) ? 'cmd' : /^(?:bash|sh)\b/.test(name) ? 'sh' : null;
-  if (!kind) throw new Error(`ci-check can't run the shell ${name}`);
+  if (!kind) throw new Error(`pull-request check can't run the shell ${name}`);
   const file = path.join(dir, `step-${process.hrtime.bigint()}.${{ps: 'ps1', cmd: 'cmd', sh: 'sh'}[kind]}`);
   if (name.includes('{0}')) {
     fs.writeFileSync(file, script);
@@ -464,7 +464,7 @@ function runSteps(steps, ctx, shellDefault, failed = false) {
         run(cmd.file, cmd.args, {cwd: path.resolve(ctx.root, fill(step['working-directory'] || '.', ctx)), env});
       } catch (e) {
         ok = false;
-        console.log(`ci-check: step "${step.name || String(step.run).trim().split('\n')[0]}": ${e.message}`);
+        console.log(`pull-request check: step "${step.name || String(step.run).trim().split('\n')[0]}": ${e.message}`);
       }
       ctx.env = {...ctx.env, ...readKeyFile(files.GITHUB_ENV)};
       ctx.path = [...fs.readFileSync(files.GITHUB_PATH, 'utf8').split(/\r?\n/).filter(Boolean).reverse(), ...ctx.path];
@@ -478,7 +478,7 @@ function runSteps(steps, ctx, shellDefault, failed = false) {
 
 // Runs one planned job; returns its outputs, or throws when a step failed.
 export function runJob(planned, workflow, context) {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-check-job-'));
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-check-job-'));
   const ctx = {...context, temp, jobOS: planned.os, steps: {}, path: [], env: {}};
   try {
     ctx.env = {
@@ -508,7 +508,7 @@ export function runOwn({root, repository, base, branch, files, platform = proces
   for (const file of fs.readdirSync(dir).filter(f => /\.ya?ml$/.test(f)).sort()) {
     let workflow;
     try { workflow = YAML.parse(fs.readFileSync(path.join(dir, file), 'utf8')); }
-    catch (e) { out.skipped.push(`${file}: ci-check can't read it: ${e.message}`); continue; }
+    catch (e) { out.skipped.push(`${file}: pull-request check can't read it: ${e.message}`); continue; }
     if (!workflow?.on || !starts(workflow.on, files, branch)) continue;
     const state = {};
     for (const j of planWorkflow(workflow, {root, repository, platform, name: file})) {
