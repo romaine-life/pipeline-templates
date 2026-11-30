@@ -503,6 +503,17 @@
         "release-go"
       ]
     },
+    "romaine-life/claude-pane": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/claude-transcripts": {
       "suites": [
         "go",
@@ -1320,6 +1331,17 @@
         "release-module"
       ]
     },
+    "romaine-life/strip-owner": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/strip-protocol": {
       "suites": [
         "go",
@@ -1393,6 +1415,17 @@
       ]
     },
     "romaine-life/tmux-preview": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
+    "romaine-life/tmux-strip": {
       "suites": [
         "go",
         "release"
