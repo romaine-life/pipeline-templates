@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {consumers, noTakeUp, ownModule, ownRequires, parseGoMod, takenUp} from '../go/modules.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {heldModules} from '../config.mjs';
 
 const goMod = `module github.com/romaine-life/fzt-terminal // the terminal
@@ -73,8 +76,11 @@ test("a module's take-up goes to each other fleet repository with the go suite w
 
 test('a take-up takes no held module, and a held module asks no repository about a take-up', async () => {
   const text = 'module github.com/romaine-life/phone\n\nrequire (\n\tgithub.com/romaine-life/at-home-tools v1.0.570\n\tgithub.com/romaine-life/agent-tools v0.0.0-20261129-abc\n\tgithub.com/romaine-life/auth v0.1.9\n)\n';
-  const held = heldModules();
-  assert.ok(held.has('github.com/romaine-life/at-home-tools') && held.has('github.com/romaine-life/agent-tools'), "fleet.json's heldModules");
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'held-')), 'fleet.json');
+  fs.writeFileSync(file, JSON.stringify({heldModules: ['github.com/romaine-life/at-home-tools', 'github.com/romaine-life/agent-tools'], repos: {}}));
+  const held = heldModules(file);
+  assert.ok(held.has('github.com/romaine-life/at-home-tools') && held.has('github.com/romaine-life/agent-tools'), "a fleet file's heldModules");
+  assert.equal(heldModules().size, 0, "fleet.json holds nothing now (PIPT-71)");
   assert.deepEqual(ownRequires(text), ['github.com/romaine-life/agent-tools', 'github.com/romaine-life/at-home-tools', 'github.com/romaine-life/auth']);
   assert.deepEqual(takenUp(text, held), ['github.com/romaine-life/auth']);
   assert.deepEqual(takenUp(text, new Set()), ownRequires(text));
