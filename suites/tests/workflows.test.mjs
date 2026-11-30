@@ -237,7 +237,7 @@ test("an app's delivery is the suite's own job, with the job identity its certif
 // (SES-318): strip-owner follows home-sync.yml's PC runs by their name, pcs (agent-tools
 // pr/pcs.go), and an app's delivery by its own, deliver. Nothing calls a deliver workflow
 // any more, and the release suite has no pcs job.
-test('only home-sync.yml has a job named pcs',()=>{
+test('only home-sync.yml and the default suite have a job named pcs',()=>{
   const workflows=path.join(suites,'..','.forgejo','workflows');
   assert.ok(!fs.existsSync(path.join(workflows,'deliver.yml')));
   const files=[...fs.readdirSync(workflows).map(file=>path.join(workflows,file)),
@@ -246,9 +246,10 @@ test('only home-sync.yml has a job named pcs',()=>{
   for(const file of files) {
     const text=fs.readFileSync(file,'utf8');
     assert.doesNotMatch(text,/workflows\/deliver\.yml/,file);
-    for(const [name,job] of Object.entries(YAML.parse(text).jobs || {}))if(name==='pcs' || job.name==='pcs')named.push(path.basename(file));
+    for(const [name,job] of Object.entries(YAML.parse(text).jobs || {}))if(name==='pcs' || job.name==='pcs')named.push(path.relative(path.join(suites,'..'),file).split(path.sep).join('/'));
   }
-  assert.deepEqual(named.sort(),['home-sync.yml']);
+  // The default suite's push run starts the PCs for a repository with the home-sync-push topic (PIPT-85).
+  assert.deepEqual(named.sort(),['.forgejo/workflows/home-sync.yml','suites/default/ci.yml']);
 });
 test("a PR's image check stamps the tag its merge would take and keeps the image for that merge to publish",()=>{
   for(const [suite,kind] of [['web-app','web'],['cluster-service','cluster']]) {

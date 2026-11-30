@@ -30,7 +30,7 @@ export const settingTopics = [
   'release-source', 'release-module', ...releaseToolchains.map(kind => `release-${kind}`),
   'version-from-manifest', 'version-four-part', 'app',
   ...Object.keys(rustBuilds).map(platform => `rust-build-${platform}`),
-  'release-external', 'release-tofu-provider', 'no-take-up',
+  'release-external', 'release-tofu-provider', 'no-take-up', 'home-sync-push',
 ];
 const known = new Set(settingTopics);
 // What applies a repository where it runs, which strip-owner waits for before a merge is
@@ -80,6 +80,9 @@ export function resolve(entry, topics, repo = 'owner/repo') {
   // release dispatches it with the tag it reserved, and learns the part's files from what that
   // build uploads (complete-external.mjs), so nothing here names them (PIPT-42).
   if (on.has('release-external')) section('release').external = [{id: 'build', workflow: 'build.yml'}];
+  // A push to the default branch starts each home PC's home-sync run (default/ci.yml's pcs job,
+  // release/home-sync.mjs): the configuration repositories, and at's menus (PIPT-85).
+  if (on.has('home-sync-push')) cfg.homeSync = true;
   if (on.has('release-module')) section('release').module = true;
   const toolchains = releaseToolchains.filter(kind => on.has(`release-${kind}`));
   if (toolchains.length) section('release').toolchains = toolchains;

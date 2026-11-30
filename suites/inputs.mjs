@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import {capture, output} from './lib.mjs';
+import {api, capture, output, request} from './lib.mjs';
 import {config} from './config.mjs';
 import {nodeVersion,pythonVersion,releaseManifest,tofuVersion} from './conventions.mjs';
 import {inputs,relevant} from './input-patterns.mjs';
@@ -82,6 +82,21 @@ export async function scope(suite) {
   if (suite === 'tofu') {
     const pushed = process.env.GITHUB_EVENT_NAME === 'push' ? pushFiles() : null;
     output('apply', process.env.GITHUB_EVENT_NAME !== 'pull_request' && (pushed === null || relevant(pushed, 'tofu.plan')));
+  }
+  // A push to the default branch of a repository with the home-sync-push topic starts each PC's
+  // home-sync run, in full or Claude config alone, when it changed a file the PCs take
+  // (release/home-sync.mjs, pushMode; PIPT-85).
+  if (suite === 'default') {
+    let homeSync = '';
+    if (cfg.homeSync && process.env.GITHUB_EVENT_NAME === 'push') {
+      const {claudeFolder, homeSyncFile, homeSyncPaths, pushMode} = await import('./release/home-sync.mjs');
+      const files = capture('git', ['ls-files', '-z']).split('\0').filter(Boolean);
+      const mode = await pushMode({folder: claudeFolder(files), paths: homeSyncPaths(fs.existsSync(homeSyncFile) ? fs.readFileSync(homeSyncFile, 'utf8') : null),
+        sha: process.env.GITHUB_SHA, runId: process.env.GITHUB_RUN_ID, get: part => request(`${api()}/${part}`),
+        diff: (from, to) => capture('git', ['diff', '--name-only', '-z', '--no-renames', from, to]).split('\0').filter(Boolean)});
+      homeSync = mode === 'none' ? '' : mode;
+    }
+    output('home-sync', homeSync);
   }
   output('has-services', Object.keys(cfg.service || {}).length > 0);
   const platforms=testPlatforms(suite,cfg,platform=>relevant(of(testInputs),testInputs,testFound) && needed(`${suite}.test`,platform));

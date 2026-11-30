@@ -159,3 +159,19 @@ test('the runs are read a page at a time until a short page', async () => {
   assert.equal(mode, 'claude');
   assert.equal(read, 2);
 });
+
+test("a push's home-sync run: none when no file the PCs take changed, Claude config alone, or full (PIPT-85)", async () => {
+  const {homeSyncPaths, pushMode, claudeFolder} = await import('../release/home-sync.mjs');
+  const runs = {workflow_runs: [{id: 9, workflow_id: 'default/ci.yml', event: 'push', status: 'success', commit_sha: 'b'.repeat(40)}, {id: 10, workflow_id: 'default/ci.yml', event: 'push', status: 'running', commit_sha: 'h'}]};
+  const mode = (changed, paths, folder = 'claude/') => pushMode({folder, paths, sha: 'h', runId: '10', get: async () => runs, diff: () => changed, log: () => {}});
+  const menus = homeSyncPaths('{"paths": ["trees/*-menu.json", "!trees/profile-*-menu.json"]}');
+  assert.equal(await mode(['trees/bookmarks.json', 'trees/profile-3-menu.json'], menus), 'none');
+  assert.equal(await mode(['trees/home-menu.json'], menus, ''), 'full');
+  assert.equal(await mode(['claude/CLAUDE.md'], null), 'claude');
+  assert.equal(await mode(['claude/CLAUDE.md', 'pwsh/profile.ps1'], null), 'full');
+  assert.equal(await pushMode({folder: '', paths: null, sha: 'h', runId: '10', get: async () => ({workflow_runs: []}), diff: () => [], log: () => {}}), 'full');
+  assert.equal(claudeFolder(['setup/claude/CLAUDE.md', 'setup/init.sh']), 'setup/claude/');
+  assert.equal(claudeFolder(['README.md']), '');
+  assert.throws(() => homeSyncPaths('{"paths": [], "x": 1}'), /paths alone/);
+  assert.throws(() => homeSyncPaths('{"paths": []}'), /list of globs/);
+});
