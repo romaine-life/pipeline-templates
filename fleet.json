@@ -418,6 +418,16 @@
         "web-image"
       ]
     },
+    "romaine-life/authenticode": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
+      ]
+    },
     "romaine-life/browser-test": {
       "suites": [
         "go",
@@ -888,6 +898,16 @@
         "release-go"
       ]
     },
+    "romaine-life/ownsettings": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
+      ]
+    },
     "romaine-life/ozzy-mari-extravaganza": {
       "suites": [
         "go",
@@ -952,6 +972,16 @@
         "rust-build-gba"
       ]
     },
+    "romaine-life/preview": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
+      ]
+    },
     "romaine-life/pull-request": {
       "suites": [
         "go",
@@ -983,6 +1013,16 @@
         "app",
         "go-test-windows",
         "release-go"
+      ]
+    },
+    "romaine-life/routerfw": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
       ]
     },
     "romaine-life/search": {
@@ -1093,6 +1133,16 @@
         "app",
         "go-test-windows",
         "release-go"
+      ]
+    },
+    "romaine-life/termconsole": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
       ]
     },
     "romaine-life/terminal-share": {
