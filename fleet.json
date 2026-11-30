@@ -327,6 +327,16 @@
         "docs"
       ]
     },
+    "romaine-life/alertstate": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
+      ]
+    },
     "romaine-life/ambience": {
       "suites": [
         "go",
@@ -401,6 +411,16 @@
         "app",
         "go-test-windows",
         "release-go"
+      ]
+    },
+    "romaine-life/attend": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-linux",
+        "release-module"
       ]
     },
     "romaine-life/auth": {
@@ -483,6 +503,36 @@
         "release-go"
       ]
     },
+    "romaine-life/claudeplugin": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
+      ]
+    },
+    "romaine-life/cluster": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-linux",
+        "release-module"
+      ]
+    },
+    "romaine-life/codexguidance": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
+      ]
+    },
     "romaine-life/composer": {
       "suites": [
         "go",
@@ -544,6 +594,36 @@
         "app",
         "go-test-windows",
         "release-go"
+      ]
+    },
+    "romaine-life/eventlogs": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
+      ]
+    },
+    "romaine-life/feed-client": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
+      ]
+    },
+    "romaine-life/forgejo-api": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
       ]
     },
     "romaine-life/forgejo-move": {
@@ -787,6 +867,16 @@
         "release-go"
       ]
     },
+    "romaine-life/logship": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
+      ]
+    },
     "romaine-life/macrocraft": {
       "suites": [
         "docs"
@@ -852,6 +942,26 @@
         "app",
         "go-test-windows",
         "release-go"
+      ]
+    },
+    "romaine-life/nas-admin": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
+      ]
+    },
+    "romaine-life/nascred": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
       ]
     },
     "romaine-life/netclient": {
@@ -1037,6 +1147,16 @@
         "release-go"
       ]
     },
+    "romaine-life/sessionnote": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
+      ]
+    },
     "romaine-life/shell-config": {
       "suites": [
         "powershell"
@@ -1197,6 +1317,16 @@
         "app",
         "go-test-windows",
         "release-go"
+      ]
+    },
+    "romaine-life/transcript": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-linux",
+        "release-module"
       ]
     },
     "romaine-life/travel": {
