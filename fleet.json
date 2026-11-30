@@ -405,6 +405,17 @@
         "web-image"
       ]
     },
+    "romaine-life/browser-test": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/chess-tactics": {
       "suites": [
         "cluster-service",
@@ -415,6 +426,17 @@
         "service-postgres",
         "web-history",
         "web-image"
+      ]
+    },
+    "romaine-life/chrome-tab": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
       ]
     },
     "romaine-life/composer": {
