@@ -513,6 +513,19 @@
         "release-go"
       ]
     },
+    "romaine-life/forgejo-move": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-race",
+        "go-test-linux",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/forgejo-sync": {
       "suites": [
         "cluster-service",
@@ -746,6 +759,17 @@
       ]
     },
     "romaine-life/magnet-open": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
+    "romaine-life/menu-save": {
       "suites": [
         "go",
         "release"
@@ -1113,6 +1137,17 @@
       ]
     },
     "romaine-life/window-shot": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
+    "romaine-life/worktree": {
       "suites": [
         "go",
         "release"
