@@ -198,7 +198,7 @@ command as a list of arguments, and the platform it runs on.
 
 The default suite runs each as a job of `check-extra-linux` or `check-extra-windows`
 (`check-extra-linux (store)`), in the repository's root, after its checkout; `pull-request check`
-runs them too. Linux checks run on the cluster runner with the repository's Node and Python
+runs those of the PC's platform, as it runs the tests. Linux checks run on the cluster runner with the repository's Node and Python
 (`.nvmrc`, `.python-version`) and, with a `go.mod`, its Go; Windows checks on upstairspc's host
 runner, with what that PC has (its identity, Git Bash, tmux). `${BASE}`, the commit the pull
 request is compared with, is the one substitution, and a check that names it gets the history

@@ -33,9 +33,13 @@ test('each declared check is a job of its platform matrix, which pull-request ch
   assert.equal(nativeJob('default.extra', 'tmux', undefined, 'windows'), 'check-extra-windows (tmux)');
   assert.throws(() => nativeJob('default.extra', 'store'), /needs its platform/);
   const outputs = {'extra-linux': 'true', 'extra-linux-checks': '{"check":["store"]}', 'extra-windows': 'true', 'extra-windows-checks': '{"check":["tmux"]}'};
-  const jobs = plan('default', outputs, {}, 'win32').filter(job => job.name.startsWith('default/check-extra'));
-  assert.deepEqual(jobs.map(job => job.name), ['default/check-extra-linux (store)', 'default/check-extra-windows (tmux)']);
-  for (const job of jobs) assert.equal(job.steps.at(-1).args.at(-1).replaceAll('\\', '/').endsWith('suites/default/checks.mjs'), true);
-  assert.deepEqual(jobs.map(job => job.steps.at(-1).env), [{CHECK: 'store'}, {CHECK: 'tmux'}]);
+  // Each runs on its own platform; the other's are the pull request's.
+  for (const [platform, runs, skipped] of [['win32', 'tmux', 'store'], ['linux', 'store', 'tmux']]) {
+    const jobs = plan('default', outputs, {}, platform).filter(job => job.name.startsWith('default/check-extra'));
+    const job = jobs.find(job => job.name.endsWith(`(${runs})`));
+    assert.equal(job.steps.at(-1).args.at(-1).replaceAll('\\', '/').endsWith('suites/default/checks.mjs'), true);
+    assert.deepEqual(job.steps.at(-1).env, {CHECK: runs});
+    assert.match(jobs.find(job => job.name.endsWith(`(${skipped})`)).skip, /^runs on /);
+  }
   assert.deepEqual(plan('default', {...outputs, 'extra-linux': 'false', 'extra-windows': 'false'}, {}, 'win32').filter(job => job.name.startsWith('default/check-extra')), []);
 });

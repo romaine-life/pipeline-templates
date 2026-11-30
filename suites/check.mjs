@@ -25,8 +25,9 @@ export const ciOnly = {
   'release/check-package': 'packages and signs the release',
   'tofu/check-plan': "plans against live state as CI's identity",
 };
-// A test job runs on its own platform: Linux tests aren't run on Windows, nor the reverse.
-const pinned = new Set(['test-linux', 'test-windows', 'service-test', 'parse-legacy']);
+// A test job runs on its own platform: Linux tests aren't run on Windows, nor the reverse. So
+// does a declared check, a command that names its platform (default/checks.mjs).
+const pinned = new Set(['test-linux', 'test-windows', 'service-test', 'parse-legacy', 'extra-linux', 'extra-windows']);
 
 export function condition(expression) {
   const terms = [];
