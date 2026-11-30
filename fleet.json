@@ -942,6 +942,17 @@
         "release-go"
       ]
     },
+    "romaine-life/search": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/shell-config": {
       "suites": [
         "powershell"
