@@ -645,6 +645,17 @@
         "release-go"
       ]
     },
+    "romaine-life/homesvc": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/ics-to-gcal": {
       "suites": [
         "go",
@@ -774,6 +785,17 @@
         "web-image"
       ]
     },
+    "romaine-life/nas": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/one-copy": {
       "suites": [
         "go",
@@ -800,6 +822,17 @@
       ]
     },
     "romaine-life/ozzy-mari-extravaganza": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
+    "romaine-life/pcloud-backup": {
       "suites": [
         "go",
         "release"
@@ -864,6 +897,17 @@
       ]
     },
     "romaine-life/recorder": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
+    "romaine-life/router": {
       "suites": [
         "go",
         "release"

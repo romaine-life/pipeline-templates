@@ -7,6 +7,7 @@
     {"repo": "romaine-life/at-terminal", "paths": ["misc/windows-desktop-test.ps1"], "reason": "A hand-run desktop test, whose log is its own report for the person running it."},
     {"repo": "nelsong6/at-tmux", "paths": ["regress/**"], "reason": "tmux's regression tests, whose logs are each test's own output."},
     {"repo": "romaine-life/at-home-tools", "paths": ["internal/logship/logship.go", "internal/homesvc/container_logs.go", "internal/homesvc/script_logs.go"], "reason": "log-ship and homesvc copy other programs' lines into the pile's day files; they write no line of their own there."},
+    {"repo": "romaine-life/homesvc", "paths": ["internal/homesvc/container_logs.go", "internal/homesvc/script_logs.go"], "reason": "homesvc copies NAS containers' and scripts' lines into the pile's day files; it writes no line of its own there (moved from at-home-tools, AHT-254)."},
     {"repo": "romaine-life/terraform-provider-forgejo", "paths": ["main.go"], "reason": "A Terraform provider's stderr is read by tofu as the plugin's log, never shipped."},
     {"repo": "romaine-life/terraform-provider-openproject", "paths": ["main.go"], "reason": "A Terraform provider's stderr is read by tofu as the plugin's log, never shipped."},
     {"repo": "romaine-life/spirelens", "paths": ["Core/SafeLogger.cs"], "reason": "Core logs through the game's own logger into its godot.log; the console fallback runs only where there is no game (Core's tests and offline tools), whose console is their output."},
