@@ -55,6 +55,24 @@ provider "registry.opentofu.org/hashicorp/external" {
   ]
 }
 
+provider "registry.opentofu.org/hashicorp/helm" {
+  version     = "3.3.0"
+  constraints = "3.3.0"
+  hashes = [
+    "h1:MoUoWd56qOteNNVkYzKK5u5j7Xv/RAknMvZtm6PcTXo=",
+    "zh:2c8cb4f322eb11396b053fde8f6e69cad689b46a15bddba458526342dae566db",
+  ]
+}
+
+provider "registry.opentofu.org/hashicorp/kubernetes" {
+  version     = "3.6.0"
+  constraints = "3.6.0"
+  hashes = [
+    "h1:Uf38uxqfGRhexooGFqSk2NB1pCU663sAUC1vxhryAAk=",
+    "zh:b4166b0d00a41cd86e84ef6ef9c9979b401f7d0cdf328f846d28b285dd1d0b45",
+  ]
+}
+
 provider "registry.opentofu.org/hashicorp/random" {
   version     = "3.9.0"
   constraints = "3.9.0"

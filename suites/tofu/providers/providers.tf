@@ -35,6 +35,15 @@ terraform {
       source  = "hashicorp/vault"
       version = "5.13.0"
     }
+    # infra-bootstrap's Argo CD install and root app on infra-aks (PIPT-89).
+    helm = {
+      source  = "hashicorp/helm"
+      version = "3.3.0"
+    }
+    kubernetes = {
+      source  = "hashicorp/kubernetes"
+      version = "3.6.0"
+    }
     # Nelson's fork of svalabs/forgejo, with import for forgejo_repository_action_variable,
     # forgejo_actions_runner(s) with every runner listed (FORGEJO-66), forgejo_authorized_integration (AVATARS-6),
     # and forgejo_repository_topics and forgejo_repository_archive (PIPT-78).
