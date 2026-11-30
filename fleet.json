@@ -327,6 +327,17 @@
         "docs"
       ]
     },
+    "romaine-life/agent-guidance": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/alertstate": {
       "suites": [
         "go",
@@ -1148,6 +1159,17 @@
         "release-go"
       ]
     },
+    "romaine-life/repo-read": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/router": {
       "suites": [
         "go",
@@ -1445,6 +1467,17 @@
       ]
     },
     "romaine-life/window-shot": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
+    "romaine-life/work-item-management": {
       "suites": [
         "go",
         "release"
