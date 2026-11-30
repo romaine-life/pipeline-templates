@@ -5,6 +5,7 @@ import YAML from 'yaml';
 import {capture, run} from '../lib.mjs';
 import {tool} from '../tools.mjs';
 import {goEnvironment} from './environment.mjs';
+import {upstreamDir, upstreamFile} from './upstream.mjs';
 import {goParts, goReleaserBuilds, goReleaserConfig, unreleasedCommands, unstampedBuilds} from './goreleaser.mjs';
 
 // A DLL cgo builds links through MinGW's gcc, which can leave it importing a MinGW runtime
@@ -21,8 +22,10 @@ export function mingwRuntimeImports(objdump) {
 // and dist/ may already hold staged dependencies, so it writes to a folder of its own, and the
 // programs and DLLs it lists in artifacts.json move to dist/ (the DLLs' C headers stay behind).
 export async function buildGo(part=process.env.RELEASE_PART || 'go') {
-  goEnvironment();
   const builds=goReleaserBuilds(),missing=unreleasedCommands(builds);
+  // A fork's upstream/, which go/upstream.mjs made before setup-go, is what one of its builds builds.
+  if (fs.existsSync(upstreamFile) && !builds.some(b=>b.dir===upstreamDir)) throw new Error(`${goReleaserConfig} builds nothing from ${upstreamDir}/, where ${upstreamFile}'s module is (dir: ${upstreamDir})`);
+  goEnvironment(builds.map(b=>b.dir));
   if (missing.length) throw new Error(`${goReleaserConfig} builds no program from ${missing.join(', ')}`);
   const unstamped=unstampedBuilds(builds);
   if (unstamped.length) throw new Error(`${goReleaserConfig}: a build doesn't carry the release's VERSION:\n${unstamped.join('\n')}`);

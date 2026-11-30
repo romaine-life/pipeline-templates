@@ -29,7 +29,7 @@ export function releasePlan(cfg=config(),goBuilds) {
   if(!builds)for(const part of release.external)include.push({id:part.id,toolchain:'external',target:part.id,features:'',noDefault:false,runner:'ubuntu-latest'});
   // The release's own part: what its builds leave, and a joined image's image.txt, which the
   // release builds itself however its other parts are built (an image beside an external part
-  // alone: nelsong6/forgejo-runner's Linux runner and its Windows runner).
+  // alone).
   const local=builds || Boolean(release.image);
   return {matrix:{include},local,external:(release.external || []).map(part=>({id:part.id,workflow:part.workflow})),app:release.app === true,image:release.image || ''};
 }

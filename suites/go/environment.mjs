@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 // Our Go modules' prefixes. A module is named for where it lives, forgejo.romaine.life/romaine-life/
 // (AGT-85); github.com/romaine-life/ is the older name, after the GitHub push mirrors, which the
 // modules named before it keep. Both come from Forgejo.
@@ -29,8 +30,12 @@ export function gitConfigFile(git) {
     return `[${section} "${quote(sub)}"]\n\t${name} = "${quote(value)}"\n`;
   }).join('');
 }
-export function goEnvironment() {
-  const settings = goPrivate(fs.readFileSync('go.mod', 'utf8'), process.env.PRIVATE_GO_TOKEN);
+// The go.mod files read are the root's and those of the folders a release builds in
+// (.goreleaser.yaml's dir), each that exists: a fork's upstream/ has no root go.mod beside it.
+export function goEnvironment(dirs = ['.']) {
+  const mods = [...new Set(['.', ...dirs])].map(dir => path.join(dir, 'go.mod')).filter(file => fs.existsSync(file));
+  if (!mods.length) throw new Error(`no go.mod at the root or in ${dirs.join(', ')}`);
+  const settings = goPrivate(mods.map(file => fs.readFileSync(file, 'utf8')).join('\n'), process.env.PRIVATE_GO_TOKEN);
   if (!settings) return;
   const env = {...settings.env, GIT_CONFIG_COUNT: String(settings.git.length)};
   settings.git.forEach(([key, value], i) => Object.assign(env, {[`GIT_CONFIG_KEY_${i}`]: key, [`GIT_CONFIG_VALUE_${i}`]: value}));

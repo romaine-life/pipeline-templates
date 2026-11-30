@@ -183,6 +183,17 @@ links the package (`main` is the program's own) and `go doc` that the package de
 variable. Every build that fails is listed at once. Whether a program reads its version is its
 own business; the check is about the stamp landing.
 
+A build's `dir` is the folder it builds in: a module of its own (nelsong6/forgejo-runner's
+`windows/drain`), else the root. A Go fork that builds upstream's module rather than holding
+its source (the runner's Windows build, PIPT-83) names it in `release/upstream.json`,
+`{"module": "code.forgejo.org/forgejo/runner", "patches": ["windows/patches", "patches"]}`, and
+its builds of it take `dir: upstream`. Before Go is set up, the release unpacks the module at
+the root `VERSION`'s release (the fork's version file: `v13.2.1` is
+`code.forgejo.org/forgejo/runner/v13@v13.2.1`, its zip from the home Go proxy) into `upstream/`,
+applies each listed folder's `*.patch` in turn, by name, outside the repository's line-ending
+settings, and fails naming a patch that no longer applies; the Go it sets up is the one
+upstream's `go.mod` names (`go/upstream.mjs`).
+
 ## A Go PR whose go.mod conflicts with its base
 
 A PR that takes a module's new release itself and the take-up that took it too change the same
@@ -222,8 +233,7 @@ image (fzt-frontend) is checked and kept by the `cluster-service` suite's image 
 `module` job publishes it.
 
 A joined image is the release's own part even when the release builds nothing else, its only
-other part `release-external` (nelsong6/forgejo-runner: the Linux runner image, and the Windows
-runner its `build.yml` builds): `check-package` checks and keeps the image with no
+other part `release-external`: `check-package` checks and keeps the image with no
 `check-build` to wait for, and the merge's `finalize` publishes it and stages its `image.txt`
 beside the part `build.yml` uploads; the release is complete once both are in. The plan's
 `has-local` says whether the release builds parts of its own, and `local-part` whether it

@@ -278,8 +278,14 @@ jobs:
       with:
         token: ${{ github.token }}
     - uses: ./_ci/actions/home-cache
+    # A Go fork's upstream module, patched (go/upstream.mjs), whose go.mod names the Go it builds with.
+    - run: node _ci/suites/go/upstream.mjs
+      id: upstream
+      if: matrix.toolchain == 'go'
     - uses: ./_ci/actions/setup-go
       if: matrix.toolchain == 'go'
+      with:
+        go-version-file: ${{ steps.upstream.outputs.go-mod }}
     - uses: ./_ci/actions/rust-toolchain
       with:
         toolchain: project
@@ -524,8 +530,14 @@ jobs:
       with:
         token: ${{ github.token }}
     - uses: ./_ci/actions/home-cache
+    # A Go fork's upstream module, patched (go/upstream.mjs), whose go.mod names the Go it builds with.
+    - run: node _ci/suites/go/upstream.mjs
+      id: upstream
+      if: matrix.toolchain == 'go'
     - uses: ./_ci/actions/setup-go
       if: matrix.toolchain == 'go'
+      with:
+        go-version-file: ${{ steps.upstream.outputs.go-mod }}
     - uses: ./_ci/actions/rust-toolchain
       with:
         toolchain: project
