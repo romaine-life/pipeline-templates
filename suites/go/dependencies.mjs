@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import {capture, run, requirePublish} from '../lib.mjs';
 import {proposeDependencies} from '../deps-pr.mjs';
 import {mergeUp} from './conflicts.mjs';
-import {heldModules, ownRequires, prefix, takenUp} from './modules.mjs';
+import {heldModules, noTakeUp, ownRequires, prefix, takenUp} from './modules.mjs';
+import {currentRepository} from '../config.mjs';
 requirePublish();
 const writeToken = () => {
   if (!process.env.TOKEN) throw new Error('missing TOKEN, a Forgejo write token from actions/forgejo-token');
@@ -21,6 +22,8 @@ if (process.env.MERGE_UP_PR) {
   await mergeUp({number: Number(process.env.MERGE_UP_PR), head: process.env.MERGE_UP_HEAD, token, env: goEnv(token)});
   process.exit(0);
 }
+// A no-take-up repository takes nothing, whoever dispatched the take-up (AHT-257).
+if (noTakeUp(currentRepository())) { console.log(`${currentRepository()} is no-take-up: its requirements move only by hand`); process.exit(0); }
 // Otherwise a take-up: every github.com/romaine-life/ module go.mod requires, held ones aside
 // (go/modules.mjs).
 const text = fs.existsSync('go.mod') ? fs.readFileSync('go.mod', 'utf8') : '';

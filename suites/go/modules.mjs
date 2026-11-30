@@ -45,6 +45,10 @@ export function ownRequires(text) {
   return [...new Set(requires.filter(path => path.startsWith(prefix) && path !== module))].sort();
 }
 
+// Whether a fleet repository is no-take-up: its requirements move only by hand, so no take-up
+// is dispatched to it and one dispatched anyway (strip-owner's) changes nothing (AHT-257).
+export const noTakeUp = (repository, repos = fleet()) => Boolean(repos[repository]?.topics?.includes('no-take-up'));
+
 // Modules no take-up takes while their repositories are taken apart (AHT-231 stage 6,
 // AGT-85). Each merge to one released it into every repository requiring it, each of those
 // then released and delivered to every PC, and the split's merges queued 160 jobs on
@@ -64,8 +68,7 @@ export async function consumers(module, {token, repos = fleet(), base = server()
   if (heldModules.has(module)) return [];
   const found = [];
   for (const [repository, entry] of Object.entries(repos)) {
-    // A no-take-up repository's requirements move only by hand (at-home-tools while AHT-231 dismantles it).
-    if (repository === self || !entry.suites?.includes('go') || entry.topics?.includes('no-take-up')) continue;
+    if (repository === self || !entry.suites?.includes('go') || noTakeUp(repository, repos)) continue;
     const repo = await request(`${base}/api/v1/repos/${repository}`, {token, allow404: true});
     if (!repo || repo.empty || repo.archived) continue;
     const text = await request(`${base}/api/v1/repos/${repository}/raw/go.mod?ref=${encodeURIComponent(repo.default_branch)}`, {token, allow404: true, text: true});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {consumers, heldModules, ownModule, ownRequires, parseGoMod, takenUp} from '../go/modules.mjs';
+import {consumers, heldModules, noTakeUp, ownModule, ownRequires, parseGoMod, takenUp} from '../go/modules.mjs';
 
 const goMod = `module github.com/romaine-life/fzt-terminal // the terminal
 
@@ -79,4 +79,12 @@ test('a take-up takes no held module, and a held module asks no repository about
   try {
     assert.deepEqual(await consumers('github.com/romaine-life/at-home-tools', {token: 't', repos: {'romaine-life/phone': {suites: ['go', 'release']}}, base: 'https://f.example', self: 'romaine-life/at-home-tools'}), []);
   } finally { globalThis.fetch = saved; }
+});
+
+test('a no-take-up repository is one whose fleet entry has the topic', () => {
+  const repos = {'o/held': {suites: ['go'], topics: ['app', 'no-take-up']}, 'o/open': {suites: ['go'], topics: ['app']}, 'o/bare': {suites: ['go']}};
+  assert.equal(noTakeUp('o/held', repos), true);
+  assert.equal(noTakeUp('o/open', repos), false);
+  assert.equal(noTakeUp('o/bare', repos), false);
+  assert.equal(noTakeUp('o/unlisted', repos), false);
 });
