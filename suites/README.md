@@ -76,6 +76,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 | `release-source` | A documentation repository cuts a source release |
 | `release-module` | A Go library, or a data repository its services load (avatar-pack): a merge that changes the code takes the next tag and publishes it with its source, building nothing; each live repository with the go suite (`ci-go`) whose `go.mod` requires it gets a take-up (`go/dependencies.yml`), unless it is `no-take-up` |
 | `release-go`, `release-rust`, `release-npm`, `release-python`, `release-dotnet`, `release-cmake`, `release-powershell` | The toolchains a release builds |
+| `release-generated` | The release ships the repository's [generated files](#generated-files): its generate script's `release/` folder, built where the script runs |
 | `rust-build-windows-amd64`, `rust-build-windows-arm64`, `rust-build-linux-amd64`, `rust-build-linux-arm64`, `rust-build-gba` | The Rust release targets (`gba` is a Game Boy Advance ROM); with none, Linux x86_64 |
 | `version-from-manifest` | The version series comes from the root manifest's version, or a fork's `VERSION` file; for a release that builds nothing, from its pinned download's ([What a release downloads](#what-a-release-downloads)) |
 | `version-four-part` | Versions take a fourth part, `.0` |
@@ -330,6 +331,29 @@ from the pin, copies it to its snapshot address (never replacing a copy already 
 proposes the lock that pins it as a take-up PR, whose merge releases it. Its job publishes with
 its own token, so the repository needs its line in nelsong6/artifact-keeper's
 `k8s/publishers.txt`: `snapshots <owner>/<repo> <Forgejo id>`.
+
+## Generated files
+
+What a repository's tests and release read but it doesn't commit, because it is made from pinned
+inputs and too large to keep (music-core's beat model, exported from a PyTorch checkpoint, with its
+PyTorch reference), is made by a script its Python project names in `pyproject.toml`
+(`layout.mjs`, `generated/generate.mjs`, PIPT-82):
+
+```toml
+[tool.pipeline-templates]
+generate = "generate.py"
+```
+
+One project may name one. The suites run it with uv in the project's locked environment
+(`uv run --frozen`, `uv.lock` beside it), from the project's folder, with `GENERATED` the empty
+folder it writes, on Windows when the project resolves for Windows alone (`[tool.uv]
+environments = ["sys_platform == 'win32'"]`), else on Linux. What it makes is kept on the runner
+by a fingerprint of the project's files, so it runs again only when they change, and nothing
+unused for two weeks stays. The Rust and Python suites' tests on that platform run with
+`GENERATED` naming it; on the other, they run without. With `release-generated`, its `release/`
+folder is a part of the release, built on that platform: each file there publishes under its own
+name and a folder as one archive (music-core's `release/model/` as `model-windows.zip`), beside the
+release's downloads.
 
 ## An app's manifest on a pull request
 

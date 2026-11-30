@@ -1,7 +1,9 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import TOML from '@iarna/toml';
 import YAML from 'yaml';
 import {safePath, tracked} from './lib.mjs';
+import {pythonProjects} from './conventions.mjs';
 
 // The settings a repository's files decide (PIPT-30): what its cluster service renders,
 // where its image builds, which file pins the image, and which npm packages it tests. Read
@@ -150,11 +152,44 @@ export function rustTargets(targets, text) {
   });
 }
 
+// A repository's generated files (PIPT-82): what its tests and release read but it doesn't commit
+// (music-core's beat model, exported from a checkpoint), made by the script one of its Python
+// projects names in pyproject.toml's [tool.pipeline-templates] generate (generated/generate.mjs).
+// The script runs on Windows when the project's lock resolves for Windows alone ([tool.uv]
+// environments), else on Linux. The suites whose tests get the files, beside the release that
+// ships them (release-generated).
+export const generatedFor = ['rust', 'python'];
+const windowsOnly = environments => Array.isArray(environments) && environments.length > 0 &&
+  environments.every(marker => typeof marker === 'string' && /\bsys_platform\s*==\s*['"]win32['"]/.test(marker));
+export function generator(files, read = readFile) {
+  const found = [];
+  for (const project of pythonProjects(files)) {
+    const text = read(project === '.' ? 'pyproject.toml' : `${project}/pyproject.toml`);
+    if (!text) continue;
+    const value = TOML.parse(text), settings = value.tool?.['pipeline-templates'];
+    if (settings === undefined) continue;
+    const where = `${project === '.' ? '' : `${project}/`}pyproject.toml`;
+    if (typeof settings !== 'object' || Object.keys(settings).some(key => key !== 'generate')) throw new Error(`${where}: [tool.pipeline-templates] takes generate`);
+    const script = settings.generate;
+    if (typeof script !== 'string' || !script.endsWith('.py')) throw new Error(`${where}: generate names a Python script in the project`);
+    const file = path.posix.join(project, safePath(script));
+    if (!files.includes(file)) throw new Error(`${where}: generate names ${file}, which isn't tracked`);
+    found.push({project, script, runner: windowsOnly(value.tool?.uv?.environments) ? 'windows-latest' : 'ubuntu-latest'});
+  }
+  if (found.length > 1) throw new Error(`more than one Python project names a generate script: ${found.map(item => item.project).join(', ')}`);
+  return found[0];
+}
+
 export function layout(cfg, repo, {files, read = readFile} = {}) {
   if (cfg.release?.rustTargets) cfg.release.rustTargets = rustTargets(cfg.release.rustTargets, read('Cargo.toml'));
   if (cfg.suites?.includes('release')) {
     const text = read(downloadsFile);
     if (text) cfg.release = {...cfg.release, dependencies: downloads(text, cfg.release?.toolchains, repo)};
+  }
+  if (cfg.release?.toolchains?.includes('generated') || cfg.suites?.some(suite => generatedFor.includes(suite))) {
+    try { files ??= tracked(); } catch { /* outside a checkout, nothing is filled in */ }
+    const found = files && generator(files, read);
+    if (found) cfg.generate = found;
   }
   const cluster = cfg.suites?.includes('cluster-service'), npm = cfg.suites?.includes('web-app') || cfg.release?.toolchains?.includes('npm');
   if (!cluster && !cfg.cluster?.image && !cfg.web?.image && !npm) return cfg;

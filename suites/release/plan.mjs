@@ -4,7 +4,11 @@ import {goParts} from '../go/goreleaser.mjs';
 import {rustBuilds} from '../topics.mjs';
 // A CMake, .NET or Python release builds where its tests run: on Windows when they run on
 // Windows alone (its -test-windows topic without -test-linux), else on Linux.
-export const buildRunner=(cfg,kind)=>{const platforms=cfg[kind]?.platforms || [];return platforms.length===1 && platforms[0]==='windows-latest' ? 'windows-latest' : 'ubuntu-latest';};
+// Generated files are made where their script runs (layout.mjs, generator).
+export const buildRunner=(cfg,kind)=>{
+  if(kind==='generated'){if(!cfg.generate)throw new Error("release-generated ships the repository's generated files, but no Python project's pyproject.toml names a generate script ([tool.pipeline-templates] generate)");return cfg.generate.runner;}
+  const platforms=cfg[kind]?.platforms || [];return platforms.length===1 && platforms[0]==='windows-latest' ? 'windows-latest' : 'ubuntu-latest';
+};
 export function releasePlan(cfg=config(),goBuilds) {
   const release=cfg.release || {};
   // A Go library's release is its tag and source (release-module): nothing is built.

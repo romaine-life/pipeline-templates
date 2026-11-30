@@ -8,7 +8,7 @@ import {config, currentRepository} from '../config.mjs';
 import {packageProviders, providerType, providerVersion} from './tofu-provider.mjs';
 const kind=process.env.RELEASE_TOOLCHAIN || process.argv[2];
 // `files` is a release that builds nothing: its downloads and static assets are the release (plan.mjs).
-if (!['go','rust','npm','python','dotnet','cmake','powershell','files'].includes(kind)) throw new Error('unknown release toolchain');
+if (!['go','rust','npm','python','dotnet','cmake','powershell','generated','files'].includes(kind)) throw new Error('unknown release toolchain');
 fs.rmSync('dist',{recursive:true,force:true});fs.mkdirSync('dist');
 // When the build happened (Unix seconds), beside its VERSION, for a program that shows both.
 process.env.BUILD_TIME ??= String(Math.floor(Date.now()/1000));

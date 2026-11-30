@@ -13,6 +13,7 @@ export function settings(cfg) {
   const kinds=cfg.release?.toolchains || [],result={release:cfg.release};
   if(kinds.includes('npm'))result.web={packages:cfg.web?.packages};
   for(const kind of ['cmake','dotnet','python'])if(kinds.includes(kind))result[kind]={buildPlatform:buildRunner(cfg,kind)};
+  if(kinds.includes('generated'))result.generate=cfg.generate;
   if(cfg.release?.image)result.image=cfg[cfg.release.image];
   return result;
 }

@@ -11,7 +11,8 @@ import {request} from './lib.mjs';
 import {serviceImages} from './conventions.mjs';
 
 const testTools = ['go', 'rust', 'cmake', 'dotnet', 'python'];
-export const releaseToolchains = ['go', 'rust', 'npm', 'python', 'dotnet', 'cmake', 'powershell'];
+// generated: the files the repository's generate script makes (layout.mjs, generated/generate.mjs, PIPT-82).
+export const releaseToolchains = ['go', 'rust', 'npm', 'python', 'dotnet', 'cmake', 'powershell', 'generated'];
 export const rustBuilds = {
   'windows-amd64': 'x86_64-pc-windows-msvc', 'windows-arm64': 'aarch64-pc-windows-msvc',
   'linux-amd64': 'x86_64-unknown-linux-gnu', 'linux-arm64': 'aarch64-unknown-linux-gnu',
