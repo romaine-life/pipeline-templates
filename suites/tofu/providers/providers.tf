@@ -36,10 +36,11 @@ terraform {
       version = "5.13.0"
     }
     # Nelson's fork of svalabs/forgejo, with import for forgejo_repository_action_variable,
-    # forgejo_actions_runner(s) with every runner listed (FORGEJO-66) and forgejo_authorized_integration (AVATARS-6).
+    # forgejo_actions_runner(s) with every runner listed (FORGEJO-66), forgejo_authorized_integration (AVATARS-6),
+    # and forgejo_repository_topics and forgejo_repository_archive (PIPT-78).
     forgejo = {
       source  = "artifacts.home.romaine.life/romaine-life/forgejo"
-      version = "1.7.5"
+      version = "1.7.6"
     }
     openproject = {
       source  = "artifacts.home.romaine.life/romaine-life/openproject"
