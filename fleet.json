@@ -606,6 +606,17 @@
         "release-module"
       ]
     },
+    "romaine-life/feed": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/feed-client": {
       "suites": [
         "go",
