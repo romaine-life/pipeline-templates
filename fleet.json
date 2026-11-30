@@ -502,6 +502,17 @@
         "web-static"
       ]
     },
+    "romaine-life/event-logs": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/forgejo-sync": {
       "suites": [
         "cluster-service",
@@ -678,6 +689,17 @@
         "web-static"
       ]
     },
+    "romaine-life/log-ship": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/logline": {
       "suites": [
         "cmake",
@@ -694,6 +716,17 @@
         "go-test-windows",
         "release-module",
         "rust-test-windows"
+      ]
+    },
+    "romaine-life/logline-cli": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
       ]
     },
     "romaine-life/macrocraft": {
