@@ -590,6 +590,17 @@
         "release-go"
       ]
     },
+    "romaine-life/home-sync": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/infra-bootstrap": {
       "suites": [
         "tofu"
