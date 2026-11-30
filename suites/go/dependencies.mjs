@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import {capture, run, requirePublish} from '../lib.mjs';
 import {proposeDependencies} from '../deps-pr.mjs';
 import {mergeUp} from './conflicts.mjs';
-import {noTakeUp, ownRequires, prefix, takenUp} from './modules.mjs';
+import {noTakeUp, ownRequires, prefixes, takenUp} from './modules.mjs';
 import {currentRepository, heldModules} from '../config.mjs';
 requirePublish();
 const writeToken = () => {
@@ -10,9 +10,11 @@ const writeToken = () => {
   return process.env.TOKEN;
 };
 // Fetching our modules from Forgejo, and git's credential for it and for pushing.
-const goEnv = token => ({...process.env, GOPRIVATE: `${prefix}*`, GONOSUMDB: `${prefix}*`,
+// A github.com name is rewritten to Forgejo; a forgejo.romaine.life one is fetched as named.
+const privateModules = prefixes.map(prefix => `${prefix}*`).join(',');
+const goEnv = token => ({...process.env, GOPRIVATE: privateModules, GONOSUMDB: privateModules,
   GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: `url.${process.env.GITHUB_SERVER_URL}/romaine-life/.insteadOf`,
-  GIT_CONFIG_VALUE_0: `https://${prefix}`,
+  GIT_CONFIG_VALUE_0: 'https://github.com/romaine-life/',
   GIT_CONFIG_KEY_1: 'http.extraHeader', GIT_CONFIG_VALUE_1: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`});
 // Dispatched by merge-queue with a PR whose go.mod or go.sum conflicts with the default
 // branch (MERGE_UP_PR, and MERGE_UP_HEAD, the head it judged): merge it up (go/conflicts.mjs).
@@ -31,7 +33,7 @@ const heldSet = heldModules();
 const held = ownRequires(text).filter(module => heldSet.has(module));
 if (held.length) console.log(`held, not taken up: ${held.join(', ')}`);
 const modules = takenUp(text, heldSet);
-if (!modules.length) { console.log(`go.mod requires no ${prefix} module to take up`); process.exit(0); }
+if (!modules.length) { console.log('go.mod requires no module of ours to take up'); process.exit(0); }
 const token = writeToken();
 const env = goEnv(token);
 run('go', ['get', '-p', '4', ...modules.map(m => `${m}@latest`)], {env});

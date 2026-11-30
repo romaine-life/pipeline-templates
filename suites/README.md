@@ -234,7 +234,7 @@ which only the merge makes, so it is built on the merge (landing-page, tuimail).
 
 ### Our Go modules in an image
 
-An image's `docker build` gets our Go modules (`github.com/romaine-life/*`) from Forgejo
+An image's `docker build` gets our Go modules (`forgejo.romaine.life/romaine-life/*`, and `github.com/romaine-life/*` for those named before AGT-85) from Forgejo
 through git, as every suite Go step does (`go/environment.mjs`), never through the home Go
 proxy: a module's new tag is on Forgejo at once, while the proxy (Artifact Keeper, whose
 source is proxy.golang.org reading the module's GitHub push mirror) has it only later, so a

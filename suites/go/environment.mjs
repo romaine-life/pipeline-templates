@@ -1,16 +1,24 @@
 import fs from 'node:fs';
-// Our Go modules (github.com/romaine-life/*) come from Forgejo through git, never through a Go
+// Our Go modules' prefixes. A module is named for where it lives, forgejo.romaine.life/romaine-life/
+// (AGT-85); github.com/romaine-life/ is the older name, after the GitHub push mirrors, which the
+// modules named before it keep. Both come from Forgejo.
+export const prefixes = ['forgejo.romaine.life/romaine-life/', 'github.com/romaine-life/'];
+export const ours = path => prefixes.some(prefix => path.startsWith(prefix));
+// Our Go modules come from Forgejo through git, never through a Go
 // proxy: a new tag is on Forgejo the moment it's pushed, while the home proxy (Artifact Keeper,
 // whose source is proxy.golang.org reading the GitHub push mirrors) gets it later (PIPT-61).
 // For go.mod's text, the variables and git settings that do that, or nothing when it requires
 // none of them; with a token, git signs in to Forgejo with it.
 export function goPrivate(goMod, token, server = process.env.GITHUB_SERVER_URL || 'https://forgejo.romaine.life') {
   const requirements = goMod.split(/\r?\n/).filter(line => !line.startsWith('module ')).join('\n');
-  if (!requirements.includes('github.com/romaine-life/')) return null;
+  if (!prefixes.some(prefix => requirements.includes(prefix))) return null;
+  // A github.com name is rewritten to Forgejo; a forgejo.romaine.life one is fetched there as
+  // named. The sign-in covers both, being for Forgejo's romaine-life/.
   const base = `${server.replace(/\/$/, '')}/romaine-life/`;
   const git = [[`url.${base}.insteadOf`, 'https://github.com/romaine-life/']];
   if (token) git.push([`http.${base}.extraheader`, `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`]);
-  return {env: {GOPRIVATE: 'github.com/romaine-life/*', GONOSUMDB: 'github.com/romaine-life/*'}, git};
+  const privateModules = prefixes.map(prefix => `${prefix}*`).join(',');
+  return {env: {GOPRIVATE: privateModules, GONOSUMDB: privateModules}, git};
 }
 // The same settings as a git config file, which a Docker build mounts as a secret
 // (cluster-service/image.mjs).

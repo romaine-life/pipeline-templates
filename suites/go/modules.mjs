@@ -1,15 +1,15 @@
 // Go modules among our repositories (PIPT-34). A repository whose root go.mod names a module
-// under github.com/romaine-life/ (served from Forgejo, the GOPRIVATE prefix go/dependencies.mjs
-// sets) releases it with each release; each fleet repository with
+// under one of our prefixes (go/environment.mjs; served from Forgejo) releases it with each release; each fleet repository with
 // the go suite whose go.mod requires it then gets a take-up (go/dependencies.yml), which takes
 // the newest version of every such module its go.mod requires. Nothing lists who uses what:
 // go.mod says it.
 import fs from 'node:fs';
 import {post, request} from '../lib.mjs';
 import {currentRepository, fleet, heldModules} from '../config.mjs';
+import {ours, prefixes} from './environment.mjs';
+export {ours, prefixes};
 
 const server = () => process.env.GITHUB_SERVER_URL || 'https://forgejo.romaine.life';
-export const prefix = 'github.com/romaine-life/';
 
 // go.mod's module path, and the module paths its require directives name, single-line and
 // block form alike, indirect ones included.
@@ -31,25 +31,25 @@ export function parseGoMod(text) {
   return {module, requires};
 }
 
-// The module this repository releases, when its root go.mod names one under the prefix.
+// The module this repository releases, when its root go.mod names one of ours.
 export function ownModule(read = file => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null) {
   const text = read('go.mod');
   if (!text) return null;
   const {module} = parseGoMod(text);
-  return module?.startsWith(prefix) ? module : null;
+  return module && ours(module) ? module : null;
 }
 
-// The modules under the prefix a go.mod requires.
+// The modules of ours a go.mod requires.
 export function ownRequires(text) {
   const {module, requires} = parseGoMod(text);
-  return [...new Set(requires.filter(path => path.startsWith(prefix) && path !== module))].sort();
+  return [...new Set(requires.filter(path => ours(path) && path !== module))].sort();
 }
 
 // Whether a fleet repository is no-take-up: its requirements move only by hand, so no take-up
 // is dispatched to it and one dispatched anyway (strip-owner's) changes nothing (AHT-257).
 export const noTakeUp = (repository, repos = fleet()) => Boolean(repos[repository]?.topics?.includes('no-take-up'));
 
-// What a take-up takes: the modules under the prefix a go.mod requires, held ones aside
+// What a take-up takes: the modules of ours a go.mod requires, held ones aside
 // (fleet.json's heldModules, config.mjs). Neither the release's dispatch nor the take-up job,
 // whoever dispatched it, strip-owner included, takes a held module.
 export function takenUp(text, held = heldModules()) {

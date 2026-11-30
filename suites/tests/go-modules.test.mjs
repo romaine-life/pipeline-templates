@@ -25,9 +25,10 @@ test("go.mod's module and every require, single-line and block, indirect include
   assert.deepEqual(ownRequires(goMod), ['github.com/romaine-life/auth', 'github.com/romaine-life/fzt', 'github.com/romaine-life/fzt-frontend']);
 });
 
-test('a repository releases the module its root go.mod names under github.com/romaine-life/', () => {
+test('a repository releases the module its root go.mod names under one of our prefixes', () => {
   assert.equal(ownModule(file => file === 'go.mod' ? goMod : null), 'github.com/romaine-life/fzt-terminal');
-  assert.equal(ownModule(() => 'module forgejo.romaine.life/romaine-life/guitar-tabs\n'), null);
+  assert.equal(ownModule(() => 'module forgejo.romaine.life/romaine-life/guitar-tabs\n'), 'forgejo.romaine.life/romaine-life/guitar-tabs');
+  assert.equal(ownModule(() => 'module forgejo.romaine.life/nelsong6/avatars\n'), null);
   assert.equal(ownModule(() => null), null);
 });
 
@@ -90,4 +91,11 @@ test('a no-take-up repository is one whose fleet entry has the topic', () => {
   assert.equal(noTakeUp('o/open', repos), false);
   assert.equal(noTakeUp('o/bare', repos), false);
   assert.equal(noTakeUp('o/unlisted', repos), false);
+});
+
+test('a module named for Forgejo is released, required and taken up like one named for its GitHub mirror (AGT-85)', () => {
+  const text = 'module forgejo.romaine.life/romaine-life/netfs\n\nrequire (\n\tforgejo.romaine.life/romaine-life/netclient v0.1.1\n\tgithub.com/romaine-life/auth v0.1.9\n\tforgejo.romaine.life/nelsong6/other v0.1.0\n)\n';
+  assert.equal(ownModule(() => text), 'forgejo.romaine.life/romaine-life/netfs');
+  assert.deepEqual(ownRequires(text), ['forgejo.romaine.life/romaine-life/netclient', 'github.com/romaine-life/auth']);
+  assert.deepEqual(takenUp(text), ['forgejo.romaine.life/romaine-life/netclient', 'github.com/romaine-life/auth']);
 });
