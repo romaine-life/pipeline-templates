@@ -315,6 +315,20 @@ proposes the lock that pins it as a take-up PR, whose merge releases it. Its job
 its own token, so the repository needs its line in nelsong6/artifact-keeper's
 `k8s/publishers.txt`: `snapshots <owner>/<repo> <Forgejo id>`.
 
+## An app's manifest on a pull request
+
+A pull request that changes an app's `at-app.json` (a repository with the `app` topic) runs
+`check-manifest` (`release/manifest.mjs`, PIPT-72): `at-update manifest check`, at-update's own
+read of the manifest, the decode and validation an install runs, so the suite keeps no copy of
+its rules. A manifest at-update refuses fails the pull request with at-update's error, which is
+the error each PC's install would give, and never ships. at-update is the program its release
+builds for the runner (`at-update-linux-amd64`, or the Windows one for `pull-request check` on a
+home PC), pinned by tag and SHA-256 in `tools.mjs` like the suites' other tools and read from
+Forgejo with the job's read token. The pin moves when at-update's manifest rules do: until it
+does, a manifest using a field the PCs' at-update has just learned fails here.
+pipeline-templates' own `manifest-check-linux` runs the pin on the four manifests at-update
+refused after their releases published, which must fail with its error, and their fixes.
+
 ## npm packages on Forgejo
 
 A repository whose root `package.json` names a package in its owner's scope

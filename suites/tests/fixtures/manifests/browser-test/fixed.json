@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "apps": {
+    "browser-test": {
+      "assets": {
+        "browser-test.exe": "browser-test.exe",
+        "browser-test-linux-amd64": "browser-test-linux-amd64"
+      },
+      "entry": "browser-test.exe",
+      "registers": {
+        "logs": [
+          "%LOCALAPPDATA%\\browser-test\\browser-test.log"
+        ]
+      }
+    }
+  }
+}

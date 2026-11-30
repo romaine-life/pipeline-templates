@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "apps": {
+    "log-ship": {
+      "assets": {
+        "log-ship.exe": "log-ship.exe"
+      },
+      "entry": "log-ship.exe",
+      "registers": {
+        "tasks": [
+          {
+            "name": "log-ship",
+            "program": "log-ship.exe",
+            "triggers": [
+              {
+                "on": "boot",
+                "every": "PT5M"
+              }
+            ],
+            "runLevel": "limited",
+            "logon": "password",
+            "startIn": "%USERPROFILE%"
+          }
+        ],
+        "logs": [
+          "%LOCALAPPDATA%\\log-ship\\log-ship.log"
+        ]
+      },
+      "handoff": [
+        {
+          "task": "log-ship"
+        }
+      ]
+    }
+  }
+}

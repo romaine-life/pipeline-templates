@@ -57,7 +57,8 @@ export async function scope(suite) {
       output('test-packages',JSON.stringify({package:run.length?run:packages}));
       continue;
     }
-    const disabled=job==='cluster-service.image' && cfg.cluster?.smoke===false || ['rust.typos','rust.machete','rust.audit'].includes(job) && !cfg.rust?.lints?.includes(job.split('.')[1]);
+    // at-update reads only an app's manifest (the app topic): another repository's at-app.json installs nothing.
+    const disabled=job==='release.manifest' && !cfg.release?.app || job==='cluster-service.image' && cfg.cluster?.smoke===false || ['rust.typos','rust.machete','rust.audit'].includes(job) && !cfg.rust?.lints?.includes(job.split('.')[1]);
     output(job.split('.')[1], !disabled && relevant(files, job, await found(job, cfg)) && (job==='release.build' || needed(job,job==='powershell.parse'?'ubuntu-latest':undefined)));
   }
   if (suite === 'tofu') {

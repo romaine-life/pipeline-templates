@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "apps": {
+    "event-logs": {
+      "assets": {
+        "event-logs.exe": "event-logs.exe"
+      },
+      "entry": "event-logs.exe",
+      "registers": {
+        "tasks": [
+          {
+            "name": "event-logs",
+            "program": "event-logs.exe",
+            "triggers": [
+              "logon",
+              {
+                "on": "time",
+                "every": "PT1H",
+                "at": "00:00"
+              }
+            ],
+            "runLevel": "highest",
+            "logon": "password"
+          }
+        ],
+        "logs": [
+          "%USERPROFILE%\.home-sync\event-logs.log"
+        ]
+      }
+    }
+  }
+}

@@ -115,6 +115,7 @@ jobs:
       has-local: ${{ steps.plan.outputs.has-local }}
       local-part: ${{ steps.plan.outputs.local-part }}
       module: ${{ steps.scope.outputs.module }}
+      manifest: ${{ steps.scope.outputs.manifest }}
   # A Go library (release-module): the next tag, released with its source, when its code
   # changed since the last one. Each repository whose go.mod requires it takes the tag up
   # (go/modules.mjs).
@@ -612,6 +613,35 @@ jobs:
       env:
         VERSION: ${{ needs.scope.outputs.check-version }}
 
+  # The app's manifest, read by at-update's own parser as an install reads it (PIPT-72): one
+  # at-update refuses fails here with at-update's error, before a release ships it.
+  check-manifest:
+    enable-openid-connect: true
+    needs: scope
+    if: github.event_name == 'pull_request' && needs.scope.outputs.manifest == 'true'
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        ref: ${{ inputs.source-sha || github.sha }}
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ needs.scope.outputs.suite-sha }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+      with:
+        token: ${{ github.token }}
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/release/manifest.mjs
+      env:
+        FORGEJO_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+
   deploy-image:
     needs:
     - scope
@@ -658,6 +688,7 @@ jobs:
     - scope
     - check-build
     - check-package
+    - check-manifest
     if: always() && github.event_name == 'pull_request' && needs.scope.result == 'success' && needs.scope.outputs.fingerprints != '{}'
     runs-on: ubuntu-latest
     steps:

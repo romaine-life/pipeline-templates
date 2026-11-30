@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {kept, hash, run} from './lib.mjs';
+import {localToken} from './topics.mjs';
 
 const mirror = 'https://artifacts.home.romaine.life/general';
+const forgejo = 'https://forgejo.romaine.life';
 export const tools = {
   cmake: {
     linux:['3.31.6',`${mirror}/github/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz`,'5a1133ff103c71eb5120e2cc3de922733e7d8a26a98ae716397e8676adb367bf','package/cmake-3.31.6-linux-x86_64/bin/cmake',true],
@@ -63,7 +65,15 @@ export const tools = {
   cargoZigbuild: ['0.24.0', `${mirror}/github/rust-cross/cargo-zigbuild/releases/download/v0.24.0/cargo-zigbuild-x86_64-unknown-linux-musl.tar.xz`, '52be2cb85ad3875682564a29bac1832b2ab3db68b1c504765c92d5249cc9b96f', 'cargo-zigbuild-x86_64-unknown-linux-musl/cargo-zigbuild'],
   // A 7z release dependency on Linux (mGBA's development build): GNU tar reads no 7z, Windows' does. 7zr is 7-Zip's standalone 7z-only program.
   sevenZip: ['23.01+dfsg-11', 'https://artifacts.home.romaine.life/debian/ubuntu/pool/universe/7/7zip/7zip_23.01+dfsg-11_amd64.deb', '0f79450d81e64326a862a8645ae1613890e486115101e51e41ca07d929388d87', 'usr/lib/7zip/7zr'],
-  osslsigncode: ['2.8-2', 'https://artifacts.home.romaine.life/debian/ubuntu/pool/universe/o/osslsigncode/osslsigncode_2.8-2_amd64.deb', '1aee7be603102633e80b4c67cd939bba2e16a62813e4a3035696727783f632b0', 'usr/bin/osslsigncode']
+  osslsigncode: ['2.8-2', 'https://artifacts.home.romaine.life/debian/ubuntu/pool/universe/o/osslsigncode/osslsigncode_2.8-2_amd64.deb', '1aee7be603102633e80b4c67cd939bba2e16a62813e4a3035696727783f632b0', 'usr/bin/osslsigncode'],
+  // at-update, the home PCs' installer, whose `manifest check` reads an app's at-app.json with
+  // its own parser (release/manifest.mjs, PIPT-72): its release's program, one file, from
+  // Forgejo with a read token. It moves when at-update's manifest rules do, so a manifest using
+  // a new field passes here once the PCs' at-update reads it.
+  atUpdate: {
+    linux:['v0.1.63', `${forgejo}/romaine-life/at-update/releases/download/v0.1.63/at-update-linux-amd64`, '65d568b0872ca68ae49e3a668fb0e3e234f200f3b580e8730744e50b6e840aa9', 'at-update', {executable: true}],
+    win32:['v0.1.63', `${forgejo}/romaine-life/at-update/releases/download/v0.1.63/at-update-windows-amd64.exe`, '33715fb3f67f388cccd73a2a865c897f8f022badf5f1284d2298db44abdea489', 'at-update.exe', {executable: true}]
+  }
 };
 // Windows' own tar (bsdtar) reads zips and tarballs; a GNU tar earlier on PATH, as in Git
 // Bash, takes a C: path for a remote host.
@@ -77,10 +87,20 @@ export async function tool(name) {
   const root = kept(`tools/${name}/${version}`);
   const executable = path.join(root, binary);
   if (fs.existsSync(executable)) return executable;
-  const response = await fetch(url, {signal: AbortSignal.timeout(120000)});
+  // A release on Forgejo is read with a token: the job's (FORGEJO_TOKEN, from actions/forgejo-token)
+  // or, on a home PC, its sign-in (topics.mjs localToken).
+  const headers = url.startsWith(`${forgejo}/`) ? {Authorization: `token ${localToken()}`} : {};
+  const response = await fetch(url, {headers, redirect: 'error', signal: AbortSignal.timeout(120000)});
   if (!response.ok) throw new Error(`${name} download: HTTP ${response.status}`);
   const bytes = Buffer.from(await response.arrayBuffer());
   if (hash(bytes) !== sha) throw new Error(`${name} checksum mismatch: the list has ${sha}, the download is ${hash(bytes)}`);
+  if (fullPackage?.executable) {
+    const temp = `${executable}.${process.pid}`;
+    fs.writeFileSync(temp, bytes, {mode: 0o755});
+    try { fs.renameSync(temp, executable); }
+    catch (error) { fs.rmSync(temp, {force: true}); if (!fs.existsSync(executable)) throw error; }
+    return executable;
+  }
   const temp = fs.mkdtempSync(path.join(root, '.install-'));
   try {
     const archive = path.join(temp, 'tool.tar.gz');

@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "apps": {
+    "owner-guard": {
+      "assets": {
+        "owner-guard.exe": "owner-guard.exe"
+      },
+      "entry": "owner-guard.exe",
+      "registers": {
+        "logs": [
+          "%LOCALAPPDATA%\owner-guard\owner-guard.log"
+        ]
+      }
+    }
+  }
+}

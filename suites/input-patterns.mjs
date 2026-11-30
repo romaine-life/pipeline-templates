@@ -3,6 +3,11 @@
 // (a pin must never cut a release, or releases loop) and infrastructure. The other checks
 // read only the files their tool reads.
 export const ignored = ['**/*.md', 'docs/**', 'LICENSE', 'LICENSE.*', 'LICENSE-*', 'COPYING', 'COPYING.*', 'NOTICE', 'NOTICE.*', 'k8s/**', 'tofu/**'];
+// An app's manifest, at the repository's root: at-update reads it at the release's tag, so a
+// change to it cuts a release whatever the toolchain builds from (at's PowerShell release reads
+// only commands/, and an image only what its Dockerfile copies). It is an input to every check
+// that decides a release (fingerprints.mjs, found).
+export const appManifest = 'at-app.json';
 const everything = ['**'];
 export const inputs = {
   'default.fetches': ['.forgejo/workflows/**', '**/action.yml', '**/action.yaml', '**/Dockerfile*', '**/Containerfile*', '**/*.Dockerfile', '**/Cargo.toml', '**/Cargo.lock'],
@@ -30,13 +35,11 @@ export const inputs = {
   'release.build': everything,
   // What packages a release. On a PR the release builds when these change and whenever the
   // merge would release (release.build's inputs, inputs.mjs), and its fingerprint covers both.
-  'release.package': ['.goreleaser.yaml','release/assets/**','ci/build/**','ci/package/**','scripts/build*','scripts/package*','packaging/**','installer/**','**/*.manifest','**/*.appxmanifest','**/*.syso','**/*.rc','**/*.ico','**/*.wxs','**/*.wxi','**/*.nsi','**/*.iss']
+  'release.package': ['.goreleaser.yaml','release/assets/**','ci/build/**','ci/package/**','scripts/build*','scripts/package*','packaging/**','installer/**','**/*.manifest','**/*.appxmanifest','**/*.syso','**/*.rc','**/*.ico','**/*.wxs','**/*.wxi','**/*.nsi','**/*.iss'],
+  // The app's manifest alone, read by at-update's own parser as an install reads it
+  // (release/manifest.mjs, PIPT-72).
+  'release.manifest': [appManifest]
 };
-// An app's manifest, at the repository's root: at-update reads it at the release's tag, so a
-// change to it cuts a release whatever the toolchain builds from (at's PowerShell release reads
-// only commands/, and an image only what its Dockerfile copies). It is an input to every check
-// that decides a release (fingerprints.mjs, found).
-export const appManifest = 'at-app.json';
 export const broad = Object.keys(inputs).filter(check => inputs[check] === everything);
 // The web app's tests are a check per npm package (layout.mjs): one at the root reads the whole
 // repository, one in a folder of its own reads that folder, the root's Node version

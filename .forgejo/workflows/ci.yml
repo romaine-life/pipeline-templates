@@ -25,6 +25,7 @@ jobs:
       cached-images: ${{ steps.diff.outputs.cached-images }}
       azure-cli: ${{ steps.diff.outputs.azure-cli }}
       container-health: ${{ steps.diff.outputs.container-health }}
+      manifest-check: ${{ steps.diff.outputs.manifest-check }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -588,6 +589,24 @@ jobs:
       - run: node suites/tests/cancel-services.mjs
       - if: always()
         run: node suites/tests/cancel-services.mjs cleanup
+  # The release suite's manifest check with the pinned at-update, on the Linux runner its
+  # check-manifest runs on (PIPT-72): the four manifests at-update refused after their releases
+  # published fail with its error, and their fixes pass.
+  manifest-check-linux:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.manifest-check == 'true'
+    runs-on: ubuntu-latest
+    enable-openid-connect: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./actions/suite
+      - id: forgejo-read
+        uses: ./actions/forgejo-token
+        with:
+          access: read
+      - run: node suites/tests/manifest-live.mjs
+        env:
+          FORGEJO_TOKEN: ${{ steps.forgejo-read.outputs.token }}
   suite-tests-linux:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.suites == 'true'

@@ -69,6 +69,8 @@ test('topics select the settings the suites read', () => {
   assert.deepEqual(checkVariants('release', runner).map(c => c.key), ['release.package/ubuntu-latest']);
   assert.deepEqual(checkVariants('cluster-service', runner).map(c => c.key), ['cluster-service.manifests/ubuntu-latest']);
   assert.deepEqual(checkVariants('release', resolve({suites: ['release']}, ['release-external'], 'o/part')).map(c => c.key), []);
+  // An app's manifest is a check of its own; at-update reads no other repository's (PIPT-72).
+  assert.deepEqual(checkVariants('release', resolve({suites: ['release']}, ['release-go', 'app'], 'o/app')).map(c => c.key), ['release.package/ubuntu-latest', 'release.manifest/ubuntu-latest']);
   // An image, its registry sign-in and a Static Web App are named for the repository.
   const named = resolve({suites: ['cluster-service', 'web-app']}, ['cluster-image', 'web-image'], 'o/app');
   assert.deepEqual(named.cluster, {image: 'forgejo.romaine.life/o/app'});
