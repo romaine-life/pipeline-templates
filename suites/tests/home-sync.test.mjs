@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {EventEmitter} from 'node:events';
-import {deliverHomeSync} from '../release/home-sync.mjs';
+import {deliverHomeSync, runMode} from '../release/home-sync.mjs';
 import {machines as pcs} from '../release/deliver.mjs';
 
 const server = 'https://f.example';
@@ -88,4 +88,74 @@ test("each PC's home-sync run waits for its result, and only a checked-out PC ma
     }
     for (const pattern of current.logs ?? []) assert.match(logs.join('\n'), pattern, current.name);
   }
+});
+
+test('a Claude config merge asks each PC for the Claude config run alone', async t => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'home-sync-test-'));
+  t.after(() => fs.rmSync(temp, {recursive: true, force: true}));
+  const key = path.join(temp, 'id_ed25519'), hosts = path.join(temp, 'known_hosts');
+  fs.writeFileSync(key, 'key');
+  fs.writeFileSync(hosts, 'hosts');
+  const commands = [];
+  const spawn = (command, args) => {
+    commands.push(args.slice(args.indexOf(dest(args)) + 1).join(' '));
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    setImmediate(() => child.emit('close', 0));
+    return child;
+  };
+  const fetch = async () => ({ok: true, status: 200, json: async () => []});
+  const failures = await deliverHomeSync({server, mode: 'claude', key, hosts, spawn, fetch, pause: async () => {}, log: () => {}});
+  assert.deepEqual(failures, []);
+  assert.equal(commands.length, pcs.length);
+  for (const command of commands) assert.match(command, /^claude since \d{4}-\d\d-\d\dT[\d:.]+Z$/);
+});
+
+// A run in the repository's listing, as Forgejo's API gives it.
+const run = (id, fields = {}) => ({id, workflow_id: 'home-sync.yml', event: 'push', status: 'success', commit_sha: `${id}`.padStart(40, 'a'), ...fields});
+
+test('only a merge whose every file since the last delivered push is Claude config is a Claude config run', async () => {
+  const cases = [
+    {name: 'Claude config alone', files: ['claude/topics/a.md', 'claude/skills/x/SKILL.md'], mode: 'claude', from: run(8).commit_sha},
+    {name: 'a folder without its slash', folder: 'setup/claude', files: ['setup/claude/CLAUDE.md'], mode: 'claude'},
+    {name: 'a file outside the folder', files: ['claude/topics/a.md', 'machine/state.json'], mode: '', says: /1 file\(s\) changed outside claude\/, first machine\/state.json/},
+    {name: 'a folder that only starts the same', files: ['claude-notes.md'], mode: ''},
+    {name: 'nothing changed', files: [], mode: ''},
+    {name: 'a dispatch, with no folder', folder: '', files: ['claude/a.md'], mode: '', reads: 0},
+    // The last run cancelled or failed: its files are in the range, from the run before it.
+    {name: 'an earlier run cancelled', runs: [run(10), run(9, {status: 'cancelled'}), run(8)], files: ['claude/a.md'], mode: 'claude', from: run(8).commit_sha},
+    {name: 'an earlier run failed', runs: [run(10), run(9, {status: 'failure'}), run(7)], files: ['claude/a.md'], mode: 'claude', from: run(7).commit_sha},
+    {name: 'another workflow and a pull request are not deliveries', runs: [run(10), run(9, {workflow_id: 'checks.yml'}), run(8, {event: 'pull_request'}), run(6)], files: ['claude/a.md'], mode: 'claude', from: run(6).commit_sha},
+    {name: 'a later run is not the last delivery', runs: [run(11), run(10), run(8)], files: ['claude/a.md'], mode: 'claude', from: run(8).commit_sha},
+    {name: 'no earlier delivery', runs: [run(10), run(9, {status: 'cancelled'})], files: ['claude/a.md'], mode: '', says: /no earlier push run of home-sync.yml succeeded/},
+    {name: 'this run not listed', runs: [run(9)], files: ['claude/a.md'], mode: '', says: /isn't among/},
+    {name: 'a dispatched run', runs: [run(10, {event: 'workflow_dispatch'}), run(8)], files: ['claude/a.md'], mode: ''},
+  ];
+  for (const c of cases) {
+    const runs = c.runs ?? [run(10), run(8)];
+    let reads = 0, ranged;
+    const logs = [];
+    const get = async part => {
+      reads++;
+      assert.match(part, /^actions\/runs\?limit=50&page=1$/, c.name);
+      return {workflow_runs: runs};
+    };
+    const diff = (from, to) => { ranged = [from, to]; return c.files; };
+    const mode = await runMode({folder: c.folder ?? 'claude/', sha: 'head', runId: '10', get, diff, log: line => logs.push(line)});
+    assert.equal(mode, c.mode, c.name);
+    if (c.reads !== undefined) assert.equal(reads, c.reads, c.name);
+    if (c.from) assert.deepEqual(ranged, [c.from, 'head'], c.name);
+    if (c.says) assert.match(logs.join('\n'), c.says, c.name);
+    assert.equal(logs.length, c.reads === 0 ? 0 : 1, `${c.name}: says why, once`);
+  }
+});
+
+test('the runs are read a page at a time until a short page', async () => {
+  const pages = [Array.from({length: 50}, (_, i) => run(200 - i)), [run(100), run(90)]];
+  let read = 0;
+  const get = async part => { assert.equal(part, `actions/runs?limit=50&page=${read + 1}`); return {workflow_runs: pages[read++]}; };
+  const mode = await runMode({folder: 'claude/', sha: 'head', runId: '100', get, diff: () => ['claude/a.md'], log: () => {}});
+  assert.equal(mode, 'claude');
+  assert.equal(read, 2);
 });

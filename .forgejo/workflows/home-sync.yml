@@ -12,6 +12,10 @@ on:
         description: Fast-forward the NAS home-profile checkout before starting the PCs.
         type: boolean
         default: false
+      claude-folder:
+        description: The repository's Claude config folder (claude/, setup/claude/). A merge that changed files only under it since the last delivered push starts each PC's Claude config run alone; empty, every merge starts a full run.
+        type: string
+        default: ''
   workflow_dispatch:
 
 # A release no longer comes through here: at-update installs each app from its own
@@ -65,6 +69,18 @@ jobs:
           ref: main
           path: _ci
           persist-credentials: false
+      # The merging repository's history, for what changed since its last delivered push:
+      # only Claude config asks each PC for its Claude config run alone (AHT-231).
+      - uses: actions/checkout@v4
+        if: inputs.claude-folder != ''
+        with:
+          path: _repo
+          fetch-depth: 0
+          persist-credentials: false
       - name: Start every PC's home-sync run and wait for each result
         # waits: each PC's home-sync run, and a woken PC coming up (AHT-183).
+        env:
+          CLAUDE_FOLDER: ${{ inputs.claude-folder }}
+          REPO_DIR: _repo
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node _ci/suites/release/home-sync.mjs

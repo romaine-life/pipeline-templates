@@ -10,6 +10,10 @@
 // already has the change, so the PC reports that run (the one the treadmill's wake starts)
 // rather than a second.
 //
+// A merge that changed only the repository's Claude config asks each PC for the Claude config
+// run alone ("claude since <time>", at-home-tools' home-sync claude, AHT-231): see runMode.
+// Anything else is a full run, and a PC's home-sync that doesn't know the word runs in full.
+//
 // The forced-command keys are the cluster runner's, mounted into every job's container there
 // (forgejo-runner's runner-config.yml).
 import {spawn as spawnProcess} from 'node:child_process';
@@ -18,14 +22,54 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {machines} from './deliver.mjs';
+import {api, capture, request} from '../lib.mjs';
 
 export const keys = '/certs/client/home-sync';
 const wakeTries = 12, wakeGap = 15000;
+// Pages of the repository's runs read for the last delivered push, newest first.
+const runPages = 4, runPage = 50;
+
+// The run each PC is asked for: 'claude' when every file changed since the last delivered
+// push is under folder (the caller's claude-folder input), else '' for a full run. The last
+// delivered push is this workflow's newest earlier push run that succeeded, not the push's own
+// before: Forgejo cancels a run still waiting behind its group when a newer one queues
+// (nelsong6/forgejo's 0008 patch), and a failed run may have left a PC without its change, so
+// either's files are in the range. No folder (a dispatch), no such run, or a file outside the
+// folder is a full run.
+export async function runMode({folder, sha, runId, get, diff, log = console.log}) {
+  if (!folder) return '';
+  const prefix = folder.endsWith('/') ? folder : `${folder}/`;
+  const runs = [];
+  for (let page = 1; page <= runPages; page++) {
+    const batch = (await get(`actions/runs?limit=${runPage}&page=${page}`))?.workflow_runs ?? [];
+    runs.push(...batch);
+    if (batch.length < runPage) break;
+  }
+  const own = runs.find(run => String(run.id) === String(runId));
+  if (!own || own.event !== 'push') {
+    log(`full run: this run (${runId}) isn't among the repository's recent push runs`);
+    return '';
+  }
+  const base = runs.filter(run => run.id < own.id && run.workflow_id === own.workflow_id && run.event === 'push' && run.status === 'success')
+    .sort((a, b) => b.id - a.id)[0];
+  if (!base) {
+    log(`full run: no earlier push run of ${own.workflow_id} succeeded`);
+    return '';
+  }
+  const files = diff(base.commit_sha, sha);
+  const outside = files.filter(file => !file.startsWith(prefix));
+  if (!files.length || outside.length) {
+    log(`full run: ${files.length ? `${outside.length} file(s) changed outside ${prefix}, first ${outside[0]}` : 'no file changed'} since ${base.commit_sha.slice(0, 12)}, the last delivered push`);
+    return '';
+  }
+  log(`Claude config run: all ${files.length} file(s) changed since ${base.commit_sha.slice(0, 12)}, the last delivered push, are under ${prefix}`);
+  return 'claude';
+}
 
 // Every PC's delivery; the failures, each said once, are returned (none: every PC is done).
-export async function deliverHomeSync({server, pcs = machines, key = `${keys}/id_ed25519`, hosts = `${keys}/known_hosts`,
+export async function deliverHomeSync({server, mode = '', pcs = machines, key = `${keys}/id_ed25519`, hosts = `${keys}/known_hosts`,
   spawn = spawnProcess, fetch = globalThis.fetch, pause = sleep, log = console.log}) {
-  const since = `since ${new Date().toISOString()}`;
+  const since = `${mode ? `${mode} ` : ''}since ${new Date().toISOString()}`;
   function ssh(name, destination, command, alias) {
     return new Promise((resolve, reject) => {
       // sshd forces the one authorized command, which reads any command given as
@@ -96,7 +140,15 @@ export async function deliverHomeSync({server, pcs = machines, key = `${keys}/id
 }
 
 export async function main(env = process.env) {
-  const failures = await deliverHomeSync({server: env.GITHUB_SERVER_URL});
+  let mode = '';
+  try {
+    mode = await runMode({folder: env.CLAUDE_FOLDER, sha: env.GITHUB_SHA, runId: env.GITHUB_RUN_ID,
+      get: part => request(`${api()}/${part}`),
+      diff: (from, to) => capture('git', ['-C', env.REPO_DIR, 'diff', '--name-only', '-z', '--no-renames', from, to]).split('\0').filter(Boolean)});
+  } catch (error) {
+    console.log(`full run: the merge's changed files couldn't be read (${error.message})`);
+  }
+  const failures = await deliverHomeSync({server: env.GITHUB_SERVER_URL, mode});
   for (const message of failures) console.error(message);
   if (failures.length) process.exitCode = 1;
 }
