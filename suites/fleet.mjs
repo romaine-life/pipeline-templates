@@ -1,7 +1,7 @@
 // Aligns every owned repository to fleet.json: its ci- topics name exactly its suites, its
-// setting topics (topics.mjs) exactly the entry's topics, and its default branch requires
-// each suite's pull-request statuses. A repository the list doesn't name carries neither.
-// Any other topic (one set by hand) is left as it is. `plan` prints what would change and
+// setting topics (topics.mjs) exactly the entry's topics, and its default branch, once it
+// has a commit, requires each suite's pull-request statuses. A repository the list doesn't
+// name carries neither. Any other topic (one set by hand) is left as it is. `plan` prints what would change and
 // proves the token may write by writing one repository's settings back unchanged; `apply`
 // changes them.
 import path from 'node:path';
@@ -19,6 +19,12 @@ export function topicsFor(current, suites, settings = []) {
   const want = [...current.filter(t => !t.startsWith('ci-') && !isSettingTopic(t)), ...suites.map(s => `ci-${s}`), ...settings].sort();
   if (want.length > 25) throw new Error(`more than Forgejo's 25 topics: ${want.join(' ')}`);
   return want;
+}
+
+// emptyRule says rule is exactly what align makes for a branch: pushes refused, these
+// checks required. Only that one is taken off an empty repository; one set by hand stays.
+export function emptyRule(rule, checks) {
+  return rule.enable_push === false && rule.enable_status_check === true && same([...(rule.status_check_contexts || [])].sort(), [...checks].sort());
 }
 
 export function checksFor(suites) {
@@ -89,6 +95,17 @@ export async function align(mode, repos = fleet()) {
     const rules = await request(api(`/repos/${repo.full_name}/branch_protections`));
     const rule = rules.find(r => (r.rule_name || r.branch_name) === repo.default_branch);
     const checks = checksFor(suites);
+    // An empty repository has no branch for a pull request to target, so a protected one
+    // could never take its first commit: it is protected once that commit is pushed. A rule
+    // this made on one before it waited is taken off.
+    if (repo.empty) {
+      if (rule && emptyRule(rule, checks)) {
+        changes++;
+        console.log(`${repo.full_name}: empty, so its first push can land: required checks ${JSON.stringify(rule.status_check_contexts)} -> none until it has a commit`);
+        if (mode === 'apply') await request(api(`/repos/${repo.full_name}/branch_protections/${encodeURIComponent(rule.rule_name || rule.branch_name)}`), {method: 'DELETE'});
+      } else if (!rule) console.log(`${repo.full_name}: empty; its required checks are set once it has a commit`);
+      continue;
+    }
     if (rule && rule.enable_status_check && same([...(rule.status_check_contexts || [])].sort(), [...checks].sort())) continue;
     changes++;
     console.log(`${repo.full_name}: required checks ${JSON.stringify(rule?.status_check_contexts || null)} -> ${JSON.stringify(checks)}`);

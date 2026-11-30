@@ -8,7 +8,7 @@ import {currentTopics, resolve, settingTopics, validTopic} from '../topics.mjs';
 import {checkVariants} from '../fingerprints.mjs';
 import {serviceImages} from '../conventions.mjs';
 import {rustTargets} from '../layout.mjs';
-import {missingPins, topicsFor} from '../fleet.mjs';
+import {checksFor, emptyRule, missingPins, topicsFor} from '../fleet.mjs';
 
 test('unknown settings and unsafe paths fail visibly', () => {
   for (const bad of [{}, {suites: ['nope']}, {suites: ['default']}, {suites: ['go', 'go']}, {suites: [], go: {command: 'whatever'}},
@@ -106,6 +106,14 @@ test('Fleet owns ci- and setting topics, and leaves any other topic as it is', (
   // app is a setting topic: Fleet puts it on, and takes it off a repository whose entry drops it.
   assert.deepEqual(topicsFor(['game', 'ci-go'], ['go', 'release'], ['app', 'release-go']), ['app', 'ci-go', 'ci-release', 'game', 'release-go']);
   assert.deepEqual(topicsFor(['app', 'ci-go'], ['go'], ['go-race']), ['ci-go', 'go-race']);
+});
+
+test('Fleet takes only its own rule off an empty repository, so its first push can land', () => {
+  const checks = checksFor(['go', 'release']);
+  assert.equal(emptyRule({enable_push: false, enable_status_check: true, status_check_contexts: [...checks].reverse()}, checks), true);
+  assert.equal(emptyRule({enable_push: true, enable_status_check: true, status_check_contexts: checks}, checks), false, 'pushes allowed: set by hand');
+  assert.equal(emptyRule({enable_push: false, enable_status_check: true, status_check_contexts: [...checks, 'other']}, checks), false, 'another check: set by hand');
+  assert.equal(emptyRule({enable_push: false, enable_status_check: false}, checks), false);
 });
 
 test('the real fleet list is valid', () => {
