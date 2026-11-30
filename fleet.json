@@ -841,6 +841,17 @@
         "rust-test-windows"
       ]
     },
+    "romaine-life/term-share": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/terminal-share": {
       "suites": [
         "cluster-service",
@@ -870,6 +881,28 @@
       "topics": [
         "release-go",
         "release-tofu-provider"
+      ]
+    },
+    "romaine-life/tmux-preview": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
+    "romaine-life/tmux-throwaway": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
       ]
     },
     "romaine-life/travel": {
