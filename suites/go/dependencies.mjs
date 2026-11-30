@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import {capture, run, requirePublish} from '../lib.mjs';
 import {proposeDependencies} from '../deps-pr.mjs';
 import {mergeUp} from './conflicts.mjs';
-import {heldModules, noTakeUp, ownRequires, prefix, takenUp} from './modules.mjs';
-import {currentRepository} from '../config.mjs';
+import {noTakeUp, ownRequires, prefix, takenUp} from './modules.mjs';
+import {currentRepository, heldModules} from '../config.mjs';
 requirePublish();
 const writeToken = () => {
   if (!process.env.TOKEN) throw new Error('missing TOKEN, a Forgejo write token from actions/forgejo-token');
@@ -27,9 +27,10 @@ if (noTakeUp(currentRepository())) { console.log(`${currentRepository()} is no-t
 // Otherwise a take-up: every github.com/romaine-life/ module go.mod requires, held ones aside
 // (go/modules.mjs).
 const text = fs.existsSync('go.mod') ? fs.readFileSync('go.mod', 'utf8') : '';
-const held = ownRequires(text).filter(module => heldModules.has(module));
+const heldSet = heldModules();
+const held = ownRequires(text).filter(module => heldSet.has(module));
 if (held.length) console.log(`held, not taken up: ${held.join(', ')}`);
-const modules = takenUp(text);
+const modules = takenUp(text, heldSet);
 if (!modules.length) { console.log(`go.mod requires no ${prefix} module to take up`); process.exit(0); }
 const token = writeToken();
 const env = goEnv(token);

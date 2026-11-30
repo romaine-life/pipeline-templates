@@ -1,4 +1,8 @@
 {
+  "heldModules": [
+    "github.com/romaine-life/agent-tools",
+    "github.com/romaine-life/at-home-tools"
+  ],
   "repos": {
     "nelsong6/artifact-keeper": {
       "suites": [

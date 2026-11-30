@@ -22,6 +22,15 @@ export function currentRepository() {
   return url.split(/[/:]/).slice(-2).join('/');
 }
 
+// Modules no take-up takes, fleet.json's heldModules: at-home-tools and agent-tools while their
+// shared packages move to repositories of their own (PIPT-71). A repository moves to those by hand
+// and keeps the version it has of these. strip-owner reads the same list (agent-tools).
+export function heldModules(file = process.env.CI_FLEET || path.join(templates, 'fleet.json')) {
+  const held = readJSON(file).heldModules ?? [];
+  if (!Array.isArray(held) || held.some(module => typeof module !== 'string' || !/^[\w.-]+(\/[\w.-]+)+$/.test(module))) throw new Error('fleet.json: heldModules is a list of module paths');
+  return new Set(held);
+}
+
 export function fleet(file = process.env.CI_FLEET || path.join(templates, 'fleet.json')) {
   const value = readJSON(file);
   if (!value.repos || Array.isArray(value.repos) || typeof value.repos !== 'object') throw new Error('fleet.json needs a repos map');
