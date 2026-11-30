@@ -5,12 +5,16 @@ extends Node
 
 
 func _ready() -> void:
+	# A script that loads with a parse error is reported by Godot's own SCRIPT ERROR line, so
+	# this names only the scripts that didn't load at all.
+	var scripts := _scripts("res://")
 	var failed := 0
-	for path in _scripts("res://"):
+	for path in scripts:
 		var script := load(path) as Script
-		print("%s  %s" % ["ok  " if script != null else "FAIL", path])
 		if script == null:
+			print("FAIL  %s didn't load" % path)
 			failed += 1
+	print("scripts: %d read, %d failed to load" % [scripts.size(), failed])
 	get_tree().quit(1 if failed else 0)
 
 
