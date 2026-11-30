@@ -5,7 +5,7 @@ import {layout} from './layout.mjs';
 
 // A fleet entry: its suites, its setting topics (topics.mjs), and what applies the repo where
 // it runs, which strip-owner waits for before a merge is delivered (agent-tools): nas, homesvc
-// on the NAS applying the merged default branch there (at-home-tools, AHT-177), or applier,
+// on the NAS applying the merged default branch there (romaine-life/homesvc, AHT-177), or applier,
 // the activity source of another service that applies the repo and reports so on ntfy's
 // activity topic (avatars/home loading avatar-pack's releases, AVATARS-6). homesvc reads nas
 // itself, so a repo it applies says nas, never applier. Everything else follows from the
