@@ -430,6 +430,20 @@ it (`tofu/providers.mjs`). A new provider or version is a change to `providers.t
    tests (`*_test.go`, `testdata/`, `tests/`, `test/`, `Tests/`, `benches/`, `*.test.*`,
    `*.spec.*`), `.gitignore` and `.forgejo/workflows/`, which can't change what it ships (a
    workflow an external release part builds with counts).
+   A source whose change only edited its comments is no change to any check but those whose
+   tools read comments: the formatters, typos, the default suite's three checks, docs and the
+   PowerShell parse check (`readsComments`). So a pull request or merge that changes only
+   comments and documentation builds, tests and releases nothing (`comments.mjs`, SES-359).
+   Each version of the file is read by its language's lexer, keeping strings exactly and
+   dropping comments; the two must give the same code. A comment a tool reads is code: Go's
+   directives, TypeScript's, ESLint's and bundlers' comments, JSDoc types in JavaScript, Python's
+   type and noqa comments, PowerShell's `#requires`, a Dockerfile's parser directives, a C
+   fall-through comment. Rust and C# doc comments count by their presence (a lint can require
+   one), and their words when they hold a code fence (a doc test). Go, Rust, JavaScript and
+   TypeScript, C#, C and C++, CSS, Python, shell, PowerShell, CMake, TOML, Lua, YAML and
+   Dockerfiles are read; any other file, and any file read with doubt (a lexing surprise, JSX,
+   cgo, a Go example's expected output, uv's inline script metadata, non-UTF-8, a PowerShell
+   file with non-ASCII letters and no byte-order mark, or a signed script), counts as changed.
    An app's manifest, the root's `at-app.json`, cuts a release whatever the release reads (a
    PowerShell release reads only `commands/`, an image only its Dockerfile's inputs): at-update
    reads the manifest at the release's tag.

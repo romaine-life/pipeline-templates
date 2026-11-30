@@ -38,6 +38,8 @@ test('a joined image is built again only when its inputs changed since the pinne
     process.chdir(root);
     write('src/main.rs', 'two'); commit('code');
     assert.equal(joinedImageChanged(section), false, 'a code change keeps the pinned image');
+    write('k8s/image/Dockerfile', 'FROM scratch\n# the entry point\nCOPY run.sh /\n'); commit('comment');
+    assert.equal(joinedImageChanged(section), false, "a comment in the Dockerfile keeps the pinned image");
     write('k8s/image/run.sh', 'two'); commit('image');
     assert.equal(joinedImageChanged(section), true, 'a file the Dockerfile copies builds a new image');
     write('k8s/values.yaml', pin('v9.9.9')); commit('unknown');

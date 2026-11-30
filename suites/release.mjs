@@ -7,6 +7,7 @@ import {config, currentRepository} from './config.mjs';
 import {relevant, matches} from './input-patterns.mjs';
 import {imageInputs} from './dependencies.mjs';
 import {found} from './fingerprints.mjs';
+import {changedFor} from './comments.mjs';
 import {releaseOwn} from './release/inputs.mjs';
 import {clusterImages, imagePins} from './layout.mjs';
 import {zipDirectory} from './release/zip.mjs';
@@ -71,7 +72,8 @@ export async function releaseScope(suite) {
   }
   const files = capture('git', ['diff', '--name-only', '-z', '--no-renames', base, 'HEAD']).split('\0').filter(Boolean);
   const job = suite === 'cluster-service' ? 'cluster-service.image' : suite === 'web-app' ? (cfg.web?.staticApp ? 'release.build' : 'web-app.image') : suite === 'docs' ? 'docs.validate' : 'release.build';
-  output('build', relevant(files, job, await found(job, cfg), job === 'release.build' ? releaseOwn(cfg) : undefined));
+  // A change since the release that only edited sources' comments cuts none (comments.mjs, SES-359).
+  output('build', relevant(changedFor(files, base)(job), job, await found(job, cfg), job === 'release.build' ? releaseOwn(cfg) : undefined));
   // For each image, whether its inputs changed since the release that built its pinned image.
   if (suite === 'release' && cfg.release?.image === 'cluster') output('image-build', JSON.stringify(Object.fromEntries(clusterImages(cfg.cluster).map(section => [section.image, joinedImageChanged(section)]))));
 }
@@ -101,7 +103,7 @@ export function joinedImageChanged(section) {
   try { base = capture('git', ['rev-parse', '-q', '--verify', `refs/tags/${tag}^{commit}`]); } catch { return true; }
   const files = capture('git', ['diff', '--name-only', '-z', '--no-renames', base, 'HEAD']).split('\0').filter(Boolean);
   const patterns = imageInputs(section);
-  return files.some(file => patterns.some(pattern => matches(file, pattern)));
+  return changedFor(files, base)('cluster-service.image').some(file => patterns.some(pattern => matches(file, pattern)));
 }
 export async function sourceRelease() {
   requirePublish();

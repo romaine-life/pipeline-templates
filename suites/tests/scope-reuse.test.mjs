@@ -61,6 +61,14 @@ test("a PR that changes only docs and manifests doesn't run the tests, and any o
   const other=await prScope(root=>fs.writeFileSync(path.join(root,'notes.txt'),'changed\n'));
   assert.equal(other.format,'false');assert.equal(other.test,'true');assert.equal(other['test-windows'],'true');
 });
+// site-login's README and doc comment compiled it, tested it on Windows and released it (SES-359).
+test("a PR that edits only comments runs the formatter, which reads them, and no build or test",async()=>{
+  const outputs=await prScope(root=>fs.writeFileSync(path.join(root,'main.go'),'// Package main is the program.\npackage main // here\n'));
+  assert.equal(outputs.format,'true');
+  for(const name of ['test','service-test','test-linux','test-windows'])assert.equal(outputs[name],'false',name);
+  const code=await prScope(root=>fs.writeFileSync(path.join(root,'main.go'),'// Package main is the program.\npackage main\n\nvar x = 1\n'));
+  assert.equal(code.format,'true');assert.equal(code.test,'true');
+});
 
 // Two npm packages (crenellation's backend and frontend, CREN-1): each one's tests are a check of
 // its own folder and what it references elsewhere, so a change runs only the tests that read it.

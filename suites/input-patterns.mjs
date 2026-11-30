@@ -41,6 +41,12 @@ export const inputs = {
   'release.manifest': [appManifest]
 };
 export const broad = Object.keys(inputs).filter(check => inputs[check] === everything);
+// The checks whose tools read comments: a formatter lays them out, typos spells them, the
+// fetches and rules checks read their `# internet:` and `// waits:` lines, the logs check
+// strips only whole-line ones, and Windows PowerShell can misread a comment's letters. A change
+// that only edits a source's comments (comments.mjs) is a change to these and no other: it
+// builds, tests and releases nothing (SES-359).
+export const readsComments = ['default.fetches', 'default.logs', 'default.rules', 'go.format', 'rust.format', 'rust.typos', 'docs.validate', 'powershell.parse'];
 // The web app's tests are a check per npm package (layout.mjs): one at the root reads the whole
 // repository, one in a folder of its own reads that folder, the root's Node version
 // (conventions.mjs) and the folders it references elsewhere (dependencies.mjs,

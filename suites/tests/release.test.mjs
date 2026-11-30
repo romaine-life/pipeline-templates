@@ -138,3 +138,26 @@ test("a mirror sync that loses the tag to Forgejo's own push is tried again, and
     assert.equal(syncs,3);
   } finally { globalThis.fetch=originalFetch; }
 });
+// site-login's merge of a doc comment and its README published a release and delivered it to
+// every home PC (SES-359): a merge whose sources changed only in their comments releases nothing.
+test("a merge that changed only comments since the release cuts none", async () => {
+  const cwd=process.cwd(),dir=fs.mkdtempSync(path.join(os.tmpdir(),'release-comments-')),oldEnv={...process.env},originalFetch=globalThis.fetch;
+  try {
+    process.chdir(dir);
+    fleetEntry(({version:1,release:{toolchains:['rust']}}),'test/comments');
+    const commit=()=>{run('git',['add','-A']);run('git',['-c','user.name=test','-c','user.email=test@example.invalid','commit','-qm','x']);};
+    fs.mkdirSync('src');fs.writeFileSync('src/main.rs','/// How it ended.\nfn main() {}\n');fs.writeFileSync('README.md','# One\n');
+    run('git',['init','-q','-b','main']);commit();run('git',['tag','v0.1.0']);
+    Object.assign(process.env,{GITHUB_EVENT_NAME:'push',GITHUB_SERVER_URL:'https://forgejo.romaine.life',GITHUB_REPOSITORY:'test/comments',TOKEN:'t',GITHUB_OUTPUT:path.join(dir,'outputs')});
+    globalThis.fetch=async url=>String(url).endsWith('/releases/latest') ? Response.json({tag_name:'v0.1.0'}) : new Response('{}',{status:404});
+    const build=async()=>{fs.writeFileSync('outputs','');await releaseScope('release');return /build=true/.test(fs.readFileSync('outputs','utf8'));};
+    fs.writeFileSync('src/main.rs','/// How it ended. Nothing calls it today:\n/// it is kept for later.\nfn main() {} // entry\n');fs.writeFileSync('README.md','# Two\n');commit();
+    assert.equal(await build(),false);
+    fs.writeFileSync('src/main.rs','/// How it ended. Nothing calls it today:\n/// it is kept for later.\nfn main() { println!(); }\n');commit();
+    assert.equal(await build(),true);
+  } finally {
+    globalThis.fetch=originalFetch;process.chdir(cwd);
+    for (const key of Object.keys(process.env)) if (!(key in oldEnv)) delete process.env[key];
+    Object.assign(process.env,oldEnv);fs.rmSync(dir,{recursive:true,force:true});
+  }
+});
