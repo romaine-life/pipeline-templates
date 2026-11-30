@@ -378,14 +378,7 @@
     },
     "romaine-life/at-home-tools": {
       "suites": [
-        "go",
-        "release"
-      ],
-      "topics": [
-        "app",
-        "go-test-windows",
-        "no-take-up",
-        "release-go"
+        "docs"
       ]
     },
     "romaine-life/at-protocol": {
