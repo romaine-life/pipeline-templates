@@ -626,7 +626,7 @@
         "release-module"
       ]
     },
-    "romaine-life/forgejo-move": {
+    "romaine-life/forgejo-management": {
       "suites": [
         "go",
         "release"
