@@ -1115,6 +1115,17 @@
         "release-module"
       ]
     },
+    "romaine-life/prompt-links": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/pull-request": {
       "suites": [
         "go",
