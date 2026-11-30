@@ -742,6 +742,17 @@
         "rust-build-gba"
       ]
     },
+    "romaine-life/pull-request": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/recorder": {
       "suites": [
         "go",
