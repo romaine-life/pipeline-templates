@@ -1249,6 +1249,17 @@
         "windows-powershell"
       ]
     },
+    "romaine-life/sign-build": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/site-login": {
       "suites": [
         "release",
