@@ -1094,6 +1094,16 @@
         "rust-build-gba"
       ]
     },
+    "romaine-life/pr": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
+      ]
+    },
     "romaine-life/preview": {
       "suites": [
         "go",
@@ -1209,6 +1219,16 @@
         "rust-test-windows"
       ]
     },
+    "romaine-life/spawn": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
+      ]
+    },
     "romaine-life/spire-pad": {
       "suites": [
         "docs"
@@ -1254,6 +1274,36 @@
         "release-rust",
         "rust-build-windows-amd64",
         "rust-test-windows"
+      ]
+    },
+    "romaine-life/strip": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
+      ]
+    },
+    "romaine-life/strip-protocol": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
+      ]
+    },
+    "romaine-life/strip-store": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-windows",
+        "release-module"
       ]
     },
     "romaine-life/term-share": {
