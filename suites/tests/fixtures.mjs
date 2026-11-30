@@ -86,6 +86,37 @@ builds:
   for(const kind of ['cmake','dotnet','python','npm','powershell']){process.env.RELEASE_TOOLCHAIN=kind;script('release/build.mjs');stage(kind);}
   fs.rmSync('dist',{recursive:true,force:true});
   script('release/assemble.mjs');
+  // A Godot project whose main and verify scenes use its autoload passes the godot check; a
+  // script that doesn't parse, or a verify scene that quits with 1, fails it (godot/check.mjs).
+  const scene=(name,file)=>`[gd_scene load_steps=2 format=3]\n\n[ext_resource type="Script" path="${file}" id="1"]\n\n[node name="${name}" type="Node"]\nscript = ExtResource("1")\n`;
+  write('godot-fixture/project.godot','config_version=5\n\n[application]\n\nconfig/name="Fixture"\nrun/main_scene="res://main.tscn"\nconfig/features=PackedStringArray("4.5")\n\n[autoload]\n\nFixture="*res://fixture.gd"\n');
+  write('godot-fixture/fixture.gd','extends Node\n\n\nfunc answer() -> int:\n\treturn 42\n');
+  write('godot-fixture/main.gd','extends Node\n\n\nfunc _ready() -> void:\n\tprint("fixture %d" % Fixture.answer())\n');
+  write('godot-fixture/main.tscn',scene('Main','res://main.gd'));
+  write('godot-fixture/verify/verify.gd','extends Node\n\n\nfunc _ready() -> void:\n\tget_tree().quit(0 if Fixture.answer() == 42 else 1)\n');
+  write('godot-fixture/verify/verify.tscn',scene('Verify','res://verify/verify.gd'));
+  run('git',['add','godot-fixture']);
+  script('godot/check.mjs');
+  const godotFails=what=>{let passed=false;try{script('godot/check.mjs');passed=true;}catch{}if(passed)throw new Error(`the godot check passed ${what}`);};
+  write('godot-fixture/broken.gd','extends Node\n\n\nfunc broken(:\n\tpass\n');
+  run('git',['add','godot-fixture']);
+  godotFails("a script that doesn't parse");
+  run('git',['rm','-qf','godot-fixture/broken.gd']);
+  write('godot-fixture/verify/fails.gd','extends Node\n\n\nfunc _ready() -> void:\n\tget_tree().quit(1)\n');
+  write('godot-fixture/verify/fails.tscn',scene('Fails','res://verify/fails.gd'));
+  run('git',['add','godot-fixture']);
+  godotFails('a verify scene that quit with 1');
+  run('git',['rm','-qrf','godot-fixture']);
+  fs.rmSync('godot-fixture',{recursive:true,force:true});
+  // A PlatformIO project builds with the host's compiler (platform native), on Linux, whose runner has one.
+  if (process.platform === 'linux') {
+    write('platformio-fixture/platformio.ini','[env:native]\nplatform = native@1.2.1\n');
+    write('platformio-fixture/src/main.c','int main(void) { return 0; }\n');
+    run('git',['add','platformio-fixture']);
+    script('platformio/build.mjs');
+    run('git',['rm','-qrf','platformio-fixture']);
+    fs.rmSync('platformio-fixture',{recursive:true,force:true});
+  }
   if (process.platform === 'win32') {
     run('pwsh',['-NoProfile','-NonInteractive','-File',path.join(suites,'powershell/parse.ps1')]);
     run('powershell',['-NoProfile','-NonInteractive','-File',path.join(suites,'powershell/parse.ps1')]);

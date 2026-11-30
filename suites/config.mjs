@@ -9,7 +9,7 @@ import {layout} from './layout.mjs';
 // settings are the topics it carries (config below). Everything else follows from the
 // repository (layout.mjs, conventions.mjs).
 const fields = ['suites', 'topics'];
-export const suiteNames =['default', 'go', 'rust', 'cmake', 'dotnet', 'python', 'release', 'cluster-service', 'web-app', 'tofu', 'docs', 'powershell'];
+export const suiteNames =['default', 'go', 'rust', 'cmake', 'dotnet', 'python', 'release', 'cluster-service', 'web-app', 'tofu', 'docs', 'powershell', 'godot', 'platformio'];
 
 export function currentRepository() {
   if (process.env.CI_REPOSITORY) return process.env.CI_REPOSITORY;

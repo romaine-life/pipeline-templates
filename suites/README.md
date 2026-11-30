@@ -515,7 +515,7 @@ it (`tofu/providers.mjs`). A new provider or version is a change to `providers.t
 ## Suites
 
 `default`, `go`, `rust`, `cmake`, `dotnet`, `python`, `release`, `cluster-service`,
-`web-app`, `tofu`, `docs`, `powershell`. Each `suites/<suite>/ci.yml` has a `scope` job that
+`web-app`, `tofu`, `docs`, `powershell`, `godot`, `platformio`. Each `suites/<suite>/ci.yml` has a `scope` job that
 decides from the PR's diff which checks run, and runs the scripts beside it. The Rust test jobs
 have uv on PATH, for tests that compare a port with the Python it replaces.
 
@@ -524,6 +524,23 @@ have uv on PATH, for tests that compare a port with the Python it replaces.
 names `$env{VCPKG_ROOT}`'s toolchain file): built packages are kept on the runner, every
 download goes through Artifact Keeper (`cmake/vcpkg-fetch.mjs`), and the registry and any
 private port come from Forgejo.
+
+`godot` checks each Godot project, a folder holding a `project.godot`, on Linux in the Godot
+its `config/features` names (`"4.5"`), at the patch `tools.mjs` pins for that minor and
+checked against the SHA-512 Godot publishes; a project on a minor with no pin fails until one is
+added. The editor imports the project; a scene of the suite's (`godot/scripts.gd`) loads every
+GDScript outside hidden and `.gdignore` folders with the project's autoloads; each scene in the
+project's `verify/` folder runs and must quit with 0 (agalmata's checks its tuning and sound
+contracts); and the main scene, when `run/main_scene` names one, starts and runs three frames.
+Every run is headless, and any `ERROR:` or `SCRIPT ERROR:` line fails the check. It reads the
+whole project but its documentation.
+
+`platformio` builds each PlatformIO project, a folder holding a `platformio.ini`, every
+environment it declares, four jobs at a time, on Linux, with the PlatformIO `tools.mjs` pins,
+run by the pinned uv from PyPI through Artifact Keeper. PlatformIO's core folder (the
+platforms, toolchains and frameworks a project names) is kept in the runner's cache, so each
+is downloaded once per runner, from PlatformIO's registry: Artifact Keeper has no cache for it.
+It reads each project's folder whole.
 
 ## Before a push
 

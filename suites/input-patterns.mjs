@@ -32,6 +32,10 @@ export const inputs = {
   'docs.validate': ['**/*.md'],
   'powershell.parse': ['**/*.ps1', '**/*.psm1', '**/*.psd1'],
   'powershell.files': ['**/*.json'],
+  // Godot reads the whole project: scenes, resources, scripts and their imports (godot/check.mjs).
+  'godot.project': everything,
+  // PlatformIO builds each folder holding a platformio.ini, which counts whole (fingerprints.mjs, found).
+  'platformio.build': ['**/platformio.ini'],
   'release.build': everything,
   // What packages a release. On a PR the release builds when these change and whenever the
   // merge would release (release.build's inputs, inputs.mjs), and its fingerprint covers both.

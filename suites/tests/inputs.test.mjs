@@ -16,7 +16,7 @@ test('narrow checks read their tool\'s files; tests and a merge\'s release read 
     if (!['docs.validate','rust.typos'].includes(job)) assert.equal(relevant(['docs/explanation.md'], job), false, job);
     assert.equal(relevant(['assets/embed.txt'], job, ['assets/embed.txt']), true, job);
   }
-  assert.deepEqual([...broad].sort(), ['cmake.test','dotnet.test','go.test','python.test','release.build','rust.test','web-app.test']);
+  assert.deepEqual([...broad].sort(), ['cmake.test','dotnet.test','go.test','godot.project','python.test','release.build','rust.test','web-app.test']);
   const tests = ['cmd/app/main_test.go','internal/x/testdata/case.json','tests/cli.rs','crate/tests/it.rs','test/fixture.txt','benches/speed.rs','src/app.test.ts','frontend/src/view.spec.js','Tests/Unit/Parse.cs','App/Tests/Run.cs','.gitignore','frontend/.gitignore','.forgejo/workflows/ci.yml'];
   for (const job of broad) {
     for (const file of ['frontend/src/app.ts','scripts/build.mjs','regress/case.sh','probes/probe.rs','.forgejo/container/run.cmd','Cargo.toml']) assert.ok(relevant([file], job), `${job} ${file}`);

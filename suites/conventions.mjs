@@ -70,3 +70,21 @@ export function releaseManifest(dir = '.') {
   if (read('VERSION') !== undefined) return 'VERSION';
   throw new Error('version-from-manifest: no Cargo.toml, CMakeLists.txt, package.json or VERSION at the root');
 }
+
+// The folders holding a file of this name, as a project: '.' for the root's.
+const projectsOf = (name, files) => [...new Set(files.filter(file => path.posix.basename(file) === name).map(file => path.posix.dirname(file)))].sort();
+
+// Godot projects: each folder holding a project.godot (godot/check.mjs).
+export const godotProjects = (files = tracked()) => projectsOf('project.godot', files);
+
+// The Godot minor a project is made in, from its project.godot's config/features, which the
+// editor writes ("4.5"); the suite runs that minor's pinned patch (tools.mjs).
+export function godotMinor(text, where = 'project.godot') {
+  const features = text.match(/^config\/features\s*=\s*PackedStringArray\(([^)]*)\)/m)?.[1];
+  const minor = features?.match(/"(\d+\.\d+)"/)?.[1];
+  if (!minor) throw new Error(`${where}: config/features names no Godot version such as "4.5"`);
+  return minor;
+}
+
+// PlatformIO projects: each folder holding a platformio.ini (platformio/build.mjs).
+export const platformioProjects = (files = tracked()) => projectsOf('platformio.ini', files);

@@ -5,7 +5,7 @@ import {capture,hash,suites} from './lib.mjs';
 import {appManifest,inputs,input,ignoredBy,matches,packageInputs} from './input-patterns.mjs';
 import {embedded,imageInputs,docLinks,packageReferences} from './dependencies.mjs';
 import {packagingInputs,packagingMetadata,releaseInputs,releaseOwn,settings} from './release/inputs.mjs';
-import {pythonProjects,requiredDocs,tofuVersion} from './conventions.mjs';
+import {platformioProjects,pythonProjects,requiredDocs,tofuVersion} from './conventions.mjs';
 
 export const canonical=value=>JSON.stringify(value,(_,item)=>item && typeof item==='object' && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b))) : item);
 export function tree(ref='HEAD') {
@@ -23,6 +23,7 @@ export async function found(check,cfg,read) {
   if(check.endsWith('.image'))return [appManifest,...imageInputs((check==='cluster-service.image'?cfg.cluster:cfg.web) || {},read)];
   if(check==='release.build')return releaseInputs(cfg,read);
   if(check==='release.package')return packagingInputs(cfg,read).patterns;
+  if(check==='platformio.build')return platformioProjects().map(dir=>dir==='.'?'**':`${dir}/**`);
   return [];
 }
 // An npm package's tests (web-app.test, its folder the variant): the patterns they read, its own

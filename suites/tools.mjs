@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {kept, hash, run} from './lib.mjs';
@@ -75,12 +76,33 @@ export const tools = {
     win32:['v0.1.63', `${forgejo}/romaine-life/at-update/releases/download/v0.1.63/at-update-windows-amd64.exe`, '33715fb3f67f388cccd73a2a865c897f8f022badf5f1284d2298db44abdea489', 'at-update.exe', {executable: true}]
   }
 };
+// The Godot editor for each minor version a project.godot names (godot/check.mjs): that minor's
+// newest patch, checked against the SHA-512 Godot publishes beside each release (SHA512-SUMS.txt).
+// A project on a minor missing here fails until its pin is added.
+// Windows runs the console program, which starts the editor beside it and passes its output on.
+const godotBuild = version => ({
+  linux: [`${mirror}/github/godotengine/godot-builds/releases/download/${version}-stable/Godot_v${version}-stable_linux.x86_64.zip`, `Godot_v${version}-stable_linux.x86_64`],
+  win32: [`${mirror}/github/godotengine/godot-builds/releases/download/${version}-stable/Godot_v${version}-stable_win64.exe.zip`, `package/Godot_v${version}-stable_win64_console.exe`, true],
+});
+const godotPin = (version, sha512) => Object.fromEntries(Object.entries(godotBuild(version)).map(([platform, [url, binary, whole]]) => [platform, [version, url, sha512[platform], binary, ...(whole ? [whole] : [])]]));
+export const godot = {
+  '4.5': godotPin('4.5.1', {
+    linux: '5bccbed65a94b82c7c319fdb15719ee8113a6e503976cc54e16f1c61fe95f3d74e5e40b8449b5bb89ff7f424574c20af01a4f5ef08b389e4dc338b245185b0b9',
+    win32: 'ab84df90ead5a888530faaabe744a27678ef7635068883900174fae37f7fc6178d033b551d88963c7dc2466580915a582bbc79aca97c19085900655761f56a27',
+  }),
+  '4.7': godotPin('4.7.2', {
+    linux: '9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65',
+    win32: '83decd58fdf67b9d657958a1ae6bf1929c20785315a81effe245874cdc57acb709bf868e00778a96984338c1b29dafdb453c6847747694621c6ecf5da2259993',
+  }),
+};
+// PlatformIO (platformio/build.mjs), from PyPI through Artifact Keeper, run by the pinned uv.
+export const platformio = '6.2.0';
 // Windows' own tar (bsdtar) reads zips and tarballs; a GNU tar earlier on PATH, as in Git
 // Bash, takes a C: path for a remote host.
 export const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
-export async function tool(name) {
+// A tool from the list above, or from a list of its own (`spec`, as godot's minors are).
+export async function tool(name, spec = tools[name]) {
   if (process.env[`CI_TOOL_${name.toUpperCase()}`]) return process.env[`CI_TOOL_${name.toUpperCase()}`];
-  const spec=tools[name];
   if (process.platform !== 'linux' && !spec?.[process.platform]) throw new Error(`${name} suite needs Linux; local tools may be supplied on PATH via CI_TOOL_<NAME>`);
   const [version, url, sha, binary, fullPackage] = (Array.isArray(spec) ? spec : spec?.[process.platform]) || [];
   if (!version) throw new Error(`unlisted tool: ${name}`);
@@ -93,7 +115,9 @@ export async function tool(name) {
   const response = await fetch(url, {headers, redirect: 'error', signal: AbortSignal.timeout(120000)});
   if (!response.ok) throw new Error(`${name} download: HTTP ${response.status}`);
   const bytes = Buffer.from(await response.arrayBuffer());
-  if (hash(bytes) !== sha) throw new Error(`${name} checksum mismatch: the list has ${sha}, the download is ${hash(bytes)}`);
+  // A SHA-512 where the publisher's own sums give one (Godot's), else SHA-256.
+  const digest = sha.length === 128 ? crypto.createHash('sha512').update(bytes).digest('hex') : hash(bytes);
+  if (digest !== sha) throw new Error(`${name} checksum mismatch: the list has ${sha}, the download is ${digest}`);
   if (fullPackage?.executable) {
     const temp = `${executable}.${process.pid}`;
     fs.writeFileSync(temp, bytes, {mode: 0o755});
