@@ -6,6 +6,7 @@ import {appManifest,inputs,input,ignoredBy,matches,packageInputs} from './input-
 import {embedded,imageInputs,docLinks,packageReferences} from './dependencies.mjs';
 import {packagingInputs,packagingMetadata,releaseInputs,releaseOwn,settings} from './release/inputs.mjs';
 import {pythonProjects,requiredDocs,tofuVersion} from './conventions.mjs';
+import {declaredChecks} from './default/checks.mjs';
 
 export const canonical=value=>JSON.stringify(value,(_,item)=>item && typeof item==='object' && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b))) : item);
 export function tree(ref='HEAD') {
@@ -36,11 +37,14 @@ export async function fingerprint(check,variant,cfg,suite,entries=tree()) {
   if(!inputs[check] || check==='release.build')throw new Error(`not a check: ${check}`);
   if(!/^[0-9a-f]{40,64}$/.test(suite))throw new Error('fingerprints require the exact suites commit');
   let configuration={},metadata=[];
+  const read=file=>{const entry=entries.find(entry=>entry.path===file);return entry?capture('git',['show',entry.oid],{maxBuffer:1<<30}):null;};
   if(check==='dotnet.test')configuration={sdk:'9.0'};
   // .python-version and .nvmrc are inputs to these checks, so their versions are in the fingerprint.
   if(check==='python.test')configuration={projects:pythonProjects(entries.map(entry=>entry.path))};
   if(check==='web-app.test')configuration={package:variant};
   if(check==='tofu.plan')configuration={version:tofuVersion};
+  // A declared check is its command and platform; the repository's files are its inputs.
+  if(check==='default.extra')configuration={declared:declaredChecks(read)[variant]};
   if(check==='cluster-service.manifests')configuration={renders:cfg.cluster?.renders || []};
   if(check.endsWith('.image')) {
     const section=(check==='cluster-service.image'?cfg.cluster:cfg.web) || {};
@@ -51,7 +55,6 @@ export async function fingerprint(check,variant,cfg,suite,entries=tree()) {
     for(const selector of packagingInputs(cfg).metadata)for(const entry of entries.filter(entry=>matches(entry.path,selector.path)))metadata.push({path:entry.path,kind:selector.kind,value:packagingMetadata(selector.kind,capture('git',['show',entry.oid]))});
   }
   if(variant==='services' || check==='web-app.test' || check.endsWith('.image') || check==='release.package' && cfg.release?.image)configuration={...configuration,services:cfg.service || {}};
-  const read=file=>{const entry=entries.find(entry=>entry.path===file);return entry?capture('git',['show',entry.oid],{maxBuffer:1<<30}):null;};
   const npm=check==='web-app.test'?packageCheck(variant,entries.map(entry=>entry.path),read):null;
   const own=npm?.own || inputs[check];
   const patterns=[...new Set(npm?.found || await found(check,cfg,read))].sort();
@@ -66,6 +69,11 @@ export function checkVariants(suite,cfg) {
   for(const check of Object.keys(inputs).filter(check=>check.startsWith(suite+'.') && check!=='release.build')) {
     const name=check.split('.')[1];
     if(['typos','machete','audit'].includes(name) && !cfg.rust?.lints?.includes(name) || check==='cluster-service.image' && cfg.cluster?.smoke===false || check.endsWith('.image') && cfg.release?.image && !(check==='cluster-service.image' && cfg.release?.module) || check==='web-app.image' && !cfg.web?.image || check==='release.package' && !cfg.release?.toolchains?.length && !(cfg.release?.image && !cfg.release?.module) || check==='release.manifest' && !cfg.release?.app)continue;
+    if(check==='default.extra') {
+      const checks=declaredChecks();
+      for(const variant of Object.keys(checks).sort())result.push({check,variant,platform:checks[variant].platform,key:`${check}/${variant}`});
+      continue;
+    }
     let variants=check==='web-app.test'?[...(cfg.web?.packages || ['.'])]:['ubuntu-latest'];
     if(name==='test' && ['go','rust','cmake','dotnet','python'].includes(suite)) {
       variants=[...(cfg[suite]?.platforms || ['ubuntu-latest'])];
@@ -85,8 +93,13 @@ export function workflowJobName(workflow,id,matrix) {
   if(Boolean(job.strategy?.matrix)!==Boolean(matrix))throw new Error(`${id}: a matrix job's name needs its matrix values, and only its`);
   return matrix ? `${name} (${Object.values(matrix).join(', ')})` : name;
 }
-export function nativeJob(check,variant,workflow=suiteWorkflow(check.split('.')[0])) {
+export function nativeJob(check,variant,workflow=suiteWorkflow(check.split('.')[0]),declaredOn) {
   const [suite,name]=check.split('.');
+  // A declared check is one of its platform's job's matrix (default/checks.mjs).
+  if(check==='default.extra') {
+    if(!['linux','windows'].includes(declaredOn))throw new Error(`declared check ${variant} needs its platform`);
+    return workflowJobName(workflow,`check-extra-${declaredOn}`,{check:variant});
+  }
   const platform=name==='test' && ['go','rust','cmake','dotnet','python'].includes(suite) ? `check-test-${variant==='windows-latest'?'windows':'linux'}` : `check-${name}`;
   const id=check==='release.package'?'check-package':variant==='services'?'check-services':variant==='windows-legacy'?'check-parse-legacy':platform;
   return workflowJobName(workflow,id,check==='web-app.test'?{package:variant}:undefined);

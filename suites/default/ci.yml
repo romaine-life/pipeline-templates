@@ -56,6 +56,14 @@ jobs:
       manticore: ${{ steps.scope.outputs.manticore }}
       greenmail: ${{ steps.scope.outputs.greenmail }}
       has-services: ${{ steps.scope.outputs.has-services }}
+      python: ${{ steps.scope.outputs.python }}
+      go-module: ${{ steps.scope.outputs.go-module }}
+      extra-linux: ${{ steps.scope.outputs.extra-linux }}
+      extra-linux-checks: ${{ steps.scope.outputs.extra-linux-checks }}
+      extra-linux-history: ${{ steps.scope.outputs.extra-linux-history }}
+      extra-windows: ${{ steps.scope.outputs.extra-windows }}
+      extra-windows-checks: ${{ steps.scope.outputs.extra-windows-checks }}
+      extra-windows-history: ${{ steps.scope.outputs.extra-windows-history }}
   check-fetches:
     runs-on: ubuntu-latest
     steps:
@@ -112,12 +120,91 @@ jobs:
     needs: scope
     if: github.event_name == 'pull_request' && needs.scope.outputs.logs == 'true'
 
+  # The repository's declared checks (ci/checks.json, default/checks.mjs): each one a job of its
+  # platform's matrix, with the repository's Node and Python, and Go with a go.mod.
+  check-extra-linux:
+    enable-openid-connect: true
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.scope.outputs.extra-linux-checks) }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: ${{ needs.scope.outputs.extra-linux-history == 'true' && '0' || '1' }}
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ needs.scope.outputs.suite-sha }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+      with:
+        token: ${{ github.token }}
+    - uses: ./_ci/actions/home-cache
+    - uses: ./_ci/actions/setup-node
+      with:
+        node-version: ${{ needs.scope.outputs.node }}
+    - uses: ./_ci/actions/setup-python
+      with:
+        python-version: ${{ needs.scope.outputs.python }}
+    - uses: ./_ci/actions/setup-go
+      if: needs.scope.outputs.go-module == 'true'
+    - run: node _ci/suites/default/checks.mjs
+      env:
+        CHECK: ${{ matrix.check }}
+        BASE: ${{ github.event.pull_request.base.sha }}
+    needs: scope
+    if: github.event_name == 'pull_request' && needs.scope.outputs.extra-linux == 'true'
+
+  check-extra-windows:
+    enable-openid-connect: true
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.scope.outputs.extra-windows-checks) }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: ${{ needs.scope.outputs.extra-windows-history == 'true' && '0' || '1' }}
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ needs.scope.outputs.suite-sha }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+      with:
+        token: ${{ github.token }}
+    - uses: ./_ci/actions/home-cache
+    - uses: ./_ci/actions/setup-node
+      with:
+        node-version: ${{ needs.scope.outputs.node }}
+    - uses: ./_ci/actions/setup-python
+      with:
+        python-version: ${{ needs.scope.outputs.python }}
+    - uses: ./_ci/actions/setup-go
+      if: needs.scope.outputs.go-module == 'true'
+    - run: node _ci/suites/default/checks.mjs
+      env:
+        CHECK: ${{ matrix.check }}
+        BASE: ${{ github.event.pull_request.base.sha }}
+    needs: scope
+    if: github.event_name == 'pull_request' && needs.scope.outputs.extra-windows == 'true'
+    defaults:
+      run:
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
+
   reused-checks:
     needs:
     - scope
     - check-fetches
     - check-rules
     - check-logs
+    - check-extra-linux
+    - check-extra-windows
     if: always() && github.event_name == 'pull_request' && needs.scope.result == 'success' && needs.scope.outputs.fingerprints != '{}'
     runs-on: ubuntu-latest
     steps:

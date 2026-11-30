@@ -8,6 +8,7 @@ import {found,packageCheck} from './fingerprints.mjs';
 import {ownPackage} from './packages.mjs';
 import {ownModule} from './go/modules.mjs';
 import {pinnedSeries} from './release/snapshots.mjs';
+import {declaredChecks,onPlatform} from './default/checks.mjs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 export {inputs,matches,relevant} from './input-patterns.mjs';
@@ -61,6 +62,19 @@ export async function scope(suite) {
       output('test-packages',JSON.stringify({package:run.length?run:packages}));
       continue;
     }
+    // A repository's declared checks (default/checks.mjs), a job per platform, each check one of
+    // its matrix's jobs: run when any file changed, unless the same files already passed it.
+    if(job==='default.extra') {
+      const checks=declaredChecks(),changedAny=of(job).length>0;
+      for(const platform of ['linux','windows']) {
+        const names=onPlatform(checks,platform),run=names.filter(name=>changedAny && needed(job,name));
+        output(`extra-${platform}`,run.length>0);
+        output(`extra-${platform}-checks`,JSON.stringify({check:run.length?run:names.length?names:['none']}));
+        // A check that compares with the base (`${BASE}`) gets the history that holds it.
+        output(`extra-${platform}-history`,names.some(name=>checks[name].run.some(arg=>arg.includes('${BASE}'))));
+      }
+      continue;
+    }
     // at-update reads only an app's manifest (the app topic): another repository's at-app.json installs nothing.
     const disabled=job==='release.manifest' && !cfg.release?.app || job==='cluster-service.image' && cfg.cluster?.smoke===false || ['rust.typos','rust.machete','rust.audit'].includes(job) && !cfg.rust?.lints?.includes(job.split('.')[1]);
     output(job.split('.')[1], !disabled && relevant(of(job), job, await found(job, cfg)) && (job==='release.build' || needed(job,job==='powershell.parse'?'ubuntu-latest':undefined)));
@@ -93,6 +107,7 @@ export async function scope(suite) {
   output('prefix-from', !pinned && cfg.release?.fromManifest ? releaseManifest() : '');
   output('suffix', cfg.release?.suffix || '');
   output('node', nodeVersion());
+  output('go-module', fs.existsSync('go.mod'));
   output('tofu', tofuVersion);
   output('dotnet', '9.0');
   output('python', pythonVersion());

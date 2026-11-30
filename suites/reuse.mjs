@@ -8,9 +8,9 @@ export function cacheKey(check,variant,digest,prefix='ci-pass-v1') {
   if(!/^[0-9a-f]{64}$/.test(digest))throw new Error('invalid check fingerprint');
   return `${prefix}-${check.replaceAll('.','-')}-${variant}-${digest}`;
 }
-export function producer(check,variant) {
+export function producer(check,variant,platform) {
   const suite=check.split('.')[0];
-  const workflow=suiteWorkflow(suite),job=nativeJob(check,variant,workflow);
+  const workflow=suiteWorkflow(suite),job=nativeJob(check,variant,workflow,platform);
   return {workflow:`${suite}/ci.yml`,job,context:`${workflow.name} / ${job} (pull_request)`};
 }
 const location=value=>new URL(value,process.env.GITHUB_SERVER_URL).pathname.replace(/\/attempt\/\d+$/,'');
@@ -67,7 +67,7 @@ export async function plan(suite,cfg,{suiteSHA=capture('git',['-C',templates,'re
   const entries=tree(),checks={};
   for(const check of checkVariants(suite,cfg)) {
     const digest=await fingerprint(check.check,check.variant,cfg,suiteSHA,entries);
-    const entry={...check,head:capture('git',['rev-parse','HEAD']),suite:suiteSHA,fingerprint:digest,cacheKey:cacheKey(check.check,check.variant,digest),producer:producer(check.check,check.variant)};
+    const entry={...check,head:capture('git',['rev-parse','HEAD']),suite:suiteSHA,fingerprint:digest,cacheKey:cacheKey(check.check,check.variant,digest),producer:producer(check.check,check.variant,check.platform)};
     entry.pass=await findPass(entry,{get,url,cache});checks[check.key]=entry;
   }
   return {suiteSHA,checks};

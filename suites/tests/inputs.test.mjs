@@ -12,6 +12,8 @@ import {capture,run} from '../lib.mjs';
 test('narrow checks read their tool\'s files; tests and a merge\'s release read all but docs, manifests and infrastructure', () => {
   for (const [job, patterns] of Object.entries(inputs)) {
     assert.ok(patterns.length, job);
+    // A declared check runs a command this suite can't read: every file is its input.
+    if (job === 'default.extra') { for (const file of ['unrelated/video.mp4', 'docs/explanation.md', 'k8s/values.yaml', 'tofu/main.tf', 'README.md']) assert.ok(relevant([file], job), file); continue; }
     assert.equal(relevant(['unrelated/video.mp4'], job), broad.includes(job), job);
     if (!['docs.validate','rust.typos'].includes(job)) assert.equal(relevant(['docs/explanation.md'], job), false, job);
     assert.equal(relevant(['assets/embed.txt'], job, ['assets/embed.txt']), true, job);

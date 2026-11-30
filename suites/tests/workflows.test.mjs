@@ -15,7 +15,9 @@ test('host jobs never request services, and history is limited to diff consumers
         for(const step of job.steps || []){
           if(step.with?.['fetch-depth']===0)assert.ok(name==='scope',`${suite.name}/${name}: unnecessary history`);
           // A web app's tests get history only when its entry says they compare with the base.
-          if(typeof step.with?.['fetch-depth']==='string')assert.equal(`${suite.name}/${name}:${step.with['fetch-depth']}`,"web-app/check-test:${{ needs.scope.outputs.test-history == 'true' && '0' || '1' }}");
+          // A declared check gets it when its command compares with the base (`${BASE}`).
+          if(typeof step.with?.['fetch-depth']==='string' && /^check-extra-(linux|windows)$/.test(name))assert.equal(`${suite.name}/${step.with['fetch-depth']}`,`default/\${{ needs.scope.outputs.${name.slice(6)}-history == 'true' && '0' || '1' }}`);
+          else if(typeof step.with?.['fetch-depth']==='string')assert.equal(`${suite.name}/${name}:${step.with['fetch-depth']}`,"web-app/check-test:${{ needs.scope.outputs.test-history == 'true' && '0' || '1' }}");
         }
       }
     }

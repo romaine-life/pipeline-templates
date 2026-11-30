@@ -183,6 +183,29 @@ links the package (`main` is the program's own) and `go doc` that the package de
 variable. Every build that fails is listed at once. Whether a program reads its version is its
 own business; the check is about the stamp landing.
 
+## A repository's declared checks
+
+A check only one repository needs (at's store invariants, shell-config's tmux test) is declared in
+its `ci/checks.json`, never written as a workflow of its own (PIPT-85): each entry a name, its
+command as a list of arguments, and the platform it runs on.
+
+```json
+{
+  "store": {"run": ["python", "tools/check.py", "--base", "${BASE}"], "platform": "linux"},
+  "ctrl-w": {"run": ["bash", "setup/tmux/test-ctrl-w.sh"], "platform": "windows"}
+}
+```
+
+The default suite runs each as a job of `check-extra-linux` or `check-extra-windows`
+(`check-extra-linux (store)`), in the repository's root, after its checkout; `pull-request check`
+runs them too. Linux checks run on the cluster runner with the repository's Node and Python
+(`.nvmrc`, `.python-version`) and, with a `go.mod`, its Go; Windows checks on upstairspc's host
+runner, with what that PC has (its identity, Git Bash, tmux). `${BASE}`, the commit the pull
+request is compared with, is the one substitution, and a check that names it gets the history
+that holds it. A field other than `run` and `platform` fails, as does any other `${...}`. A check
+reads every file, documentation and manifests included, so it runs on any change, and a rerun
+with the same files reuses its pass (`default/checks.mjs`).
+
 ## A Go PR whose go.mod conflicts with its base
 
 A PR that takes a module's new release itself and the take-up that took it too change the same
@@ -486,7 +509,7 @@ it (`tofu/providers.mjs`). A new provider or version is a change to `providers.t
    which the rules check accepts in place of the loop it would otherwise refuse.
 5. A new push cancels the out-of-date PR run; a run on the default branch is never
    cancelled.
-6. `default` runs three checks. `check-fetches`; the rules check over a repository's own
+6. `default` runs three checks, and a repository's declared checks ([above](#a-repositorys-declared-checks)). `check-fetches`; the rules check over a repository's own
    remaining workflows: these rules, and actionlint, so a workflow Forgejo would refuse (a
    context used where it isn't available, an unknown key) fails on the pull request rather
    than when Forgejo first runs it; and `check-logs` (`default/logs.mjs`, AHT-204), which

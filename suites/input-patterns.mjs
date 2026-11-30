@@ -14,6 +14,10 @@ export const inputs = {
   // The logging standard's check (default/logs.mjs) reads the sources its languages write logs from.
   'default.logs': ['**/*.go', '**/*.rs', '**/Cargo.toml', '**/*.js', '**/*.mjs', '**/*.cjs', '**/*.ts', '**/*.cs', '**/*.csproj', '**/*.ps1', '**/*.psm1', '**/*.sh', '**/*.bash', '**/Dockerfile*', '**/*.Dockerfile'],
   'default.rules': ['.forgejo/workflows/**', '.forgejo/actions/**', 'go.mod', '*.go', 'cmd/*/*.go'],
+  // A repository's declared checks (default/checks.mjs) run commands this suite can't read, so
+  // every file is theirs, documentation and manifests included: a fresh copy of the list, not
+  // `everything`, which would leave those out (ignoredBy). A rerun with the same files reuses its pass.
+  'default.extra': ['**'],
   'go.format': ['**/*.go', 'go.mod'],
   'go.test': everything,
   'rust.format': ['**/*.rs', '**/Cargo.toml', 'rustfmt.toml', '.rustfmt.toml', 'rust-toolchain*'],
@@ -43,10 +47,10 @@ export const inputs = {
 export const broad = Object.keys(inputs).filter(check => inputs[check] === everything);
 // The checks whose tools read comments: a formatter lays them out, typos spells them, the
 // fetches and rules checks read their `# internet:` and `// waits:` lines, the logs check
-// strips only whole-line ones, and Windows PowerShell can misread a comment's letters. A change
+// strips only whole-line ones, a declared check's command may read anything, and Windows PowerShell can misread a comment's letters. A change
 // that only edits a source's comments (comments.mjs) is a change to these and no other: it
 // builds, tests and releases nothing (SES-359).
-export const readsComments = ['default.fetches', 'default.logs', 'default.rules', 'go.format', 'rust.format', 'rust.typos', 'docs.validate', 'powershell.parse'];
+export const readsComments = ['default.fetches', 'default.logs', 'default.rules', 'default.extra', 'go.format', 'rust.format', 'rust.typos', 'docs.validate', 'powershell.parse'];
 // The web app's tests are a check per npm package (layout.mjs): one at the root reads the whole
 // repository, one in a folder of its own reads that folder, the root's Node version
 // (conventions.mjs) and the folders it references elsewhere (dependencies.mjs,
