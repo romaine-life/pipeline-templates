@@ -152,6 +152,14 @@
         "docs"
       ]
     },
+    "nelsong6/lights-phone": {
+      "suites": [
+        "release"
+      ],
+      "topics": [
+        "release-external"
+      ]
+    },
     "nelsong6/looper": {
       "suites": [
         "release",
