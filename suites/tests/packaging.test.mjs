@@ -9,7 +9,7 @@ import {spawnSync} from 'node:child_process';
 import {fleetEntry, currentEntry} from './fleet-entry.mjs';
 
 const cfg={version:1,web:{packages:['frontend']},release:{toolchains:['go','rust','npm','cmake','dotnet','python'],rustTargets:[{target:'x86_64-pc-windows-msvc'}]}};
-test('ordinary source changes never rebuild release targets on a PR',()=>{
+test('packaging changes are the release inputs a source-only test would miss',()=>{
   for(const file of ['cmd/app/main.go','src/main.rs','src/native.cpp','App/Program.cs','src/tool.py','frontend/src/main.ts'])assert.equal(packagingChanged([file],cfg,()=>null),false,file);
   for(const file of ['cmd/app/app.manifest','resources/app.rc','resources/app.ico','vendor/gui.syso','installer/setup.wxs','ci/package/windows.ps1','scripts/build-release.mjs','Cargo.lock','go.sum','frontend/package-lock.json','uv.lock','App/packages.lock.json'])assert.equal(packagingChanged([file],cfg,()=>null),true,file);
   assert.equal(packagingChanged(['Cargo.lock'],{release:{toolchains:['go']}},()=>null),false);
@@ -19,7 +19,7 @@ test('ordinary source changes never rebuild release targets on a PR',()=>{
   assert.equal(packagingChanged(['unrelated/package-lock.json'],cfg,()=>null),false);
   for(const file of ['CMakeLists.txt','App/App.csproj','pyproject.toml'])assert.equal(packagingChanged([file],cfg,()=>null),true);
 });
-test('the release CLI in a real git checkout separates source publication from packaging',()=>{
+test('a PR builds its release whenever its merge would release, and not for docs alone (PIPT-70)',()=>{
   const cwd=process.cwd(),env={...process.env},dir=fs.mkdtempSync(path.join(os.tmpdir(),'packaging-scope-'));
   try {
     process.chdir(dir);fleetEntry(({version:1,release:{toolchains:['rust']}}));
@@ -35,7 +35,14 @@ test('the release CLI in a real git checkout separates source publication from p
       return fs.readFileSync('outputs','utf8');
     };
     let outputs=cli();
-    assert.match(outputs,/^build=true$/m);assert.match(outputs,/^package=false$/m);
+    assert.match(outputs,/^build=true$/m);assert.match(outputs,/^package=true$/m);
+    // A docs-only PR builds nothing.
+    const docs=capture('git',['rev-parse','HEAD']);
+    // Only the README: the CLI's output file sits in the checkout too.
+    fs.writeFileSync('README.md','# app\n');run('git',['add','README.md']);run('git',['-c','user.name=fixture','-c','user.email=fixture@example.invalid','commit','-m','docs']);
+    const docsOnly=spawnSync(process.execPath,[path.join(suites,'inputs.mjs'),'release'],{cwd:dir,encoding:'utf8',timeout:10000,env:{...process.env,GITHUB_ACTIONS:'false',GITHUB_EVENT_NAME:'pull_request',BASE:docs,GITHUB_OUTPUT:path.join(dir,'docs-outputs')}});
+    assert.equal(docsOnly.status,0,docsOnly.stderr);
+    assert.match(fs.readFileSync('docs-outputs','utf8'),/^package=false$/m);
     fs.appendFileSync('Cargo.toml','[profile.release]\nlto=true\n');commit();fs.writeFileSync('outputs','');
     outputs=cli();assert.match(outputs,/^package=true$/m);
   } finally {process.chdir(cwd);process.env=env;fs.rmSync(dir,{recursive:true,force:true});}

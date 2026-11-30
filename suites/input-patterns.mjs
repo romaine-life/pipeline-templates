@@ -28,7 +28,8 @@ export const inputs = {
   'powershell.parse': ['**/*.ps1', '**/*.psm1', '**/*.psd1'],
   'powershell.files': ['**/*.json'],
   'release.build': everything,
-  // On a PR the release builds only when what packages it changed; the tests cover the code.
+  // What packages a release. On a PR the release builds when these change and whenever the
+  // merge would release (release.build's inputs, inputs.mjs), and its fingerprint covers both.
   'release.package': ['.goreleaser.yaml','release/assets/**','ci/build/**','ci/package/**','scripts/build*','scripts/package*','packaging/**','installer/**','**/*.manifest','**/*.appxmanifest','**/*.syso','**/*.rc','**/*.ico','**/*.wxs','**/*.wxi','**/*.nsi','**/*.iss']
 };
 // An app's manifest, at the repository's root: at-update reads it at the release's tag, so a

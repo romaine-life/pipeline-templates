@@ -4,7 +4,7 @@ import YAML from 'yaml';
 import {capture,hash,suites} from './lib.mjs';
 import {appManifest,inputs,input,ignoredBy,matches,packageInputs} from './input-patterns.mjs';
 import {embedded,imageInputs,docLinks,packageReferences} from './dependencies.mjs';
-import {packagingInputs,packagingMetadata,releaseInputs,settings} from './release/inputs.mjs';
+import {packagingInputs,packagingMetadata,releaseInputs,releaseOwn,settings} from './release/inputs.mjs';
 import {pythonProjects,requiredDocs,tofuVersion} from './conventions.mjs';
 
 export const canonical=value=>JSON.stringify(value,(_,item)=>item && typeof item==='object' && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b))) : item);
@@ -55,9 +55,11 @@ export async function fingerprint(check,variant,cfg,suite,entries=tree()) {
   const npm=check==='web-app.test'?packageCheck(variant,entries.map(entry=>entry.path),read):null;
   const own=npm?.own || inputs[check];
   const patterns=[...new Set(npm?.found || await found(check,cfg,read))].sort();
-  const files=entries.filter(entry=>input(entry.path,check,patterns,own)).sort((a,b)=>a.path.localeCompare(b.path));
+  // A PR's release build also covers what the merge's release reads (PIPT-70).
+  const release=check==='release.package'?{own:releaseOwn(cfg) || inputs['release.build'],found:[...new Set(await found('release.build',cfg,read))].sort()}:undefined;
+  const files=entries.filter(entry=>input(entry.path,check,patterns,own) || release && input(entry.path,'release.build',release.found,release.own)).sort((a,b)=>a.path.localeCompare(b.path));
   // The repository's setting topics are its configuration too: a topic change never reuses a pass.
-  return hash(canonical({version:1,repository:process.env.GITHUB_REPOSITORY,check,variant,suite,ignored:ignoredBy(check),patterns:[...own,...patterns],configuration,topics:cfg.topics || [],metadata,files}));
+  return hash(canonical({version:1,repository:process.env.GITHUB_REPOSITORY,check,variant,suite,ignored:ignoredBy(check),patterns:[...own,...patterns],release,configuration,topics:cfg.topics || [],metadata,files}));
 }
 export function checkVariants(suite,cfg) {
   const result=[];

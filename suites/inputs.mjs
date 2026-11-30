@@ -39,8 +39,13 @@ export async function scope(suite) {
   const testInputs=`${suite}.test` in inputs?`${suite}.test`:'go.test',testFound=testInputs===`${suite}.test` ? await found(testInputs,cfg) : [];
   for (const job of Object.keys(inputs).filter(k => k.startsWith(`${suite}.`))) {
     if(job==='release.package') {
-      const {packagingScope}=await import('./release/inputs.mjs');
-      output('package',files.length>0 && packagingScope(files,cfg) && needed(job));
+      // The PR builds the release whenever its merge would release (release.mjs, releaseScope),
+      // so the merge publishes this build rather than compiling it again (release/prior-build.mjs)
+      // and the release's own settings are built before main has them (PIPT-70); a packaging
+      // change outside those inputs (a lock, the Cargo profile) builds it too.
+      const {packagingScope,releaseOwn}=await import('./release/inputs.mjs');
+      const shipped=relevant(files,'release.build',await found('release.build',cfg),releaseOwn(cfg));
+      output('package',files.length>0 && (shipped || packagingScope(files,cfg)) && needed(job));
       continue;
     }
     // Each npm package's tests run when its own inputs changed (packageCheck), as a job of
