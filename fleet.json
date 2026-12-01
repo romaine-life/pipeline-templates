@@ -834,6 +834,17 @@
         "tofu"
       ]
     },
+    "romaine-life/kb": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "app",
+        "go-test-windows",
+        "release-go"
+      ]
+    },
     "romaine-life/kill-me": {
       "suites": [
         "cluster-service",
