@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {capture, output, safePath, suites} from '../lib.mjs';
+import {output, safePath, suiteCommit} from '../lib.mjs';
 import {config} from '../config.mjs';
 import {testJobs} from '../inputs.mjs';
 import {validTopic} from '../topics.mjs';
@@ -397,7 +397,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (process.env.GITHUB_SHA && process.env.GITHUB_SHA !== group.sha) throw new Error(`dispatched at ${process.env.GITHUB_SHA}, but the group tests ${group.sha}: the branch moved; anvil dispatches again for its new head`);
     describe(group, plan);
     output('sha', group.sha);
-    output('suite-sha', capture('git', ['-C', suites, 'rev-parse', 'HEAD']));
+    output('suite-sha', suiteCommit());
     for (const name of platforms) {
       output(`test-${name}`, plan[name].members.length > 0);
       output(`tofu-${name}`, plan[name].tofu);

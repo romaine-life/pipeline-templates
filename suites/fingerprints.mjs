@@ -35,7 +35,7 @@ export function packageCheck(dir,files,read) {
   const references=packageReferences(dir,files,read);
   return {own:packageInputs(dir,references),found:references.flatMap(name=>[name,...(path.posix.extname(name)?[]:[`${name}.*`])])};
 }
-export async function fingerprint(check,variant,cfg,suite,entries=tree()) {
+export async function fingerprint(check,variant,cfg,suite,entries=tree(),repository=process.env.GITHUB_REPOSITORY) {
   if(!inputs[check] || check==='release.build')throw new Error(`not a check: ${check}`);
   if(!/^[0-9a-f]{40,64}$/.test(suite))throw new Error('fingerprints require the exact suites commit');
   let configuration={},metadata=[];
@@ -63,7 +63,7 @@ export async function fingerprint(check,variant,cfg,suite,entries=tree()) {
   const release=check==='release.package'?{own:releaseOwn(cfg) || inputs['release.build'],found:[...new Set(await found('release.build',cfg,read))].sort()}:undefined;
   const files=entries.filter(entry=>input(entry.path,check,patterns,own) || release && input(entry.path,'release.build',release.found,release.own)).sort((a,b)=>a.path.localeCompare(b.path));
   // The repository's setting topics are its configuration too: a topic change never reuses a pass.
-  return hash(canonical({version:1,repository:process.env.GITHUB_REPOSITORY,check,variant,suite,ignored:ignoredBy(check),patterns:[...own,...patterns],release,configuration,topics:cfg.topics || [],metadata,files}));
+  return hash(canonical({version:1,repository,check,variant,suite,ignored:ignoredBy(check),patterns:[...own,...patterns],release,configuration,topics:cfg.topics || [],metadata,files}));
 }
 export function checkVariants(suite,cfg) {
   const result=[];
@@ -94,4 +94,26 @@ export function nativeJob(check,variant,workflow=suiteWorkflow(check.split('.')[
   const platform=name==='test' && ['go','rust','cmake','dotnet','python','android'].includes(suite) ? `check-test-${variant==='windows-latest'?'windows':'linux'}` : `check-${name}`;
   const id=check==='release.package'?'check-package':variant==='services'?'check-services':variant==='windows-legacy'?'check-parse-legacy':platform;
   return workflowJobName(workflow,id,check==='web-app.test'?{package:variant}:undefined);
+}
+// The key a check's pass is recorded under (reuse.mjs).
+export function cacheKey(check,variant,digest,prefix='ci-pass-v1') {
+  if(!/^[0-9a-f]{64}$/.test(digest))throw new Error('invalid check fingerprint');
+  return `${prefix}-${check.replaceAll('.','-')}-${variant}-${digest}`;
+}
+// The job that runs a check and the commit status it reports as.
+export function producer(check,variant) {
+  const suite=check.split('.')[0];
+  const workflow=suiteWorkflow(suite),job=nativeJob(check,variant,workflow);
+  return {workflow:`${suite}/ci.yml`,job,context:`${workflow.name} / ${job} (pull_request)`};
+}
+// Each check a suite runs, one per variant (checkVariants), with the fingerprint of its inputs
+// at the checkout's HEAD, the key a pass of it is recorded under and the job that runs it:
+// what a change decides before anything looks for a pass (reuse.mjs plan, decide.mjs).
+export async function checkEntries(suite,cfg,{suiteSHA,repository,entries=tree()}) {
+  const checks={};
+  for(const check of checkVariants(suite,cfg)) {
+    const digest=await fingerprint(check.check,check.variant,cfg,suiteSHA,entries,repository);
+    checks[check.key]={...check,fingerprint:digest,cacheKey:cacheKey(check.check,check.variant,digest),producer:producer(check.check,check.variant)};
+  }
+  return checks;
 }

@@ -1,18 +1,9 @@
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {api,request,post,capture,templates} from './lib.mjs';
-import {fingerprint,checkVariants,nativeJob,suiteWorkflow,tree} from './fingerprints.mjs';
+import {api,request,post,capture,suiteCommit} from './lib.mjs';
+import {checkEntries} from './fingerprints.mjs';
 import {passCache} from './pass-cache.mjs';
-
-export function cacheKey(check,variant,digest,prefix='ci-pass-v1') {
-  if(!/^[0-9a-f]{64}$/.test(digest))throw new Error('invalid check fingerprint');
-  return `${prefix}-${check.replaceAll('.','-')}-${variant}-${digest}`;
-}
-export function producer(check,variant) {
-  const suite=check.split('.')[0];
-  const workflow=suiteWorkflow(suite),job=nativeJob(check,variant,workflow);
-  return {workflow:`${suite}/ci.yml`,job,context:`${workflow.name} / ${job} (pull_request)`};
-}
+export {cacheKey,producer} from './fingerprints.mjs';
 const location=value=>new URL(value,process.env.GITHUB_SERVER_URL).pathname.replace(/\/attempt\/\d+$/,'');
 export function attest(checks) {
   const entries=Object.values(checks);
@@ -63,12 +54,11 @@ export async function recordPassed(checks,{get=request,url=api(),cache=passCache
     if(pass)await cache.set(entry.cacheKey,{run:pass.run});
   }
 }
-export async function plan(suite,cfg,{suiteSHA=capture('git',['-C',templates,'rev-parse','HEAD']),get=request,url=api(),cache=passCache()}={}) {
-  const entries=tree(),checks={};
-  for(const check of checkVariants(suite,cfg)) {
-    const digest=await fingerprint(check.check,check.variant,cfg,suiteSHA,entries);
-    const entry={...check,head:capture('git',['rev-parse','HEAD']),suite:suiteSHA,fingerprint:digest,cacheKey:cacheKey(check.check,check.variant,digest),producer:producer(check.check,check.variant)};
-    entry.pass=await findPass(entry,{get,url,cache});checks[check.key]=entry;
+export async function plan(suite,cfg,{suiteSHA=suiteCommit(),repository=process.env.GITHUB_REPOSITORY,get=request,url=api(),cache=passCache()}={}) {
+  const checks=await checkEntries(suite,cfg,{suiteSHA,repository}),head=capture('git',['rev-parse','HEAD']);
+  for(const [key,check] of Object.entries(checks)) {
+    const entry={...check,head,suite:suiteSHA};
+    entry.pass=await findPass(entry,{get,url,cache});checks[key]=entry;
   }
   return {suiteSHA,checks};
 }

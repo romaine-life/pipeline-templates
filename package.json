@@ -1,0 +1,17 @@
+{
+  "name": "@romaine-life/ci-suites",
+  "version": "0.0.0-development",
+  "description": "The CI suites' decision logic and scripts (suites/decide.mjs, suites/check.mjs), as pipeline-templates lays them out; install suites/'s own dependencies from its lock (npm ci in suites/) before running them.",
+  "repository": {
+    "type": "git",
+    "url": "https://forgejo.romaine.life/romaine-life/pipeline-templates.git"
+  },
+  "files": [
+    "suites/",
+    "!suites/node_modules/",
+    "!suites/tests/",
+    "actions/",
+    "!actions/*/tests/",
+    ".github/actionlint.yaml"
+  ]
+}

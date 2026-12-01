@@ -5,14 +5,14 @@
 // own workflows are read the same way, and each of their jobs runs or is named
 // (own-workflows.mjs).
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import YAML from 'yaml';
 import {capture, run, suites, templates} from './lib.mjs';
 import {config, currentRepository} from './config.mjs';
-import {localToken, readTopics} from './topics.mjs';
-import {changed, scope} from './inputs.mjs';
+import {currentTopics, localToken, readTopics} from './topics.mjs';
+import {changed} from './inputs.mjs';
+import {decide} from './decide.mjs';
 import {runOwn} from './own-workflows.mjs';
 import {readToken, usesPackages} from './packages.mjs';
 import {forgejoGitDependency} from './rust/environment.mjs';
@@ -108,19 +108,6 @@ export function base(branch = defaultBranch()) {
   return capture('git', ['merge-base', 'HEAD', 'FETCH_HEAD']);
 }
 
-async function outputs(suite) {
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pr-check-')), 'outputs');
-  const saved = process.env.GITHUB_OUTPUT;
-  process.env.GITHUB_OUTPUT = file;
-  try {
-    await scope(suite);
-    return Object.fromEntries(fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => line.split(/=(.*)/s).slice(0, 2)));
-  } finally {
-    if (saved === undefined) delete process.env.GITHUB_OUTPUT; else process.env.GITHUB_OUTPUT = saved;
-    fs.rmSync(path.dirname(file), {recursive: true, force: true});
-  }
-}
-
 export async function check({platform = process.platform, branch, from} = {}) {
   if (!from) from = base(branch ??= defaultBranch());
   process.env.BASE = from;
@@ -129,6 +116,9 @@ export async function check({platform = process.platform, branch, from} = {}) {
   // A repository Forgejo doesn't have carries none, so runs only the default suite.
   const repository = currentRepository();
   if (process.env.CI_TOPICS === undefined) process.env.CI_TOPICS = JSON.stringify(await readTopics(repository, {token: localToken(), missing: []}));
+  // Every suite's outputs, as its scope job would set them were no pass recorded (decide.mjs).
+  const root = capture('git', ['rev-parse', '--show-toplevel']);
+  const decided = await decide({dir: root, base: from, head: capture('git', ['rev-parse', 'HEAD']), repository, topics: currentTopics()});
   // npm packages from Forgejo, read with the token OpenBao signs for this PC, as CI reads
   // them with the job's own (packages.mjs).
   if (process.env.FORGEJO_PACKAGES_TOKEN === undefined && usesPackages()) process.env.FORGEJO_PACKAGES_TOKEN = await readToken();
@@ -138,8 +128,8 @@ export async function check({platform = process.platform, branch, from} = {}) {
   const cfg = config();
   const failed = [], skipped = [];
   let ran = 0;
-  for (const suite of ['default', ...cfg.suites]) {
-    for (const job of plan(suite, await outputs(suite), cfg, platform)) {
+  for (const [suite, {outputs}] of Object.entries(decided.suites)) {
+    for (const job of plan(suite, outputs, cfg, platform)) {
       if (job.skip) { skipped.push(`${job.name}: ${job.skip}`); continue; }
       console.log(`\n== ${job.name}`);
       ran++;
@@ -151,7 +141,7 @@ export async function check({platform = process.platform, branch, from} = {}) {
       if (error) failed.push(`${job.name}: ${error.message}`);
     }
   }
-  const own = runOwn({root: capture('git', ['rev-parse', '--show-toplevel']), repository, base: from,
+  const own = runOwn({root, repository, base: from,
     branch: branch ?? 'main', files: changed(from), platform});
   ran += own.ran; failed.push(...own.failed); skipped.push(...own.skipped);
   console.log(`\npull-request check: ${ran} check job(s) ran${failed.length ? `, ${failed.length} failed` : ', all passed'}.`);

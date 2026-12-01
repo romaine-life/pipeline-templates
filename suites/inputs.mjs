@@ -1,10 +1,10 @@
 import fs from 'node:fs';
-import {capture, output} from './lib.mjs';
-import {config} from './config.mjs';
+import {capture, output, suiteCommit} from './lib.mjs';
+import {config, currentRepository} from './config.mjs';
 import {nodeVersion,pythonVersion,releaseManifest,tofuVersion} from './conventions.mjs';
 import {inputs,relevant} from './input-patterns.mjs';
 import {changedFor} from './comments.mjs';
-import {found,packageCheck} from './fingerprints.mjs';
+import {checkVariants,found,packageCheck} from './fingerprints.mjs';
 import {ownPackage} from './packages.mjs';
 import {ownModule} from './go/modules.mjs';
 import {pinnedSeries} from './release/snapshots.mjs';
@@ -33,60 +33,68 @@ export function testJobs(suite,cfg,needed) {
   const {platforms,run}=testPlatforms(suite,cfg,needed);
   return {platforms,linux:run['ubuntu-latest']===true,windows:run['windows-latest']===true,services:Object.keys(cfg.service || {}).length>0 && needed('services')};
 }
-export async function scope(suite) {
-  const cfg = config();
-  const files = process.env.GITHUB_EVENT_NAME === 'pull_request' || !process.env.GITHUB_EVENT_NAME ? changed() : [];
+// What a change decides for one suite (rule 2), from the files it changed against base, in the
+// checkout this process runs in, whose HEAD is the change's head: each check variant the suite
+// runs and whether its inputs changed, and the outputs the suite's ci.yml jobs read. A check
+// runs when its inputs changed, and on a PR only when no run of the same inputs has passed
+// yet: passed names the variants a recorded pass covers (reuse.mjs), which the PR then skips. A
+// recorded pass never makes a check run whose inputs the change didn't touch. Nothing here
+// reads the network: the scope job (scope, below) looks the passes up first, and decide.mjs
+// decides with none.
+// event is the run's (GITHUB_EVENT_NAME), unset in a run outside Actions, which applies as a
+// push does; decide's is always pull_request.
+export async function suiteScope(suite, {cfg, files, base, repository, event, suiteSHA = suiteCommit(), passed = () => false}) {
+  const outputs = {};
+  const output = (name, value) => { outputs[name] = String(value); };
   // What each check sees changed: a source whose change only edited comments is none to a check
   // whose tool doesn't read them (comments.mjs, SES-359).
-  const of = changedFor(files, files.length ? capture('git', ['merge-base', process.env.BASE, 'HEAD']) : 'HEAD');
-  let reuse;
-  if(process.env.GITHUB_ACTIONS==='true' && process.env.GITHUB_EVENT_NAME==='pull_request') {
-    if(!process.env.TOKEN)throw new Error('check reuse scope requires the Actions token');
-    const {plan,attest}=await import('./reuse.mjs');reuse=await plan(suite,config());attest(reuse.checks);
-  }
-  // A check runs when its inputs changed against the base (rule 2), and on a PR only when no
-  // run of the same inputs has passed yet. A recorded pass lets a PR skip what it already ran;
-  // it never makes a check run whose inputs the PR didn't touch.
-  const needed=(check,variant)=>!reuse || Object.values(reuse.checks).some(entry=>entry.check===check && (!variant || entry.variant===variant) && !entry.pass);
-  const testInputs=`${suite}.test` in inputs?`${suite}.test`:'go.test',testFound=testInputs===`${suite}.test` ? await found(testInputs,cfg) : [];
-  for (const job of Object.keys(inputs).filter(k => k.startsWith(`${suite}.`))) {
-    if(job==='release.package') {
+  const of = changedFor(files, files.length ? capture('git', ['merge-base', base, 'HEAD']) : 'HEAD');
+  const named = new Map();
+  const foundFor = async check => { if (!named.has(check)) named.set(check, await found(check, cfg)); return named.get(check); };
+  const variants = checkVariants(suite, cfg), touched = {};
+  for (const {check, variant, key} of variants) {
+    if (check === 'release.package') {
       // The PR builds the release whenever its merge would release (release.mjs, releaseScope),
       // so the merge publishes this build rather than compiling it again (release/prior-build.mjs)
       // and the release's own settings are built before main has them (PIPT-70); a packaging
       // change outside those inputs (a lock, the Cargo profile) builds it too.
-      const {packagingScope,releaseOwn}=await import('./release/inputs.mjs');
-      const shipped=relevant(of('release.build'),'release.build',await found('release.build',cfg),releaseOwn(cfg));
-      output('package',of(job).length>0 && (shipped || packagingScope(of(job),cfg)) && needed(job));
+      const {packagingScope, releaseOwn} = await import('./release/inputs.mjs');
+      const shipped = relevant(of('release.build'), 'release.build', await foundFor('release.build'), releaseOwn(cfg));
+      touched[key] = of(check).length > 0 && (shipped || packagingScope(of(check), cfg, base));
+    } else if (check === 'web-app.test') {
+      // Each npm package's tests read their own inputs (packageCheck): the variant is its folder.
+      const npm = packageCheck(variant);
+      touched[key] = relevant(of(check), check, npm.found, npm.own);
+    } else touched[key] = relevant(of(check), check, await foundFor(check));
+  }
+  // Whether a check, or one variant of it, runs: its inputs changed and no pass covers them.
+  const run = (check, variant) => variants.some(entry => entry.check === check && (!variant || entry.variant === variant) && touched[entry.key] && !passed(entry.key));
+  for (const job of Object.keys(inputs).filter(k => k.startsWith(`${suite}.`))) {
+    // Whether a merge releases: the release's own inputs, whatever a pass covers.
+    if (job === 'release.build') { output('build', relevant(of(job), job, await foundFor(job))); continue; }
+    // A web app's tests are a job of check-test's matrix per npm package to run. With none to
+    // run the job is skipped; its matrix still names them all.
+    if (job === 'web-app.test') {
+      const packages = cfg.web?.packages || ['.'], ran = packages.filter(dir => run(job, dir));
+      output('test', ran.length > 0);
+      output('test-packages', JSON.stringify({package: ran.length ? ran : packages}));
       continue;
     }
-    // Each npm package's tests run when its own inputs changed (packageCheck), as a job of
-    // check-test's matrix. With none to run the job is skipped; its matrix still names them all.
-    if(job==='web-app.test') {
-      const packages=cfg.web?.packages || ['.'],run=[];
-      for(const dir of packages){const npm=packageCheck(dir);if(relevant(of(job),job,npm.found,npm.own) && needed(job,dir))run.push(dir);}
-      output('test',run.length>0);
-      output('test-packages',JSON.stringify({package:run.length?run:packages}));
-      continue;
-    }
-    // at-update reads only an app's manifest (the app topic): another repository's at-app.json installs nothing.
-    const disabled=job==='release.manifest' && !cfg.release?.app || job==='cluster-service.image' && cfg.cluster?.smoke===false || job==='cluster-service.smoke' && !cfg.cluster?.smokeScripts?.length || ['rust.typos','rust.machete','rust.audit'].includes(job) && !cfg.rust?.lints?.includes(job.split('.')[1]);
-    output(job.split('.')[1], !disabled && relevant(of(job), job, await found(job, cfg)) && (job==='release.build' || needed(job,job==='powershell.parse'?'ubuntu-latest':undefined)));
+    output(job === 'release.package' ? 'package' : job.split('.')[1], run(job, job === 'powershell.parse' ? 'ubuntu-latest' : undefined));
   }
   if (suite === 'tofu') {
-    const pushed = process.env.GITHUB_EVENT_NAME === 'push' ? pushFiles() : null;
-    output('apply', process.env.GITHUB_EVENT_NAME !== 'pull_request' && (pushed === null || relevant(pushed, 'tofu.plan')));
+    const pushed = event === 'push' ? pushFiles() : null;
+    output('apply', event !== 'pull_request' && (pushed === null || relevant(pushed, 'tofu.plan')));
   }
   output('has-services', Object.keys(cfg.service || {}).length > 0);
-  const tests=testJobs(suite,cfg,variant=>relevant(of(testInputs),testInputs,testFound) && needed(`${suite}.test`,variant));
-  output('platforms',JSON.stringify(tests.platforms));
-  output('test-linux',tests.linux);
-  output('test-windows',tests.windows);
-  output('service-test',tests.services);
-  output('parse-legacy',suite==='powershell' && cfg.powershell?.windowsPowerShell===true && relevant(of('powershell.parse'),'powershell.parse') && needed('powershell.parse','windows-legacy'));
-  output('fingerprints',JSON.stringify(reuse?.checks || {}));
-  output('suite-sha',reuse?.suiteSHA || capture('git',['-C',path.dirname(fileURLToPath(import.meta.url)),'rev-parse','HEAD']));
-  output('reuse',Object.values(reuse?.checks || {}).some(entry=>entry.pass));
+  // The test jobs, by the one platform rule the go group job reads too (testJobs).
+  const tests = testJobs(suite, cfg, variant => run(`${suite}.test`, variant));
+  output('platforms', JSON.stringify(tests.platforms));
+  output('test-linux', tests.linux);
+  output('test-windows', tests.windows);
+  output('service-test', tests.services);
+  output('parse-legacy', suite === 'powershell' && cfg.powershell?.windowsPowerShell === true && run('powershell.parse', 'windows-legacy'));
+  output('suite-sha', suiteSHA);
   output('windows-powershell', cfg.powershell?.windowsPowerShell === true);
   output('source-release', cfg.docs?.release === true);
   output('joined-image', cfg.release?.image || '');
@@ -109,7 +117,25 @@ export async function scope(suite) {
   output('static-app', Boolean(cfg.web?.staticApp));
   output('has-image', Boolean(cfg.web?.image));
   output('test-history', cfg.web?.history === true);
-  output('has-dispatch', Boolean(suite==='release' || cfg.release?.dispatch?.length || ownPackage() || ownModule()));
+  output('has-dispatch', Boolean(suite === 'release' || cfg.release?.dispatch?.length || ownPackage(repository.split('/')[0]) || ownModule()));
   for (const name of ['postgres', 'manticore', 'greenmail']) output(name, cfg.service?.[name] || '');
+  return {outputs, variants, touched};
+}
+// The scope job of a suite's ci.yml: its outputs, to GITHUB_OUTPUT. On a PR in CI it first
+// looks for a recorded pass of each check's inputs (reuse.mjs), and names the fingerprints it
+// planned for the reused-checks job.
+export async function scope(suite) {
+  const cfg = config(), event = process.env.GITHUB_EVENT_NAME;
+  const files = event === 'pull_request' || !event ? changed() : [];
+  let reuse;
+  if(process.env.GITHUB_ACTIONS==='true' && event==='pull_request') {
+    if(!process.env.TOKEN)throw new Error('check reuse scope requires the Actions token');
+    const {plan,attest}=await import('./reuse.mjs');reuse=await plan(suite,cfg);attest(reuse.checks);
+  }
+  const {outputs} = await suiteScope(suite, {cfg, files, base: process.env.BASE, repository: currentRepository(), event,
+    suiteSHA: reuse?.suiteSHA || suiteCommit(), passed: key => Boolean(reuse?.checks[key]?.pass)});
+  for (const [name, value] of Object.entries(outputs)) output(name, value);
+  output('fingerprints', JSON.stringify(reuse?.checks || {}));
+  output('reuse', Object.values(reuse?.checks || {}).some(entry => entry.pass));
 }
 if (process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) await scope(process.argv[2]);

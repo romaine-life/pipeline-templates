@@ -74,7 +74,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 | `web-static` | The web app deploys to its Static Web App |
 | `web-history` | The tests compare with the base branch, so the test job gets full history (`origin/<base>`) |
 | `release-source` | A documentation repository cuts a source release |
-| `release-module` | A Go library, or a data repository its services load (avatar-pack): a merge that changes the code takes the next tag and publishes it with its source, building nothing; each live repository with the go suite (`ci-go`) whose `go.mod` requires it gets a take-up (`go/dependencies.yml`), unless it is `no-take-up` |
+| `release-module` | A Go library, a data repository its services load (avatar-pack), or this repository's package of the suites ([The package](#the-package)): a merge that changes the code takes the next tag and publishes it with its source, building nothing; each live repository with the go suite (`ci-go`) whose `go.mod` requires it gets a take-up (`go/dependencies.yml`), unless it is `no-take-up` |
 | `release-go`, `release-rust`, `release-npm`, `release-python`, `release-dotnet`, `release-cmake`, `release-powershell`, `release-android` | The toolchains a release builds ([An Android app](#an-android-app) for `android`) |
 | `rust-build-windows-amd64`, `rust-build-windows-arm64`, `rust-build-linux-amd64`, `rust-build-linux-arm64`, `rust-build-gba` | The Rust release targets (`gba` is a Game Boy Advance ROM); with none, Linux x86_64 |
 | `version-from-manifest` | The version series comes from the root manifest's version, or a fork's `VERSION` file; for a release that builds nothing, from its pinned download's ([What a release downloads](#what-a-release-downloads)) |
@@ -428,7 +428,7 @@ refused after their releases published, which must fail with its error, and thei
 A repository whose root `package.json` names a package in its owner's scope
 (`@romaine-life/<name>`, not `private`) publishes it to Forgejo's npm registry with each
 release, at the release's version: the files its `files` lists, from the release's commit,
-with the release's assets in `dist/` (`suites/packages.mjs`). Then each live repository on the suites whose
+with the release's assets in `dist/` and that commit as the manifest's `gitHead` (`suites/packages.mjs`). Then each live repository on the suites whose
 `package.json` uses it gets a take-up PR (`web-app/dependencies.yml`, or
 `release/dependencies.yml` for one without the web-app suite), which takes the newest version
 of every package it gets from Forgejo, pinned exactly.
@@ -603,11 +603,52 @@ names `$env{VCPKG_ROOT}`'s toolchain file): built packages are kept on the runne
 download goes through Artifact Keeper (`cmake/vcpkg-fetch.mjs`), and the registry and any
 private port come from Forgejo.
 
+## What a change needs, decided in one pass
+
+`suites/decide.mjs` decides, for a checkout with a change's head checked out, its base and the
+repository's topics, what every suite the topics name (and `default`) would decide on the
+pull request: each suite's scope outputs, and each check it runs with its fingerprint, the key
+a pass of it is recorded under, the job and commit status that produce it, and whether the
+change touched its inputs. It reads no network and needs no token: the topics are given, not
+read from Forgejo, and it looks for no earlier pass, so a check whose inputs changed is
+`changed`, and its output `true`, whether or not the same inputs passed before (the scope
+job's `reused-checks` still decides that in CI, `reuse.mjs`).
+
+```sh
+node suites/decide.mjs --dir <checkout> --base <sha> --head <sha> --repo <owner/name> --topics ci-go,go-test-windows
+```
+
+```json
+{"version":1,"suites":{"go":{"workflow":"go/ci.yml","outputs":{"format":"true","test-windows":"true","suite-sha":"...",...},
+  "checks":{"go.test/windows-latest":{"check":"go.test","variant":"windows-latest","key":"go.test/windows-latest",
+  "fingerprint":"<sha256>","cacheKey":"ci-pass-v1-go-test-windows-latest-<sha256>",
+  "producer":{"workflow":"go/ci.yml","job":"check-test-windows","context":"Suite go / check-test-windows (pull_request)"},"changed":true}}}}}
+```
+
+Each suite's scope job decides through the same code (`inputs.mjs`, `suiteScope`), with the
+passes it found, and `pull-request check` runs the checks it decides (below). The suites read
+the checkout's files from disk, so a decision runs in the checkout's own directory, one at a
+time in a process.
+
+### The package
+
+The decision and the scripts it names are released as one versioned npm package,
+`@romaine-life/ci-suites`, on Forgejo's registry, which `pull-request check` and anvil
+(romaine-life/merge-queue, MQ-5) each pin by version; a commit is not a version.
+pipeline-templates releases it as a module (its topics `ci-release` and `release-module`, in
+infra-bootstrap's list): a merge that changes what it ships takes the next tag, `vX.Y.N`, and
+the release suite publishes the package the root `package.json` names at that version
+([npm packages on Forgejo](#npm-packages-on-forgejo)). The package keeps this repository's
+layout: `suites/` without its tests, `actions/` without theirs, and `.github/actionlint.yaml`,
+which the checks read, with the release's commit as its `gitHead`, which the suites name as
+their commit (`suite-sha`, and every fingerprint's). A consumer unpacks it and runs `npm ci`
+in `suites/`, from the lock it carries.
+
 ## Before a push
 
 `pull-request check` (romaine-life/pull-request) runs `suites/check.mjs` in a repository's worktree: for the
 commits since the default branch, the check jobs its suites' pull-request run would start,
-through the same scripts. It reads each suite's `ci.yml` for the jobs, their conditions
+through the same scripts, decided by `decide.mjs`, from the version of the package it pins. It reads each suite's `ci.yml` for the jobs, their conditions
 and their commands, so a suite change reaches it with no edit there. A test job runs only on
 its own platform, and a few jobs run on the pull request only, each with the reason
 `check.mjs` gives (`ciOnly`): image builds, release builds and packaging, OpenTofu plans,

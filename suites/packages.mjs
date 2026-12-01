@@ -99,6 +99,9 @@ export async function publishPackage({tag = process.env.VERSION, repository = cu
     const rc = path.join(dir, '.npmrc');
     fs.writeFileSync(rc, `${url.replace(/^https?:/, '')}:_authToken=${auth}\n`, {mode: 0o600});
     run(npm, ['version', version, '--no-git-tag-version', '--allow-same-version'], {shell});
+    // The commit the release is, in the package itself: the suites' package names it as the
+    // suites commit its checks are fingerprinted with (lib.mjs, suiteCommit).
+    run(npm, ['pkg', 'set', `gitHead=${capture('git', ['rev-parse', 'HEAD'])}`], {shell});
     run(npm, ['publish', '--registry', url, '--userconfig', rc, '--ignore-scripts'], {shell});
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
   console.log(`Published ${manifest.name}@${version}`);
