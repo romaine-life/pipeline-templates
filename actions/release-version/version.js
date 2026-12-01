@@ -1,5 +1,7 @@
 'use strict';
 
+const {waitingFetch} = require('../waiting-fetch.js');
+
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -50,11 +52,11 @@ function seriesFromTags(names, suffix = '', component = '') {
   return `${lead}v${best ? `${best[0]}.${best[1]}` : '0.1'}`;
 }
 
-async function releaseVersion({api, token, series, component = '', suffix = '', publish, sha, pullRequest, run, fetch = globalThis.fetch, log = console.log}) {
+async function releaseVersion({api, token, series, component = '', suffix = '', publish, sha, pullRequest, run, fetch = waitingFetch, log = console.log}) {
   if (!token) throw new Error('missing token');
   const headers = {Authorization: `token ${token}`, 'Content-Type': 'application/json'};
   const call = (method, route, body) =>
-    fetch(`${api}${route}`, {method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(30000)});
+    fetch(`${api}${route}`, {method, headers, body: body && JSON.stringify(body), timeout: 30000});
   const ok = async (method, route, body) => {
     const response = await call(method, route, body);
     if (!response.ok) throw new Error(`${method} ${route}: HTTP ${response.status}`);

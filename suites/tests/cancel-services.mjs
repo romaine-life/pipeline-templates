@@ -53,6 +53,9 @@ try {
     dockerEnv.push('DOCKER_CERT_PATH=/fixture/docker-certs');
   }
   for(const file of ['services.mjs','docker-events.mjs','config.mjs','topics.mjs','conventions.mjs','layout.mjs','lib.mjs'])fs.copyFileSync(path.join(suites,file),path.join(dir,'suites',file));
+  // lib.mjs's fetch, CommonJS by actions/package.json.
+  fs.mkdirSync(path.join(dir,'actions'));
+  for(const file of ['waiting-fetch.js','package.json'])fs.copyFileSync(path.join(suites,'..','actions',file),path.join(dir,'actions',file));
   // layout.mjs reads Cargo.toml with @iarna/toml and a chart's image fields with yaml, which
   // need nothing else.
   for(const pkg of [['@iarna','toml'],['yaml']])fs.cpSync(path.join(suites,'node_modules',...pkg),path.join(dir,'suites','node_modules',...pkg),{recursive:true});

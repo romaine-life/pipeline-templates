@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {kept, hash, run} from './lib.mjs';
 import {localToken} from './topics.mjs';
+import {waitingFetch} from '../actions/waiting-fetch.js';
 
 const mirror = 'https://artifacts.home.romaine.life/general';
 const forgejo = 'https://forgejo.romaine.life';
@@ -90,7 +91,7 @@ export async function tool(name) {
   // A release on Forgejo is read with a token: the job's (FORGEJO_TOKEN, from actions/forgejo-token)
   // or, on a home PC, its sign-in (topics.mjs localToken).
   const headers = url.startsWith(`${forgejo}/`) ? {Authorization: `token ${localToken()}`} : {};
-  const response = await fetch(url, {headers, redirect: 'error', signal: AbortSignal.timeout(120000)});
+  const response = await waitingFetch(url, {headers, redirect: 'error', timeout: 120000});
   if (!response.ok) throw new Error(`${name} download: HTTP ${response.status}`);
   const bytes = Buffer.from(await response.arrayBuffer());
   if (hash(bytes) !== sha) throw new Error(`${name} checksum mismatch: the list has ${sha}, the download is ${hash(bytes)}`);

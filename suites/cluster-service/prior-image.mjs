@@ -16,6 +16,7 @@ import {matches} from '../input-patterns.mjs';
 import {imageInputs} from '../dependencies.mjs';
 import {clusterImages} from '../layout.mjs';
 import {attested,followed,pullRuns,templateTree,zipReadable} from '../release/prior-build.mjs';
+import {waitingFetch} from '../../actions/waiting-fetch.js';
 
 const marker='CI_IMAGE_V1 ';
 export const artifact='check-image';
@@ -93,7 +94,7 @@ export async function findPriorImage({sha=process.env.GITHUB_SHA,workflow,job:ch
 export async function download(prior,{directory=kept,url=api(),image}={}) {
   const fetched=path.join(directory,`.artifact-${prior.artifact.id}`);
   if(!fs.existsSync(fetched)) {
-    const response=await fetch(`${url}/actions/artifacts/${prior.artifact.id}/zip`,{headers:{Authorization:`token ${process.env.TOKEN}`},signal:AbortSignal.timeout(600000)});
+    const response=await waitingFetch(`${url}/actions/artifacts/${prior.artifact.id}/zip`,{headers:{Authorization:`token ${process.env.TOKEN}`},timeout: 600000});
     if(!response.ok)throw new Error(`${artifact}: HTTP ${response.status}`);
     fs.mkdirSync(directory,{recursive:true});
     for(const [name,bytes] of Object.entries(unzipSync(new Uint8Array(await response.arrayBuffer())))) {

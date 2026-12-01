@@ -3,13 +3,14 @@ import path from 'node:path';
 import os from 'node:os';
 import {capture,kept,run,tracked} from '../lib.mjs';
 import {tar,tool} from '../tools.mjs';
+import {waitingFetch} from '../../actions/waiting-fetch.js';
 const name=process.argv[2];
 if(name==='audit') {
   // RustSec's advisories as they are today, through Artifact Keeper: an audit is only as good
   // as its newest advisory, so the database is read fresh each run and never kept.
   const executable=await tool('cargoAudit'),db=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(),'advisory-db-'));
   try {
-    const response=await fetch('https://artifacts.home.romaine.life/general/github/rustsec/advisory-db/archive/refs/heads/main.tar.gz',{signal:AbortSignal.timeout(120000)});
+    const response=await waitingFetch('https://artifacts.home.romaine.life/general/github/rustsec/advisory-db/archive/refs/heads/main.tar.gz',{timeout: 120000});
     if(!response.ok)throw new Error(`advisory database download: HTTP ${response.status}`);
     fs.writeFileSync(path.join(db,'db.tar.gz'),Buffer.from(await response.arrayBuffer()));
     run(tar,['-xzf',path.join(db,'db.tar.gz'),'-C',db,'--strip-components=1']);

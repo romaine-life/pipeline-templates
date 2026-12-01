@@ -4,6 +4,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import crypto from 'node:crypto';
+import {waitingFetch} from '../actions/waiting-fetch.js';
 
 export const suites = path.dirname(fileURLToPath(import.meta.url));
 export const templates = path.dirname(suites);
@@ -39,8 +40,8 @@ export function kept(name) {
 }
 export async function request(url, {token = process.env.TOKEN, method = 'GET', body, headers = {}, allow404 = false, text = false} = {}) {
   if (!token) throw new Error('missing API token');
-  const response = await fetch(url, {method, headers: {Authorization: `token ${token}`, ...headers}, body,
-    signal: AbortSignal.timeout(30000)});
+  const response = await waitingFetch(url, {method, headers: {Authorization: `token ${token}`, ...headers}, body,
+    timeout: 30000});
   if (allow404 && response.status === 404) return null;
   if (!response.ok) {
     let message='';try {const error=await response.json();if(typeof error.message==='string')message=`: ${error.message.slice(0,500)}`;}catch {}

@@ -23,6 +23,7 @@ import {fileURLToPath} from 'node:url';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {machines} from './deliver.mjs';
 import {api, capture, request} from '../lib.mjs';
+import {waitingFetch} from '../../actions/waiting-fetch.js';
 
 export const keys = '/certs/client/home-sync';
 const wakeTries = 12, wakeGap = 15000;
@@ -68,7 +69,7 @@ export async function runMode({folder, sha, runId, get, diff, log = console.log}
 
 // Every PC's delivery; the failures, each said once, are returned (none: every PC is done).
 export async function deliverHomeSync({server, mode = '', pcs = machines, key = `${keys}/id_ed25519`, hosts = `${keys}/known_hosts`,
-  spawn = spawnProcess, fetch = globalThis.fetch, pause = sleep, log = console.log}) {
+  spawn = spawnProcess, fetch = waitingFetch, pause = sleep, log = console.log}) {
   const since = `${mode ? `${mode} ` : ''}since ${new Date().toISOString()}`;
   function ssh(name, destination, command, alias) {
     return new Promise((resolve, reject) => {
@@ -131,7 +132,7 @@ export async function deliverHomeSync({server, mode = '', pcs = machines, key = 
   fs.accessSync(hosts, fs.constants.R_OK);
   // Which PCs are away is read from main, not the pinned commit: checking a PC out is a PR
   // that takes effect at once, for a run already going too.
-  const response = await fetch(`${server}/romaine-life/pipeline-templates/raw/branch/main/home-sync/checked-out.json`, {signal: AbortSignal.timeout(30000)});
+  const response = await fetch(`${server}/romaine-life/pipeline-templates/raw/branch/main/home-sync/checked-out.json`, {timeout: 30000});
   if (!response.ok) throw new Error(`checked-out PCs: HTTP ${response.status}`);
   const away = await response.json();
   for (const name of away) if (!pcs.some(pc => pc.name === name)) throw new Error(`checked-out.json names ${name}, which isn't a home PC`);

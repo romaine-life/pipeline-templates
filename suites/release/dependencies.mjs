@@ -4,6 +4,7 @@ import path from 'node:path';
 import {config} from '../config.mjs';
 import {hash,kept} from '../lib.mjs';
 import {extract,fileVersion} from './archive.mjs';
+import {waitingFetch} from '../../actions/waiting-fetch.js';
 // A lock file: exactly `<tag> <sha256>`.
 export function readLock(file) {
   const fields=fs.readFileSync(file,'utf8').trim().split(/\s+/);
@@ -27,7 +28,7 @@ export async function dependencies(kind) {
         if (!process.env.DEPENDENCY_TOKEN) throw new Error('Forgejo release dependency requires DEPENDENCY_TOKEN');
         headers.Authorization=`token ${process.env.DEPENDENCY_TOKEN}`;
       }
-      const response=await fetch(url,{headers,signal:AbortSignal.timeout(120000),redirect:'error'});
+      const response=await waitingFetch(url,{headers,timeout: 120000,redirect:'error'});
       if (!response.ok) throw new Error(`release dependency download: HTTP ${response.status}`);
       const bytes=Buffer.from(await response.arrayBuffer());
       if (hash(bytes)!==sha) throw new Error('release dependency checksum mismatch');

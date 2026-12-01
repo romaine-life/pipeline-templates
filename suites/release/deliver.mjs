@@ -24,6 +24,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {requirePublish} from '../lib.mjs';
+import {waitingFetch} from '../../actions/waiting-fetch.js';
 
 // machine/state.json's sshUser and wakeMac in shell-config-profile-home, the one inventory
 // home-sync.mjs delivers to as well: update it when a PC changes. A PC with a `host` is reached at that
@@ -47,24 +48,24 @@ const spare = 60000;
 const retries = 12, retryGap = 15000;
 const validTag = tag => /^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(tag ?? '');
 
-export async function publishDraft({api, tag, token, fetch = globalThis.fetch, log = console.log}) {
+export async function publishDraft({api, tag, token, fetch = waitingFetch, log = console.log}) {
   if (!validTag(tag)) throw new Error('invalid release tag');
   if (!token) throw new Error('missing repository release token');
   const headers = {Authorization: `token ${token}`, 'Content-Type': 'application/json'};
-  const response = await fetch(`${api}/releases/tags/${encodeURIComponent(tag)}`, {headers, signal: AbortSignal.timeout(30000)});
+  const response = await fetch(`${api}/releases/tags/${encodeURIComponent(tag)}`, {headers, timeout: 30000});
   if (!response.ok) throw new Error(`release lookup: HTTP ${response.status}`);
   const release = await response.json();
   if (release.prerelease || !release.assets?.length) throw new Error('release must have its complete stable assets');
   if (!release.draft) { log(`${tag} is already published`); return; }
   const publish = await fetch(`${api}/releases/${release.id}`, {
-    method: 'PATCH', headers, body: JSON.stringify({draft: false}), signal: AbortSignal.timeout(30000)});
+    method: 'PATCH', headers, body: JSON.stringify({draft: false}), timeout: 30000});
   if (!publish.ok) throw new Error(`publish release: HTTP ${publish.status}`);
   log(`Published ${tag} at ${new Date().toISOString()}`);
 }
 
 // Every PC's delivery; the failures, each said once, are returned (none: every PC is done).
 export async function deliverRelease({repository, tag, server, env = process.env, pcs = machines,
-  spawn = spawnProcess, fetch = globalThis.fetch, pause = sleep, log = console.log, temp = os.tmpdir()}) {
+  spawn = spawnProcess, fetch = waitingFetch, pause = sleep, log = console.log, temp = os.tmpdir()}) {
   // at-update refuses any other request (task/queue.go validRelease); refusing it here says
   // so once rather than on every PC.
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '') || !validTag(tag)) throw new Error(`not a release: ${repository} ${tag}`);
@@ -86,7 +87,7 @@ export async function deliverRelease({repository, tag, server, env = process.env
     const {ACTIONS_ID_TOKEN_REQUEST_URL: url, ACTIONS_ID_TOKEN_REQUEST_TOKEN: bearer} = env;
     if (!url) throw new Error('the job needs enable-openid-connect: true for its SSH certificate');
     const response = await fetch(`${url}&audience=${encodeURIComponent(audience)}`, {
-      headers: {Authorization: `bearer ${bearer}`}, signal: AbortSignal.timeout(30000)});
+      headers: {Authorization: `bearer ${bearer}`}, timeout: 30000});
     if (!response.ok) throw new Error(`job token: HTTP ${response.status}`);
     return (await response.json()).value;
   }
@@ -99,7 +100,7 @@ export async function deliverRelease({repository, tag, server, env = process.env
     const response = await fetch(`${auth}/api/auth/exchange/ssh-cert/forgejo`, {
       method: 'POST', headers: {Authorization: `Bearer ${token}`, 'Content-Type': 'application/json'},
       body: JSON.stringify({public_key: fs.readFileSync(`${key}.pub`, 'utf8').trim(), purpose}),
-      signal: AbortSignal.timeout(30000)});
+      timeout: 30000});
     const answer = await response.json().catch(() => ({}));
     // auth's refusal says why (reason) and never repeats the token. What the token says of
     // this job (the claims auth's rules read, not secret) goes beside it, so a refused job
@@ -197,13 +198,13 @@ export async function deliverRelease({repository, tag, server, env = process.env
       woken = true;
     }
   }
-  const response = await fetch(`${main}/checked-out.json`, {signal: AbortSignal.timeout(30000)});
+  const response = await fetch(`${main}/checked-out.json`, {timeout: 30000});
   if (!response.ok) throw new Error(`checked-out PCs: HTTP ${response.status}`);
   const away = await response.json();
   for (const name of away) if (!pcs.some(pc => pc.name === name)) throw new Error(`checked-out.json names ${name}, which isn't a home PC`);
   // The PCs' and the NAS's public host keys are pipeline-templates' file, read from main like
   // the checked-out list: a host whose key isn't in it is refused.
-  const known = await fetch(`${main}/known_hosts`, {signal: AbortSignal.timeout(30000)});
+  const known = await fetch(`${main}/known_hosts`, {timeout: 30000});
   if (!known.ok) throw new Error(`home-sync/known_hosts: HTTP ${known.status}`);
   const keys = await known.text();
   if (!keys.split('\n').some(line => line.trim() && !line.trim().startsWith('#'))) throw new Error('home-sync/known_hosts holds no host keys, so no PC can be verified: add the PCs\' and the NAS\'s public host keys to it (pipeline-templates, main)');

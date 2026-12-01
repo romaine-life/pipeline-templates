@@ -1,12 +1,14 @@
 'use strict';
 
+const {waitingFetch} = require('../waiting-fetch.js');
+
 const KEEP = 10;
 
-async function prune({api, token, fetch = globalThis.fetch, log = console.log}) {
+async function prune({api, token, fetch = waitingFetch, log = console.log}) {
   if (!token) throw new Error('missing release token');
   const headers = {Authorization: `token ${token}`};
   const call = async (method, path) => {
-    const response = await fetch(`${api}${path}`, {method, headers, signal: AbortSignal.timeout(30000)});
+    const response = await fetch(`${api}${path}`, {method, headers, timeout: 30000});
     if (!response.ok) throw new Error(`${method} ${path}: HTTP ${response.status}`);
     return response;
   };

@@ -14,6 +14,7 @@ import {zipSync} from 'fflate';
 import {hash, request} from '../lib.mjs';
 import {jobToken} from '../forgejo-token.mjs';
 import {providerType} from '../topics.mjs';
+import {waitingFetch} from '../../actions/waiting-fetch.js';
 
 export const artifactKeeper = 'https://artifacts.home.romaine.life';
 export const hostedRepository = 'tofu-providers';
@@ -88,8 +89,8 @@ async function ok(response, what) {
 // The job's token for Artifact Keeper: Forgejo's for its audience, traded for Artifact Keeper's.
 export async function signIn(env = process.env) {
   const id = await jobToken(audience, env);
-  const response = await ok(await fetch(`${artifactKeeper}/api/v1/auth/ci/token`, {method: 'POST',
-    headers: {Authorization: `Bearer ${id}`}, signal: AbortSignal.timeout(30000)}), 'signing in to Artifact Keeper with the job\'s token');
+  const response = await ok(await waitingFetch(`${artifactKeeper}/api/v1/auth/ci/token`, {method: 'POST',
+    headers: {Authorization: `Bearer ${id}`}, timeout: 30000}), 'signing in to Artifact Keeper with the job\'s token');
   return (await response.json()).access_token;
 }
 
@@ -97,10 +98,10 @@ export async function signIn(env = process.env) {
 // this release's, from an earlier run of it; one with another hash is refused.
 export async function uploadPackage({token, namespace, type, version, platform, data}) {
   const [os, arch] = platform.split('_');
-  const response = await fetch(`${artifactKeeper}/terraform/${hostedRepository}/v1/providers/${namespace}/${type}/${version}/${os}/${arch}`, {
-    method: 'PUT', headers: {Authorization: `Bearer ${token}`, 'Content-Type': 'application/zip'}, body: data, signal: AbortSignal.timeout(300000)});
+  const response = await waitingFetch(`${artifactKeeper}/terraform/${hostedRepository}/v1/providers/${namespace}/${type}/${version}/${os}/${arch}`, {
+    method: 'PUT', headers: {Authorization: `Bearer ${token}`, 'Content-Type': 'application/zip'}, body: data, timeout: 300000});
   if (response.status === 409) {
-    const held = await (await ok(await fetch(`${mirror}${sourceHost}/${namespace}/${type}/${version}.json`, {signal: AbortSignal.timeout(30000)}), `reading ${type} ${version} from Artifact Keeper`)).json();
+    const held = await (await ok(await waitingFetch(`${mirror}${sourceHost}/${namespace}/${type}/${version}.json`, {timeout: 30000}), `reading ${type} ${version} from Artifact Keeper`)).json();
     if (held.archives?.[platform]?.hashes?.includes(`zh:${hash(data)}`)) return 'already published';
     throw new Error(`${sourceHost}/${namespace}/${type} ${version} for ${platform} is already published, and differs from this release's package`);
   }
@@ -109,7 +110,7 @@ export async function uploadPackage({token, namespace, type, version, platform, 
 }
 
 async function download(url, token) {
-  const response = await ok(await fetch(url, {headers: {Authorization: `token ${token}`}, signal: AbortSignal.timeout(300000)}), `downloading ${new URL(url).pathname}`);
+  const response = await ok(await waitingFetch(url, {headers: {Authorization: `token ${token}`}, timeout: 300000}), `downloading ${new URL(url).pathname}`);
   return Buffer.from(await response.arrayBuffer());
 }
 

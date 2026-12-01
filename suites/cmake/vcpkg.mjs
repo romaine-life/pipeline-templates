@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {hash, kept} from '../lib.mjs';
+import {waitingFetch} from '../../actions/waiting-fetch.js';
 
 // A project with a vcpkg.json builds its dependencies through vcpkg in manifest mode, the
 // vcpkg Visual Studio ships (VCPKG_ROOT, which msvc() takes from vcvarsall): its preset names
@@ -33,8 +34,8 @@ export function vcpkgEnvironment({root = process.env.VCPKG_ROOT, token = process
 export async function checkBaseline({manifest = 'vcpkg.json', token = process.env.PRIVATE_GIT_TOKEN, server = process.env.GITHUB_SERVER_URL || 'https://forgejo.romaine.life'} = {}) {
   const baseline = JSON.parse(fs.readFileSync(manifest, 'utf8'))['builtin-baseline'];
   if (!baseline || !token) return;
-  const response = await fetch(`${server.replace(/\/$/, '')}/api/v1/repos/microsoft/vcpkg/git/commits/${baseline}?stat=false&verification=false&files=false`,
-    {headers: {Authorization: `token ${token}`}, signal: AbortSignal.timeout(30000)});
+  const response = await waitingFetch(`${server.replace(/\/$/, '')}/api/v1/repos/microsoft/vcpkg/git/commits/${baseline}?stat=false&verification=false&files=false`,
+    {headers: {Authorization: `token ${token}`}, timeout: 30000});
   if (response.status === 404) throw new Error(`Forgejo's microsoft/vcpkg lacks vcpkg.json's builtin-baseline ${baseline}: add it to microsoft/vcpkg's lines in forgejo's k8s/copies.txt`);
   if (!response.ok) throw new Error(`looking up ${baseline} in Forgejo's microsoft/vcpkg: HTTP ${response.status}`);
 }

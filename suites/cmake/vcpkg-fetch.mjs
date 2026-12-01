@@ -3,6 +3,7 @@
 // vcpkg checks the file's SHA512 itself. A host with no cache fails the build, naming it.
 import fs from 'node:fs';
 import {pathToFileURL} from 'node:url';
+import {waitingFetch} from '../../actions/waiting-fetch.js';
 
 const cache = 'https://artifacts.home.romaine.life/general';
 const hosts = [
@@ -19,7 +20,7 @@ export function through(url) {
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [url, destination] = process.argv.slice(2);
-  const response = await fetch(through(url), {signal: AbortSignal.timeout(600000)});
+  const response = await waitingFetch(through(url), {timeout: 600000});
   if (!response.ok) throw new Error(`${through(url)}: HTTP ${response.status}`);
   fs.writeFileSync(destination, Buffer.from(await response.arrayBuffer()));
 }

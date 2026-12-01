@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {api, capture, hash, output, post, request, requirePublish} from '../lib.mjs';
 import {metadataFiles} from './metadata.mjs';
 import {releasePlan} from './plan.mjs';
+import {waitingFetch} from '../../actions/waiting-fetch.js';
 
 const prefix='<!-- ci-release-v2\n';
 const tag=()=>{if (!/^[\w.+-]+$/.test(process.env.VERSION || '')) throw new Error('invalid reserved release tag');return process.env.VERSION;};
@@ -180,7 +181,7 @@ export async function materializeAsset(name,destination) {
   if(new URL(asset.browser_download_url).origin!==new URL(process.env.GITHUB_SERVER_URL).origin)throw new Error('release download must stay on its Forgejo origin');
   // Forgejo answers its web download route with 404 for a job's own token, so the bytes come with the pipeline token.
   if(!process.env.DOWNLOAD_TOKEN)throw new Error('release download needs DOWNLOAD_TOKEN (actions/forgejo-token)');
-  const response=await fetch(asset.browser_download_url,{headers:{Authorization:`token ${process.env.DOWNLOAD_TOKEN}`},signal:AbortSignal.timeout(30000)});
+  const response=await waitingFetch(asset.browser_download_url,{headers:{Authorization:`token ${process.env.DOWNLOAD_TOKEN}`},timeout: 30000});
   if(!response.ok)throw new Error(`release asset download: HTTP ${response.status}`);
   const bytes=Buffer.from(await response.arrayBuffer());if(bytes.length!==receipt.size || hash(bytes)!==receipt.sha256)throw new Error('downloaded release asset differs from its receipt');
   fs.writeFileSync(destination,bytes);

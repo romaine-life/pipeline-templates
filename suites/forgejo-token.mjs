@@ -5,6 +5,7 @@
 // it is made in the step before the one that uses it (actions/forgejo-token).
 import fs from 'node:fs';
 import {pathToFileURL} from 'node:url';
+import {waitingFetch} from '../actions/waiting-fetch.js';
 
 // The integrations' audiences, which Forgejo made (nelsong6/forgejo README).
 export const audiences = {
@@ -28,8 +29,8 @@ export function audience(access, repository = process.env.GITHUB_REPOSITORY) {
 // The job's own token for an audience.
 export async function jobToken(aud, env = process.env) {
   if (!env.ACTIONS_ID_TOKEN_REQUEST_URL) throw new Error('the job needs enable-openid-connect: true for a Forgejo token');
-  const response = await fetch(`${env.ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${encodeURIComponent(aud)}`, {
-    headers: {Authorization: `bearer ${env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}`}, signal: AbortSignal.timeout(30000)});
+  const response = await waitingFetch(`${env.ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${encodeURIComponent(aud)}`, {
+    headers: {Authorization: `bearer ${env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}`}, timeout: 30000});
   if (!response.ok) throw new Error(`job token: HTTP ${response.status}`);
   return (await response.json()).value;
 }

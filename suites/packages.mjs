@@ -29,6 +29,7 @@ const shell = process.platform === 'win32';
 // A CI job's own token for an audience (the job sets enable-openid-connect).
 export {jobToken} from './forgejo-token.mjs';
 import {jobToken} from './forgejo-token.mjs';
+import {waitingFetch} from '../actions/waiting-fetch.js';
 
 // A token that reads packages: the job's in CI; on a home PC, OpenBao's for its role.
 export async function readToken(env = process.env) {
@@ -72,7 +73,7 @@ export function packageVersion(tag) {
 }
 
 async function download(url, token) {
-  const response = await fetch(url, {headers: {Authorization: `token ${token}`}, signal: AbortSignal.timeout(120000)});
+  const response = await waitingFetch(url, {headers: {Authorization: `token ${token}`}, timeout: 120000});
   if (!response.ok) throw new Error(`${new URL(url).pathname}: HTTP ${response.status}`);
   return Buffer.from(await response.arrayBuffer());
 }
@@ -85,7 +86,7 @@ export async function publishPackage({tag = process.env.VERSION, repository = cu
   if (!manifest) return null;
   const version = packageVersion(tag), url = registry(owner);
   const auth = await jobToken(audiences.publish);
-  const published = await fetch(`${url}${manifest.name.replace('/', '%2f')}`, {headers: {Authorization: `Bearer ${auth}`}, signal: AbortSignal.timeout(30000)});
+  const published = await waitingFetch(`${url}${manifest.name.replace('/', '%2f')}`, {headers: {Authorization: `Bearer ${auth}`}, timeout: 30000});
   if (published.ok && (await published.json()).versions?.[version]) { console.log(`${manifest.name}@${version} is already published`); return manifest.name; }
   if ((manifest.files || []).some(entry => entry === 'dist' || entry.startsWith('dist/'))) {
     if (!token) throw new Error('reading the release assets requires a Forgejo token from actions/forgejo-token');

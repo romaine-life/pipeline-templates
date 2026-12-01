@@ -12,6 +12,7 @@ import {config} from '../config.mjs';
 import {snapshots} from '../layout.mjs';
 import {extract, fileVersion} from './archive.mjs';
 import {readLock} from './dependencies.mjs';
+import {waitingFetch} from '../../actions/waiting-fetch.js';
 
 const artifactKeeper = 'https://artifacts.home.romaine.life';
 
@@ -34,7 +35,7 @@ export function pinnedSeries(cfg) {
 
 async function download(url, token) {
   const headers = new URL(url).hostname === 'forgejo.romaine.life' && token ? {Authorization: `token ${token}`} : {};
-  const response = await fetch(url, {headers, signal: AbortSignal.timeout(300000)});
+  const response = await waitingFetch(url, {headers, timeout: 300000});
   if (!response.ok) throw new Error(`downloading ${url}: HTTP ${response.status}`);
   return Buffer.from(await response.arrayBuffer());
 }
@@ -42,17 +43,17 @@ async function download(url, token) {
 // Puts bytes at a snapshot address once: one already there must be the same file.
 export async function store(url, bytes, {signIn} = {}) {
   if (!url.startsWith(`${snapshots}/`)) throw new Error(`${url} isn't in the snapshots repository`);
-  const held = await fetch(url, {signal: AbortSignal.timeout(300000)});
+  const held = await waitingFetch(url, {timeout: 300000});
   if (held.ok) {
     if (hash(Buffer.from(await held.arrayBuffer())) !== hash(bytes)) throw new Error(`${url} already holds another file`);
     return 'already there';
   }
   if (held.status !== 404) throw new Error(`reading ${url}: HTTP ${held.status}`);
   const token = await (signIn || (await import('./tofu-provider.mjs')).signIn)();
-  const put = await fetch(`${artifactKeeper}/api/v1/repositories/snapshots/artifacts/${url.slice(snapshots.length + 1)}`, {
-    method: 'PUT', headers: {Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream'}, body: bytes, signal: AbortSignal.timeout(300000)});
+  const put = await waitingFetch(`${artifactKeeper}/api/v1/repositories/snapshots/artifacts/${url.slice(snapshots.length + 1)}`, {
+    method: 'PUT', headers: {Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream'}, body: bytes, timeout: 300000});
   if (!put.ok) throw new Error(`uploading ${url}: HTTP ${put.status}: ${(await put.text()).slice(0, 500)}`);
-  const check = await fetch(url, {signal: AbortSignal.timeout(300000)});
+  const check = await waitingFetch(url, {timeout: 300000});
   if (!check.ok || hash(Buffer.from(await check.arrayBuffer())) !== hash(bytes)) throw new Error(`${url} doesn't serve what was uploaded`);
   return 'stored';
 }

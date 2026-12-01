@@ -17,6 +17,7 @@ import {canonical,tree} from '../fingerprints.mjs';
 import {input} from '../input-patterns.mjs';
 import {releaseInputs,releaseOwn,settings} from './inputs.mjs';
 import {localBuilds,releasePlan} from './plan.mjs';
+import {waitingFetch} from '../../actions/waiting-fetch.js';
 
 const marker='CI_BUILD_V1 ';
 export const artifactName=id=>`check-release-${id}`;
@@ -172,7 +173,7 @@ export async function findPriorExternal({sha=process.env.GITHUB_SHA,fingerprint,
   return null;
 }
 export async function zipReadable(address) {
-  const response=await fetch(address,{headers:{Authorization:`token ${process.env.TOKEN}`,Range:'bytes=0-0'},signal:AbortSignal.timeout(30000)});
+  const response=await waitingFetch(address,{headers:{Authorization:`token ${process.env.TOKEN}`,Range:'bytes=0-0'},timeout: 30000});
   await response.body?.cancel();
   return response.ok;
 }
@@ -183,7 +184,7 @@ export async function download(run,parts,{get=request,url=api(),directory='parts
   for(const id of parts) {
     const artifact=artifacts.find(artifact=>artifact.name===artifactName(id) && !artifact.expired);
     if(!artifact)throw new Error(`run ${run} no longer holds ${artifactName(id)}`);
-    const response=await fetch(`${url}/actions/artifacts/${artifact.id}/zip`,{headers:{Authorization:`token ${process.env.TOKEN}`},signal:AbortSignal.timeout(300000)});
+    const response=await waitingFetch(`${url}/actions/artifacts/${artifact.id}/zip`,{headers:{Authorization:`token ${process.env.TOKEN}`},timeout: 300000});
     if(!response.ok)throw new Error(`${artifactName(id)}: HTTP ${response.status}`);
     const target=path.join(directory,`release-${id}`);
     fs.mkdirSync(target,{recursive:true});
