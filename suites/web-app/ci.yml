@@ -1,10 +1,5 @@
 name: Suite web-app
 'on':
-  pull_request:
-    types:
-    - opened
-    - synchronize
-    - reopened
   push: null
   workflow_dispatch: null
 concurrency:
@@ -129,7 +124,7 @@ jobs:
       if: always()
       run: node _ci/suites/services.mjs stop
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.test == 'true' || needs.scope.outputs.test == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.test == 'true'
   check-image:
     enable-openid-connect: true
     runs-on: ubuntu-latest
@@ -168,7 +163,7 @@ jobs:
       if: always()
       run: node _ci/suites/services.mjs stop
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.image == 'true' || needs.scope.outputs.image == 'true') && (github.event.plan.outputs.has-image == 'true' || needs.scope.outputs.has-image == 'true') && (github.event.plan.outputs.joined-image || needs.scope.outputs.joined-image) == ''
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.image == 'true' && github.event.plan.outputs.has-image == 'true' && github.event.plan.outputs.joined-image == ''
   publish:
     runs-on: ubuntu-latest
     steps:

@@ -31,6 +31,8 @@ const neutral = [
   /^!cancelled\(\)$/,
   /^needs\.scope\.result == 'success'$/,
   /^\(github\.event\.plan \|\| needs\.scope\.result == 'success'\)$/,
+  // After the flip (the anvil-trial branch, MQ-12) a check job runs only in a started run.
+  /^github\.event\.plan$/,
   /^needs\.[\w-]+\.result != 'failure'$/,
 ];
 

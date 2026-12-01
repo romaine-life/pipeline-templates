@@ -1,10 +1,6 @@
 name: Suite rust
 'on':
-  pull_request:
-    types:
-    - opened
-    - synchronize
-    - reopened
+  workflow_dispatch: null
 concurrency:
   group: suite-rust-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -82,7 +78,7 @@ jobs:
         components: clippy, rustfmt
     - run: node _ci/suites/rust/format.mjs
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.format == 'true' || needs.scope.outputs.format == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.format == 'true'
   check-test-linux:
     enable-openid-connect: true
     runs-on: ubuntu-latest
@@ -113,7 +109,7 @@ jobs:
       env:
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.test-linux == 'true' || needs.scope.outputs.test-linux == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.test-linux == 'true'
   check-test-windows:
     enable-openid-connect: true
     runs-on: windows-latest
@@ -144,7 +140,7 @@ jobs:
       env:
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.test-windows == 'true' || needs.scope.outputs.test-windows == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.test-windows == 'true'
     defaults:
       run:
         shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
@@ -183,7 +179,7 @@ jobs:
       if: always()
       run: node _ci/suites/services.mjs stop
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.service-test == 'true' || needs.scope.outputs.service-test == 'true') && (github.event.plan.outputs.has-services == 'true' || needs.scope.outputs.has-services == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.service-test == 'true' && github.event.plan.outputs.has-services == 'true'
   check-typos:
     runs-on: ubuntu-latest
     steps:
@@ -206,7 +202,7 @@ jobs:
         components: clippy, rustfmt
     - run: node _ci/suites/rust/lint.mjs typos
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.typos == 'true' || needs.scope.outputs.typos == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.typos == 'true'
   check-machete:
     runs-on: ubuntu-latest
     steps:
@@ -229,7 +225,7 @@ jobs:
         components: clippy, rustfmt
     - run: node _ci/suites/rust/lint.mjs machete
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.machete == 'true' || needs.scope.outputs.machete == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.machete == 'true'
   check-audit:
     runs-on: ubuntu-latest
     steps:
@@ -252,7 +248,7 @@ jobs:
         components: clippy, rustfmt
     - run: node _ci/suites/rust/lint.mjs audit
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.audit == 'true' || needs.scope.outputs.audit == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.audit == 'true'
 
   reused-checks:
     needs:

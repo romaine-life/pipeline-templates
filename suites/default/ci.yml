@@ -1,10 +1,6 @@
 name: Suite default
 'on':
-  pull_request:
-    types:
-    - opened
-    - synchronize
-    - reopened
+  workflow_dispatch: null
 concurrency:
   group: suite-default-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -73,7 +69,7 @@ jobs:
         token: ${{ github.token }}
     - run: node _ci/suites/default/fetches.mjs
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.fetches == 'true' || needs.scope.outputs.fetches == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.fetches == 'true'
   check-rules:
     runs-on: ubuntu-latest
     steps:
@@ -91,7 +87,7 @@ jobs:
         token: ${{ github.token }}
     - run: node _ci/suites/default/rules.mjs
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.rules == 'true' || needs.scope.outputs.rules == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.rules == 'true'
 
   check-logs:
     runs-on: ubuntu-latest
@@ -110,7 +106,7 @@ jobs:
         token: ${{ github.token }}
     - run: node _ci/suites/default/logs.mjs
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.logs == 'true' || needs.scope.outputs.logs == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.logs == 'true'
 
   reused-checks:
     needs:

@@ -1,10 +1,5 @@
 name: Suite cluster-service
 'on':
-  pull_request:
-    types:
-    - opened
-    - synchronize
-    - reopened
   push: null
   workflow_dispatch: null
 concurrency:
@@ -105,7 +100,7 @@ jobs:
         token: ${{ github.token }}
     - run: node _ci/suites/cluster-service/manifests.mjs
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.manifests == 'true' || needs.scope.outputs.manifests == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.manifests == 'true'
   check-image:
     enable-openid-connect: true
     runs-on: ubuntu-latest
@@ -144,7 +139,7 @@ jobs:
       if: always()
       run: node _ci/suites/services.mjs stop
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.image == 'true' || needs.scope.outputs.image == 'true') && (github.event.plan.outputs.cluster-image-check == 'true' || needs.scope.outputs.cluster-image-check == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.image == 'true' && github.event.plan.outputs.cluster-image-check == 'true'
   # The service started as k8s/ renders it, the PR's own images in their pins' place, and the
   # repository's ci/smoke/ scripts run against it (smoke.mjs).
   check-smoke:
@@ -180,7 +175,7 @@ jobs:
       if: always()
       run: node _ci/suites/cluster-service/smoke.mjs stop
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.smoke == 'true' || needs.scope.outputs.smoke == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.smoke == 'true'
   publish:
     runs-on: ubuntu-latest
     steps:

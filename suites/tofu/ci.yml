@@ -1,10 +1,5 @@
 name: Suite tofu
 'on':
-  pull_request:
-    types:
-    - opened
-    - synchronize
-    - reopened
   push: null
   workflow_dispatch: null
 concurrency:
@@ -85,7 +80,7 @@ jobs:
         subscription-id: ${{ vars.ARM_SUBSCRIPTION_ID }}
     - run: node _ci/suites/tofu/plan.mjs
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.plan == 'true' || needs.scope.outputs.plan == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.plan == 'true'
     env:
       ARM_USE_OIDC: 'true'
       ARM_CLIENT_ID: ${{ vars.ARM_CLIENT_ID }}

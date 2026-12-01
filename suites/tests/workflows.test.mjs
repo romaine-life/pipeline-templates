@@ -33,7 +33,7 @@ test('platform checks are fixed jobs with independent conditions and complete co
     for(const [platform,runner] of [['linux','ubuntu-latest'],['windows','windows-latest']]) {
       const name=`check-test-${platform}`,job=workflow.jobs[name];
       assert.equal(job['runs-on'],runner);assert.equal(job.strategy,undefined);assert.equal(job.env,undefined);
-      assert.equal(job.if,`github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.test-${platform} == 'true' || needs.scope.outputs.test-${platform} == 'true')`);
+      assert.equal(job.if,`github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.test-${platform} == 'true'`);
       assert.equal(workflow.jobs.scope.outputs[`test-${platform}`],`\${{ steps.scope.outputs.test-${platform} }}`);
       assert.ok(workflow.jobs['reused-checks'].needs.includes(name));
     }
@@ -392,13 +392,38 @@ const prChecks=function*(){
 // suite-runs route with only the jobs it names and its plan as github.event.plan, where scope is
 // skipped. Each job and each of its steps must read the same outputs the same way in both, and a
 // native run exactly as it did before.
-test('every PR check job and step runs in a native run as before, and in a started run as its plan says',()=>{
+//
+// On the anvil-trial branch (MQ-12's flip, tried through a repository's CI_SUITES_REF) no suite
+// has a pull_request trigger: its PR check jobs run only in the run anvil starts, so each job's
+// condition reads the plan alone, and holds in a started run exactly where its scope form held in
+// a native run. Its steps still read either.
+const scopeForm=expression=>expression
+  .replace(/github\.event\.plan\.outputs\./g,'needs.scope.outputs.')
+  .replace(/\bgithub\.event\.plan && /,"needs.scope.result == 'success' && ");
+test('every PR check job runs only in a started run, as its plan says, and every step reads either run',()=>{
   let compared=0;
   for(const {suite,name,job,workflow} of prChecks()) {
     const where=`${suite}/${name}`;
     // A job after a skipped scope is still decided by its condition: it has a status function,
-    // and stands in for the implicit success() with scope's own result, or the plan in its place.
-    assert.match(job.if,/!cancelled\(\) && (?:.* && )?\(github\.event\.plan \|\| needs\.scope\.result == 'success'\) && /,where);
+    // and the plan stands in for the implicit success().
+    assert.match(job.if,/!cancelled\(\) && (?:.* && )?github\.event\.plan && /,where);
+    assert.doesNotMatch(job.if,/needs\.scope\./,`${where}'s condition reads scope`);
+    {
+      const needs=[job.needs].flat().filter(Boolean);
+      let held=0;
+      for(const outputs of outputCases(job.if))for(const other of needs.includes('check-build') ? ['success','skipped','failure'] : [null]) {
+        const others=other ? {'check-build':{result:other,outputs:{}}} : {};
+        const native={github:{event_name:'pull_request',event:{pull_request:{number:1}}},needs:{scope:{result:'success',outputs},...others}};
+        const started={github:{event_name:'pull_request',event:{pull_request:{number:1},plan:{suites_sha:'a'.repeat(40),outputs}}},needs:{scope:{result:'skipped',outputs:{}},...others}};
+        const label=`${where} ${JSON.stringify(outputs)} ${other ?? ''}`;
+        assert.equal(runs(job.if,started),runs(scopeForm(job.if),native),`${label}: a started run reads its plan as a native run read scope`);
+        assert.equal(runs(job.if,native),false,`${label}: a run with no plan starts no check`);
+        assert.equal(runs(job.if,{...started,cancelled:true}),false,`${label}: cancelled`);
+        held+=runs(job.if,started);
+        compared++;
+      }
+      assert.ok(held>0,`${where}: no plan starts it`);
+    }
     // Every read of a scope output reads the plan's first.
     const text=JSON.stringify(job);
     for(const read of text.matchAll(/needs\.scope\.outputs\.([\w-]+)/g)) {
@@ -407,9 +432,9 @@ test('every PR check job and step runs in a native run as before, and in a start
       assert.ok(before.endsWith(output==='suite-sha' ? 'github.event.plan.suites_sha || ' : `github.event.plan.outputs.${output} || `) || new RegExp(`github\\.event\\.plan\\.outputs\\.${output} [!=]= '[^']*' \\|\\| $`).test(before),`${where} reads scope's ${output} without the plan's`);
     }
     const needs=[job.needs].flat().filter(Boolean);
-    const conditions=[['job',job.if],...job.steps.filter(step=>/outputs\./.test(String(step.if ?? ''))).map(step=>[step.run || step.uses,step.if])];
+    const conditions=job.steps.filter(step=>/outputs\./.test(String(step.if ?? ''))).map(step=>[step.run || step.uses,step.if]);
     for(const [what,expression] of conditions) {
-      const before=nativeOnly(expression),read=what==='job' ? runs : (condition,context)=>evaluate(condition,context,{step:true});
+      const before=nativeOnly(expression),read=(condition,context)=>evaluate(condition,context,{step:true});
       for(const outputs of outputCases(expression))for(const other of needs.includes('check-build') ? ['success','skipped','failure'] : [null]) {
         const others=other ? {'check-build':{result:other,outputs:{}}} : {};
         const event={pull_request:{number:1}};
@@ -420,21 +445,6 @@ test('every PR check job and step runs in a native run as before, and in a start
         assert.equal(read(expression,started),read(before,native),`${label}: a started run reads its plan as a native run reads scope`);
         compared++;
       }
-      if(what!=='job')continue;
-      // A native run whose scope failed starts no check, even when scope set the outputs before
-      // a later step of it failed (an attest step); nor does a cancelled run of either kind.
-      let held=0;
-      for(const outputs of [{},...outputCases(expression)])for(const other of needs.includes('check-build') ? ['success','skipped'] : [null]) {
-        const others=other ? {'check-build':{result:other,outputs:{}}} : {};
-        held+=read(before,{github:{event_name:'pull_request',event:{}},needs:{scope:{result:'success',outputs},...others}});
-        const failed={github:{event_name:'pull_request',event:{}},needs:{scope:{result:'failure',outputs},...others}};
-        assert.equal(runs(expression,failed),false,`${where} after a failed scope with ${JSON.stringify(outputs)}`);
-        assert.equal(runs(expression,failed),runs(before,failed),`${where} after a failed scope, as before`);
-        assert.equal(runs(expression,{cancelled:true,github:{event_name:'pull_request',event:{}},needs:{scope:{result:'success',outputs},...others}}),false,`${where} cancelled`);
-        assert.equal(runs(expression,{cancelled:true,github:{event_name:'pull_request',event:{plan:{outputs}}},needs:{scope:{result:'skipped',outputs:{}},...others}}),false,`${where} cancelled, started`);
-      }
-      // Among those, outputs that would start it had scope succeeded.
-      assert.ok(held>0,`${where}: no outputs start it`);
     }
     // The suites are read at the plan's commit in a started run, and at scope's in a native one.
     const ref=`(${job.steps.find(step=>step.with?.path==='_ci').with.ref.replace(/^\$\{\{\s*|\s*\}\}$/g,'')})`;

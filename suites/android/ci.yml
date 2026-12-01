@@ -1,10 +1,6 @@
 name: Suite android
 'on':
-  pull_request:
-    types:
-    - opened
-    - synchronize
-    - reopened
+  workflow_dispatch: null
 concurrency:
   group: suite-android-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -58,7 +54,7 @@ jobs:
         token: ${{ github.token }}
     - run: node _ci/suites/android/test.mjs
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.test-linux == 'true' || needs.scope.outputs.test-linux == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.test-linux == 'true'
   reused-checks:
     needs:
     - scope

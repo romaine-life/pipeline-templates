@@ -1,10 +1,6 @@
 name: Suite powershell
 'on':
-  pull_request:
-    types:
-    - opened
-    - synchronize
-    - reopened
+  workflow_dispatch: null
 concurrency:
   group: suite-powershell-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -72,7 +68,7 @@ jobs:
         token: ${{ github.token }}
     - run: node _ci/suites/powershell/parse.mjs
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.parse == 'true' || needs.scope.outputs.parse == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.parse == 'true'
   check-files:
     runs-on: ubuntu-latest
     steps:
@@ -90,7 +86,7 @@ jobs:
         token: ${{ github.token }}
     - run: node _ci/suites/powershell/files.mjs
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.files == 'true' || needs.scope.outputs.files == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.files == 'true'
   check-parse-legacy:
     runs-on: windows-latest
     steps:
@@ -109,7 +105,7 @@ jobs:
     - run: ./_ci/suites/powershell/parse.ps1
       shell: powershell -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.parse-legacy == 'true' || needs.scope.outputs.parse-legacy == 'true') && (github.event.plan.outputs.windows-powershell == 'true' || needs.scope.outputs.windows-powershell == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.parse-legacy == 'true' && github.event.plan.outputs.windows-powershell == 'true'
     defaults:
       run:
         shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}')));

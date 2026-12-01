@@ -1,10 +1,6 @@
 name: Suite go
 'on':
-  pull_request:
-    types:
-    - opened
-    - synchronize
-    - reopened
+  workflow_dispatch: null
 concurrency:
   group: suite-go-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -77,7 +73,7 @@ jobs:
     - uses: ./_ci/actions/setup-go
     - run: node _ci/suites/go/format.mjs
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.format == 'true' || needs.scope.outputs.format == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.format == 'true'
   check-test-linux:
     enable-openid-connect: true
     runs-on: ubuntu-latest
@@ -108,7 +104,7 @@ jobs:
       env:
         PRIVATE_GO_TOKEN: ${{ steps.forgejo-read.outputs.token }}
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.test-linux == 'true' || needs.scope.outputs.test-linux == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.test-linux == 'true'
   check-test-windows:
     enable-openid-connect: true
     runs-on: windows-latest
@@ -139,7 +135,7 @@ jobs:
       env:
         PRIVATE_GO_TOKEN: ${{ steps.forgejo-read.outputs.token }}
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.test-windows == 'true' || needs.scope.outputs.test-windows == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.test-windows == 'true'
     defaults:
       run:
         shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
@@ -178,7 +174,7 @@ jobs:
       if: always()
       run: node _ci/suites/services.mjs stop
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.service-test == 'true' || needs.scope.outputs.service-test == 'true') && (github.event.plan.outputs.has-services == 'true' || needs.scope.outputs.has-services == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.service-test == 'true' && github.event.plan.outputs.has-services == 'true'
 
   reused-checks:
     needs:

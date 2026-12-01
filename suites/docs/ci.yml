@@ -1,10 +1,5 @@
 name: Suite docs
 'on':
-  pull_request:
-    types:
-    - opened
-    - synchronize
-    - reopened
   push: null
   workflow_dispatch: null
 concurrency:
@@ -86,7 +81,7 @@ jobs:
         token: ${{ github.token }}
     - run: node _ci/suites/docs/validate.mjs
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.validate == 'true' || needs.scope.outputs.validate == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.validate == 'true'
   release:
     enable-openid-connect: true
     runs-on: ubuntu-latest

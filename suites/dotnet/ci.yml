@@ -1,10 +1,6 @@
 name: Suite dotnet
 'on':
-  pull_request:
-    types:
-    - opened
-    - synchronize
-    - reopened
+  workflow_dispatch: null
 concurrency:
   group: suite-dotnet-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -79,7 +75,7 @@ jobs:
         dotnet-version: ${{ github.event.plan.outputs.dotnet || needs.scope.outputs.dotnet }}
     - run: node _ci/suites/dotnet/test.mjs
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.test-linux == 'true' || needs.scope.outputs.test-linux == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.test-linux == 'true'
   check-test-windows:
     runs-on: windows-latest
     steps:
@@ -101,7 +97,7 @@ jobs:
         dotnet-version: ${{ github.event.plan.outputs.dotnet || needs.scope.outputs.dotnet }}
     - run: node _ci/suites/dotnet/test.mjs
     needs: scope
-    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.test-windows == 'true' || needs.scope.outputs.test-windows == 'true')
+    if: github.event_name == 'pull_request' && !cancelled() && github.event.plan && github.event.plan.outputs.test-windows == 'true'
     defaults:
       run:
         shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
