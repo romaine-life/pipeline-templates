@@ -23,6 +23,7 @@ export const inputs = {
   'cmake.test': everything,
   'dotnet.test': everything,
   'python.test': everything,
+  'android.test': everything,
   'rust.test': everything,
   'cluster-service.manifests': ['k8s/**'],
   'cluster-service.image': ['Dockerfile', '.dockerignore'],
@@ -59,7 +60,7 @@ export const packageInputs = (dir, references = []) => dir === '.' ? everything 
 // Tests, .gitignore and the repository's workflows (which call the suites, which build it)
 // can't change a shipped binary, so a merge that changes only those cuts no release. A
 // workflow that builds a release part itself counts (releaseInputs).
-export const unshipped = ['**/*_test.go', '**/testdata/**', 'tests/**', 'test/**', '**/tests/**', 'Tests/**', '**/Tests/**', 'benches/**', '**/*.test.*', '**/*.spec.*', '**/.gitignore', '.forgejo/workflows/**'];
+export const unshipped = ['**/*_test.go', '**/testdata/**', 'tests/**', 'test/**', '**/tests/**', 'Tests/**', '**/Tests/**', 'benches/**', '**/*.test.*', '**/*.spec.*', '**/src/test/**', '**/src/androidTest/**', '**/.gitignore', '.forgejo/workflows/**'];
 export const ignoredBy = job => !broad.includes(job) ? [] : job === 'release.build' ? [...ignored, ...unshipped] : ignored;
 export function matches(file, glob) {
   let pattern = '';

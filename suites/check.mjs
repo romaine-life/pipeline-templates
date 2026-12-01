@@ -25,6 +25,7 @@ export const ciOnly = {
   'release/check-build': 'builds every release target',
   'release/check-package': 'packages and signs the release',
   'tofu/check-plan': "plans against live state as CI's identity",
+  'android/check-test-linux': 'needs the Android toolchain, which the suite installs on Linux runners',
 };
 // A test job runs on its own platform: Linux tests aren't run on Windows, nor the reverse.
 const pinned = new Set(['test-linux', 'test-windows', 'service-test', 'parse-legacy']);

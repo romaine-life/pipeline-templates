@@ -9,7 +9,7 @@ import {layout} from './layout.mjs';
 // settings are the topics it carries (config below). Everything else follows from the
 // repository (layout.mjs, conventions.mjs).
 const fields = ['suites', 'topics'];
-export const suiteNames =['default', 'go', 'rust', 'cmake', 'dotnet', 'python', 'release', 'cluster-service', 'web-app', 'tofu', 'docs', 'powershell'];
+export const suiteNames =['default', 'go', 'rust', 'cmake', 'dotnet', 'python', 'release', 'cluster-service', 'web-app', 'tofu', 'docs', 'powershell', 'android'];
 
 export function currentRepository() {
   if (process.env.CI_REPOSITORY) return process.env.CI_REPOSITORY;
@@ -77,6 +77,8 @@ function settings(value) {
   // A provider's versions are tofu's, X.Y.Z, and it ships programs.
   if (value.release?.tofuProvider && (value.release.suffix || value.release.module || !value.release.toolchains?.length)) throw new Error('release.tofuProvider builds a provider program with a release toolchain, versioned X.Y.Z');
   if (value.release?.image && !['cluster','web'].includes(value.release.image)) throw new Error('release.image must be cluster or web');
+  // The Android toolchain is installed on Linux runners alone (android/toolchain.mjs).
+  if (value.android?.platforms?.includes('windows-latest')) throw new Error('android tests run on Linux: the Android toolchain has no Windows build here');
   if (value.release?.image && !value[value.release.image]?.image) throw new Error('joined image release needs the corresponding image configuration');
   return value;
 }

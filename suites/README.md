@@ -64,7 +64,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 
 | Topic | Selects |
 |---|---|
-| `go-test-linux`, `go-test-windows`, and the same for `rust`, `cmake`, `dotnet`, `python` | The platforms the toolchain's tests run on: Linux with neither, Windows with `-test-windows` alone, both with both |
+| `go-test-linux`, `go-test-windows`, and the same for `rust`, `cmake`, `dotnet`, `python`, `android` | The platforms the toolchain's tests run on: Linux with neither, Windows with `-test-windows` alone, both with both; Android's on Linux only |
 | `go-race` | Every package's tests run again under the race detector, in the Linux test job |
 | `rust-typos`, `rust-machete`, `rust-audit` | Rust lints; `audit` checks RustSec's advisories, read fresh through Artifact Keeper, when `Cargo.lock` changes |
 | `windows-powershell` | The PowerShell parse check runs in Windows PowerShell too |
@@ -75,7 +75,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 | `web-history` | The tests compare with the base branch, so the test job gets full history (`origin/<base>`) |
 | `release-source` | A documentation repository cuts a source release |
 | `release-module` | A Go library, or a data repository its services load (avatar-pack): a merge that changes the code takes the next tag and publishes it with its source, building nothing; each live repository with the go suite (`ci-go`) whose `go.mod` requires it gets a take-up (`go/dependencies.yml`), unless it is `no-take-up` |
-| `release-go`, `release-rust`, `release-npm`, `release-python`, `release-dotnet`, `release-cmake`, `release-powershell` | The toolchains a release builds |
+| `release-go`, `release-rust`, `release-npm`, `release-python`, `release-dotnet`, `release-cmake`, `release-powershell`, `release-android` | The toolchains a release builds ([An Android app](#an-android-app) for `android`) |
 | `rust-build-windows-amd64`, `rust-build-windows-arm64`, `rust-build-linux-amd64`, `rust-build-linux-arm64`, `rust-build-gba` | The Rust release targets (`gba` is a Game Boy Advance ROM); with none, Linux x86_64 |
 | `version-from-manifest` | The version series comes from the root manifest's version, or a fork's `VERSION` file; for a release that builds nothing, from its pinned download's ([What a release downloads](#what-a-release-downloads)) |
 | `version-four-part` | Versions take a fourth part, `.0` |
@@ -348,6 +348,34 @@ still holds the files; when it finds one, the release dispatches nothing and `fi
 publishes those files, with the log saying whose they are. Any other merge dispatches
 `build.yml` as before, as does one whose lookup fails.
 
+## An Android app
+
+An Android app's release (`release-android`) is its one APK, built by Gradle from the app's own
+build files with a toolchain every app shares (`android/toolchain.mjs`: a JDK, Gradle, and the
+SDK platform and build tools, pinned and read through Artifact Keeper), with four workers and
+no daemon. The build sets `APP_VERSION` (the tag without its `v`) and `APP_VERSION_CODE`
+(`MAJOR * 1000000 + MINOR * 1000 + PATCH`, so each release installs over the last), which the
+app's `build.gradle.kts` makes its `versionName` and `versionCode`. The build is
+`assembleRelease`, on the pull request and, with no build of its pull request to publish, on the
+merge; the release publishes it as `<repo>.apk`. The `android` suite runs the app's unit tests
+and lint (`gradle test lint`) on the same toolchain, on a pull request only, and Gradle's test
+folders (`src/test/`, `src/androidTest/`) aren't release inputs, so a merge that changes only
+tests cuts no release (PIPT-36).
+
+The app's build signs nothing: its APK is unsigned (a release build type with a
+`signingConfig` fails), and the merge's `finalize` signs it (`android/sign.mjs`), the one job
+that can read the key. It signs in to OpenBao with the job's own Forgejo identity as the role
+`<repo>-release`, which nelsong6/openbao binds to this repository's release suite on its
+default branch, reads `secret/ci/<repo>/apk-signing` (the PKCS12 keystore, its passwords, alias
+and certificate's SHA-256), gives the token back, and signs with apksigner as Gradle would,
+keeping the build's alignment. The repository pins the release certificate's SHA-256 in
+`release/apk-certificate.sha256`; a key whose certificate isn't the pinned one fails the release
+rather than ship an APK the phone won't take as an update. A new app adds its role, policy and
+key in nelsong6/openbao.
+
+A repository on the release suite with no release yet reads its whole tree as changed, so one
+holding nothing its release reads (shows-phone's README, before its app) cuts no release.
+
 ## What a release downloads
 
 What a release packs beside its build from elsewhere (shows' libmpv) is its repository's
@@ -494,7 +522,7 @@ it (`tofu/providers.mjs`). A new provider or version is a change to `providers.t
    `LICENSE`, `COPYING`, `NOTICE`), `k8s/` (an image-pin PR changes it, and a pin must never
    cut a release) and `tofu/`; a release (a static app's deploy included) also ignores the
    tests (`*_test.go`, `testdata/`, `tests/`, `test/`, `Tests/`, `benches/`, `*.test.*`,
-   `*.spec.*`), `.gitignore` and `.forgejo/workflows/`, which can't change what it ships (a
+   `*.spec.*`, Gradle's `src/test/` and `src/androidTest/`), `.gitignore` and `.forgejo/workflows/`, which can't change what it ships (a
    workflow an external release part builds with counts).
    A source whose change only edited its comments is no change to any check but those whose
    tools read comments: the formatters, typos, the default suite's three checks, docs and the
@@ -564,7 +592,7 @@ it (`tofu/providers.mjs`). A new provider or version is a change to `providers.t
 
 ## Suites
 
-`default`, `go`, `rust`, `cmake`, `dotnet`, `python`, `release`, `cluster-service`,
+`default`, `go`, `rust`, `cmake`, `dotnet`, `python`, `android`, `release`, `cluster-service`,
 `web-app`, `tofu`, `docs`, `powershell`. Each `suites/<suite>/ci.yml` has a `scope` job that
 decides from the PR's diff which checks run, and runs the scripts beside it. The Rust test jobs
 have uv on PATH, for tests that compare a port with the Python it replaces.

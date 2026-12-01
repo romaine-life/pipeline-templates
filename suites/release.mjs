@@ -51,6 +51,8 @@ export function stagedFiles(files) {
     return archive;
   });
 }
+// The empty tree, which a first release diffs against.
+const emptyTree = () => capture('git', ['hash-object', '-t', 'tree', '--stdin'], {stdio: ['pipe', 'pipe', 'inherit'], input: ''});
 export async function releaseScope(suite) {
   const cfg = config();
   if (suite === 'cluster-service' && cfg.cluster?.build === false) { output('build', false); return; }
@@ -60,8 +62,10 @@ export async function releaseScope(suite) {
   // v0.1.10 and v0.1.11 were, signed without their tag (PIPT-37).
   if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') { output('build', true); return; }
   const latest = await request(`${api()}/releases/latest`, {allow404: true});
-  if (!latest) { output('build', true); return; }
-  const base = capture('git', ['rev-parse', '--verify', `refs/tags/${latest.tag_name}^{commit}`]);
+  // A first release reads the whole tree as changed, so a repository holding nothing its release
+  // reads yet (shows-phone's README alone, before its app) cuts none.
+  if (!latest && suite !== 'release') { output('build', true); return; }
+  const base = latest ? capture('git', ['rev-parse', '--verify', `refs/tags/${latest.tag_name}^{commit}`]) : emptyTree();
   // A rerun of the run that published an image's release, on that release's own commit,
   // finishes its delivery: the publish reuses the published image and goes on to its pin,
   // which a failure after the release was published skipped (AVATARS-6, avatars v0.1.19).

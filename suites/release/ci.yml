@@ -372,6 +372,9 @@ jobs:
         AT_TERMINAL_PFX_PASSWORD: ${{ secrets.AT_TERMINAL_PFX_PASSWORD }}
         VERSION: ${{ needs.reserve.outputs.tag }}
       if: '!inputs.release-tag && needs.scope.outputs.has-local == ''true'''
+    # An Android app's APK, signed with its key from OpenBao, which only this job reads.
+    - run: node _ci/suites/android/sign.mjs
+      if: '!inputs.release-tag && needs.scope.outputs.has-local == ''true'' && contains(needs.scope.outputs.matrix, ''"toolchain":"android"'')'
     # The joined image, built here or published from its PR's build, beside the release's own
     # builds or its external part alone.
     - id: forgejo-read

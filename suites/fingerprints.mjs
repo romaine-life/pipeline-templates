@@ -71,7 +71,7 @@ export function checkVariants(suite,cfg) {
     const name=check.split('.')[1];
     if(['typos','machete','audit'].includes(name) && !cfg.rust?.lints?.includes(name) || check==='cluster-service.image' && cfg.cluster?.smoke===false || check==='cluster-service.smoke' && !cfg.cluster?.smokeScripts?.length || check.endsWith('.image') && cfg.release?.image && !(check==='cluster-service.image' && cfg.release?.module) || check==='web-app.image' && !cfg.web?.image || check==='release.package' && !cfg.release?.toolchains?.length && !(cfg.release?.image && !cfg.release?.module) || check==='release.manifest' && !cfg.release?.app)continue;
     let variants=check==='web-app.test'?[...(cfg.web?.packages || ['.'])]:['ubuntu-latest'];
-    if(name==='test' && ['go','rust','cmake','dotnet','python'].includes(suite)) {
+    if(name==='test' && ['go','rust','cmake','dotnet','python','android'].includes(suite)) {
       variants=[...(cfg[suite]?.platforms || ['ubuntu-latest'])];
       if(['go','rust'].includes(suite) && Object.keys(cfg.service || {}).length){variants=variants.filter(variant=>variant!=='ubuntu-latest');variants.push('services');}
     }
@@ -91,7 +91,7 @@ export function workflowJobName(workflow,id,matrix) {
 }
 export function nativeJob(check,variant,workflow=suiteWorkflow(check.split('.')[0])) {
   const [suite,name]=check.split('.');
-  const platform=name==='test' && ['go','rust','cmake','dotnet','python'].includes(suite) ? `check-test-${variant==='windows-latest'?'windows':'linux'}` : `check-${name}`;
+  const platform=name==='test' && ['go','rust','cmake','dotnet','python','android'].includes(suite) ? `check-test-${variant==='windows-latest'?'windows':'linux'}` : `check-${name}`;
   const id=check==='release.package'?'check-package':variant==='services'?'check-services':variant==='windows-legacy'?'check-parse-legacy':platform;
   return workflowJobName(workflow,id,check==='web-app.test'?{package:variant}:undefined);
 }
