@@ -12,6 +12,8 @@
     "actions/pins.txt",
     "suites/**/*.mjs",
     "suites/**/*.ps1",
+    "suites/**/*.py",
+    "suites/**/*.gd",
     "suites/package*.json",
     "actions/suite/**"
   ],
@@ -24,6 +26,8 @@
   "suites": [
     "suites/**/*.mjs",
     "suites/**/*.ps1",
+    "suites/**/*.py",
+    "suites/**/*.gd",
     "suites/**/*.yml",
     "suites/package*.json",
     "suites/tests/fixtures/**",
