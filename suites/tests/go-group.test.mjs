@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {pathToFileURL} from 'node:url';
 import YAML from 'yaml';
 import {suites} from '../lib.mjs';
 import {testJobs} from '../inputs.mjs';
-import {compareGo, marker, owner, parseGroup, parseList, planGroup, renderWork, resultLine, results, selectPackages, testReport, vetFailures, workspaceModules} from '../go/group.mjs';
+import {compareGo, fetches, libraries, marker, owner, parseGroup, parseList, planGroup, prepare, renderWork, resultLine, results, selectPackages, testReport, vetFailures, workspaceDir, workspaceModules} from '../go/group.mjs';
 
 const sha = n => String(n).repeat(40).slice(0, 40);
 const group = (change = {}) => ({
@@ -22,7 +25,9 @@ const parsed = value => parseGroup(JSON.stringify(value));
 test('a group is read whole: its version, repositories, commits, modules and folders', () => {
   assert.deepEqual(parsed(group()), group());
   const bad = [
-    [{version: 2}, /version 2: this job reads version 1/],
+    [{version: 3}, /version 3: this job reads versions 1 and 2/],
+    // Version 1's libraries are all the tested repository's: they name no repository or commit.
+    [{libraries: [{repo: 'romaine-life/logline', sha: sha(1), module: 'forgejo.romaine.life/romaine-life/logline', dir: ''}]}, /libraries\[0\]: unknown field repo, sha/],
     [{sha: 'abc'}, /isn't a full commit id/],
     [{repo: 'logline'}, /isn't owner\/name/],
     [{libraries: []}, /library modules the change touches/],
@@ -95,6 +100,116 @@ test('the workspace holds the library modules from the checkout and each member 
   assert.deepEqual(workspaceModules(value, plan, 'windows', 'root').map(m => m.path), ['forgejo.romaine.life/romaine-life/logline', 'forgejo.romaine.life/romaine-life/strip-owner']);
 });
 
+// Version 2 (MQ-10): a pull request tested as if those ahead of it in its line had landed, so its
+// libraries come from several repositories, each at its own commit.
+const LOGLINE = 'forgejo.romaine.life/romaine-life/logline', FZT = 'forgejo.romaine.life/romaine-life/fzt', PR = 'forgejo.romaine.life/romaine-life/pr';
+const group2 = (change = {}) => ({
+  version: 2, repo: 'romaine-life/logline', sha: sha(1),
+  libraries: [
+    {repo: 'romaine-life/logline', sha: sha(1), module: LOGLINE, dir: ''},
+    {repo: 'romaine-life/fzt', sha: sha(5), module: FZT, dir: ''},
+    {repo: 'romaine-life/fzt', sha: sha(5), module: `${FZT}/engine`, dir: 'engine'},
+    {repo: 'romaine-life/pr', sha: sha(6), module: PR, dir: ''},
+  ],
+  members: [
+    ...group().members,
+    // A member in a library's repository: at that library's commit, from the same clone.
+    {repo: 'romaine-life/fzt', sha: sha(5), topics: ['ci-go'], modules: [{path: `${FZT}/cmd`, dir: 'cmd'}]},
+  ],
+  ...change,
+});
+// An app's pull request behind library changes: its repository holds no library, and is a member at its head.
+const app = (change = {}) => group2({repo: 'romaine-life/strip-owner', sha: sha(2), libraries: group2().libraries.slice(1), ...change});
+
+test('a version 2 group: each library at its repository and commit, one commit per repository', () => {
+  assert.deepEqual(parsed(group2()), group2());
+  assert.deepEqual(parsed(app()), app());
+  const libs = group2().libraries, members = group2().members;
+  const bad = [
+    // The tested pull request's own libraries are at its head.
+    [{libraries: [{...libs[0], sha: sha(4)}, ...libs.slice(1)]}, /libraries\[0\]: romaine-life\/logline is the tested pull request's repository: its modules are tested at its commit 1{40}, not 4{40}/],
+    // One repository is one checkout, at one commit.
+    [{libraries: [...libs.slice(0, 2), {...libs[2], sha: sha(7)}, libs[3]]}, /libraries\[2\]: romaine-life\/fzt is libraries\[1\]'s repository: its modules are all tested at that library's commit 5{40}, not 7{40}/],
+    [{libraries: [...libs, {...libs[1]}]}, /module forgejo.romaine.life\/romaine-life\/fzt is in the group twice \(libraries\[1\] and libraries\[4\]\)/],
+    [{libraries: [...libs, {repo: 'romaine-life/other', sha: sha(8), module: LOGLINE, dir: 'x'}]}, /module forgejo.romaine.life\/romaine-life\/logline is in the group twice/],
+    [{libraries: [...libs, {repo: 'romaine-life/pr', sha: sha(6), module: 'example.com/pr2', dir: ''}]}, /libraries\[4\]: romaine-life\/pr folder "" already holds forgejo.romaine.life\/romaine-life\/pr/],
+    [{libraries: [{module: LOGLINE, dir: ''}]}, /libraries\[0\] needs repo, sha/],
+    [{libraries: [{...libs[0], repo: 'logline'}]}, /libraries\[0\]: repo "logline" isn't owner\/name/],
+    [{libraries: [{...libs[0], sha: 'abc'}]}, /libraries\[0\]: sha "abc" isn't a full commit id/],
+    // A member in a library's repository is at that library's commit; in the tested repository, at its head.
+    [{members: [...members.slice(0, 2), {...members[2], sha: sha(7)}]}, /romaine-life\/fzt is libraries\[1\]'s repository: its modules are all tested at that library's commit 5{40}, not 7{40}/],
+    [{members: [...members, {repo: 'romaine-life/logline', sha: sha(4), topics: ['ci-go'], modules: [{path: `${LOGLINE}/cmd`, dir: 'cmd'}]}]}, /romaine-life\/logline is the tested pull request's repository: its modules are tested at its commit 1{40}, not 4{40}/],
+    [{members: [...members.slice(0, 2), {...members[2], modules: [{path: `${FZT}/engine`, dir: 'engine2'}]}]}, /module forgejo.romaine.life\/romaine-life\/fzt\/engine is in the group twice \(libraries\[2\] and romaine-life\/fzt modules\[0\]\)/],
+  ];
+  for (const [change, error] of bad) assert.throws(() => parsed(group2(change)), error, JSON.stringify(change));
+  // An app's pull request: its repository is a member at its head, or its change isn't tested.
+  assert.throws(() => parsed(app({members: members.slice(1)})), /romaine-life\/strip-owner, the tested pull request's repository, holds no library and is no member/);
+  assert.throws(() => parsed(app({members: [{...members[0], sha: sha(9)}, ...members.slice(1)]})), /romaine-life\/strip-owner is the tested pull request's repository: its modules are tested at its commit 2{40}, not 9{40}/);
+  // Version 1's libraries read as the tested repository's, at its head.
+  assert.deepEqual(libraries(parsed(group())), [{repo: 'romaine-life/logline', sha: sha(1), module: LOGLINE, dir: ''}]);
+  assert.deepEqual(libraries(parsed(group2())), libs);
+});
+
+test("a version 2 workspace: the libraries from their repositories' clones beside the job checkout, each repository fetched once", () => {
+  const value = parsed(group2()), plan = planGroup(value);
+  const layout = (group, platform) => workspaceModules(group, planGroup(group), platform, 'root').map(m => [m.path, m.dir.split(path.sep).join('/'), m.repo, m.library]);
+  assert.deepEqual(layout(value, 'linux'), [
+    [LOGLINE, 'root', 'romaine-life/logline', true],
+    [FZT, 'root/_group/romaine-life/fzt', 'romaine-life/fzt', true],
+    [`${FZT}/engine`, 'root/_group/romaine-life/fzt/engine', 'romaine-life/fzt', true],
+    [PR, 'root/_group/romaine-life/pr', 'romaine-life/pr', true],
+    ['github.com/nelsong6/session-index', 'root/_group/nelsong6/session-index', 'nelsong6/session-index', false],
+    [`${FZT}/cmd`, 'root/_group/romaine-life/fzt/cmd', 'romaine-life/fzt', false],
+  ]);
+  assert.deepEqual(fetches(value, plan, 'linux'), [{repo: 'romaine-life/fzt', sha: sha(5)}, {repo: 'romaine-life/pr', sha: sha(6)}, {repo: 'nelsong6/session-index', sha: sha(3)}]);
+  assert.deepEqual(fetches(value, plan, 'windows'), [{repo: 'romaine-life/fzt', sha: sha(5)}, {repo: 'romaine-life/pr', sha: sha(6)}, {repo: 'romaine-life/strip-owner', sha: sha(2)}]);
+  // An app's pull request: its own repository is the job's checkout, every library fetched.
+  const ahead = parsed(app());
+  assert.deepEqual(layout(ahead, 'windows').map(([module, dir]) => [module, dir]), [
+    [FZT, 'root/_group/romaine-life/fzt'], [`${FZT}/engine`, 'root/_group/romaine-life/fzt/engine'], [PR, 'root/_group/romaine-life/pr'],
+    ['forgejo.romaine.life/romaine-life/strip-owner', 'root'],
+  ]);
+  assert.deepEqual(fetches(ahead, planGroup(ahead), 'windows').map(entry => entry.repo), ['romaine-life/fzt', 'romaine-life/pr']);
+  // Version 1 fetches its members alone, as before.
+  const v1 = parsed(group());
+  assert.deepEqual(fetches(v1, planGroup(v1), 'linux'), [{repo: 'nelsong6/session-index', sha: sha(3)}]);
+});
+
+test('prepare fetches each repository once, at its commit, and writes the go.work over every module', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'go-group-v2-'));
+  try {
+    const mod = (module, go) => `module ${module}\n\ngo ${go}\n`;
+    const remote = (name, files) => {
+      const dir = path.join(tmp, 'remote', name), git = (...args) => execFileSync('git', ['-C', dir, ...args], {encoding: 'utf8'}).trim();
+      for (const [file, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, file)), {recursive: true}); fs.writeFileSync(path.join(dir, file), text); }
+      git('init', '-q'); git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x');
+      return git('rev-parse', 'HEAD');
+    };
+    const fzt = remote('fzt', {'go.mod': mod(FZT, '1.26.1'), 'engine/go.mod': mod(`${FZT}/engine`, '1.25.0'), 'cmd/go.mod': mod(`${FZT}/cmd`, '1.25.0')});
+    const pr = remote('pr', {'go.mod': mod(PR, '1.24.2')});
+    const index = remote('session-index', {'go.mod': mod('github.com/nelsong6/session-index', '1.25.0')});
+    // The job's checkout: logline, the tested pull request's repository.
+    const root = path.join(tmp, 'checkout');
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'go.mod'), mod(LOGLINE, '1.25.0'));
+    const at = {'romaine-life/fzt': fzt, 'romaine-life/pr': pr};
+    const value = parsed(group2({
+      libraries: group2().libraries.map(library => ({...library, sha: at[library.repo] || library.sha})),
+      members: [{...group2().members[1], sha: index}, {...group2().members[2], sha: fzt}],
+    }));
+    const fetched = [];
+    const url = repo => { fetched.push(repo); return pathToFileURL(path.join(tmp, 'remote', repo.split('/')[1])).href; };
+    await prepare(value, planGroup(value), 'linux', {root, url});
+    assert.deepEqual(fetched.sort(), ['nelsong6/session-index', 'romaine-life/fzt', 'romaine-life/pr']);
+    const head = dir => execFileSync('git', ['-C', path.join(root, workspaceDir, ...dir.split('/')), 'rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
+    assert.deepEqual([head('romaine-life/fzt'), head('romaine-life/pr'), head('nelsong6/session-index')], [fzt, pr, index]);
+    assert.equal(fs.readFileSync(path.join(root, workspaceDir, 'go.work'), 'utf8'),
+      'go 1.26.1\n\nuse (\n\t..\n\t./romaine-life/fzt\n\t./romaine-life/fzt/engine\n\t./romaine-life/pr\n\t./nelsong6/session-index\n\t./romaine-life/fzt/cmd\n)\n');
+  } finally {
+    fs.rmSync(tmp, {recursive: true, force: true});
+  }
+});
+
 test("go.work uses every module, at the newest go line any asks for, with the newest toolchain when it's newer", () => {
   assert.ok(compareGo('1.26rc1', '1.26.0') < 0);assert.ok(compareGo('1.9.0', '1.10.0') < 0);assert.equal(compareGo('1.26.4', '1.26.4'), 0);
   const mod = (go, toolchain) => `module m\n\ngo ${go}\n${toolchain ? `toolchain go${toolchain}\n` : ''}`;
@@ -142,6 +257,32 @@ test('the tested packages are the members\' that build or test against a library
     'o/lib': ['example.com/lib/tools/use'],
   });
   assert.deepEqual(selectPackages([{ImportPath: 'example.com/a/y', Deps: ['fmt']}], modules).size, 0);
+});
+
+test("a version 2 group's tested packages: the members' that build a package of any library, from any repository", () => {
+  const value = parsed(group2()), plan = planGroup(value), workspace = workspaceModules(value, plan, 'linux');
+  const entries = [
+    {ImportPath: 'github.com/nelsong6/session-index/search', Deps: [`${FZT}/engine/match`]},
+    {ImportPath: 'github.com/nelsong6/session-index/store', Deps: [PR, 'fmt']},
+    {ImportPath: 'github.com/nelsong6/session-index/plain', Deps: ['fmt']},
+    {ImportPath: 'github.com/nelsong6/session-index/old', Error: {Err: `no required module provides package ${LOGLINE}/gone`}, Deps: []},
+    // A member module in a library's repository.
+    {ImportPath: `${FZT}/cmd/fzt`, Deps: [FZT]},
+    {ImportPath: `${FZT}/cmd/version`, Deps: ['fmt']},
+    // The libraries' own packages aren't members'.
+    {ImportPath: `${FZT}/engine/match`, Deps: [LOGLINE]},
+  ];
+  const selected = selectPackages(entries, workspace);
+  assert.deepEqual(Object.fromEntries(selected), {
+    'nelsong6/session-index': ['github.com/nelsong6/session-index/old', 'github.com/nelsong6/session-index/search', 'github.com/nelsong6/session-index/store'],
+    'romaine-life/fzt': [`${FZT}/cmd/fzt`],
+  });
+  const linux = results(plan, 'linux', selected, new Map([['romaine-life/fzt', [`${FZT}/cmd/fzt`]]]));
+  assert.deepEqual(linux, {
+    'romaine-life/strip-owner': {result: 'skip', failed: []},
+    'nelsong6/session-index': {result: 'pass', failed: []},
+    'romaine-life/fzt': {result: 'fail', failed: [`${FZT}/cmd/fzt`]},
+  });
 });
 
 test("go list -json's stream reads as its objects", () => {

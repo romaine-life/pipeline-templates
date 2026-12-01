@@ -1,16 +1,17 @@
 name: Suite go group
 # A Go library's change tested with everything downstream of it before it lands (MQ-5, RLMQ-6):
-# anvil (merge-queue) dispatches this on the library pull request's head branch with the group it
-# read from the module graph, and gates landing on the test jobs (go/group.mjs).
+# anvil (merge-queue) dispatches this on the tested pull request's head branch (a library's, or in a
+# line any pull request behind a library change, MQ-10) with the group it read from the module
+# graph, and gates landing on the test jobs (go/group.mjs).
 'on':
   workflow_dispatch:
     inputs:
       pr:
-        description: The library pull request's number
+        description: The tested pull request's number
         type: string
         required: true
       group:
-        description: 'The group as JSON: {"version":1,"repo","sha","libraries":[{"module","dir"}],"members":[{"repo","sha","topics","modules":[{"path","dir"}]}]}'
+        description: 'The group as JSON: {"version":2,"repo","sha","libraries":[{"repo","sha","module","dir"}],"members":[{"repo","sha","topics","modules":[{"path","dir"}]}]}, or version 1 (libraries [{"module","dir"}], all in repo at sha) until merge-queue sends 2'
         type: string
         required: true
 # A newer dispatch for the same pull request replaces the run still going.
@@ -25,7 +26,7 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     steps:
-    # The library's checkout, which the suite scripts' setup reads (packages.mjs sign-in).
+    # The tested pull request's checkout, which the suite scripts' setup reads (packages.mjs sign-in).
     - uses: actions/checkout@v4
       with:
         persist-credentials: false

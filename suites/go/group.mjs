@@ -1,13 +1,16 @@
 // The go suite's group job (go/group.yml; MQ-5, RLMQ-6): a Go library's change tested with
 // everything downstream of it before it lands. anvil (merge-queue) reads the group from the
-// module graph and dispatches the job on the library pull request's head branch with it. One Go
-// workspace holds the changed library modules and every member module tested on the platform;
-// go vet and go test run over the member packages that build any package of a library module,
-// and Go's test cache decides which tests run again. Each member is tested where its own pull
-// request would test it (inputs.mjs testJobs), its test services started on Linux (services.mjs).
+// module graph and dispatches the job on the tested pull request's head branch with it: a library
+// pull request's, or, in a line (MQ-10), any pull request tested as if the library changes ahead
+// of it had landed. One Go workspace holds the changed library modules and every member module
+// tested on the platform; go vet and go test run over the member packages that build any package
+// of a library module, and Go's test cache decides which tests run again. Each member is tested
+// where its own pull request would test it (inputs.mjs testJobs), its test services started on
+// Linux (services.mjs).
 //
 // group.mjs plan               validate the group; which platforms test which members (job outputs)
-// group.mjs prepare <platform> clone the members at their commits and write the workspace's go.work
+// group.mjs prepare <platform> fetch the libraries' and members' repositories at their commits and
+//                              write the workspace's go.work
 // group.mjs services           start the Linux members' test services
 // group.mjs test <platform>    vet and test, then print the ANVIL_GROUP_V1 line
 import fs from 'node:fs';
@@ -24,7 +27,7 @@ import {goEnvironment, tofuAcceptance} from './environment.mjs';
 import {parseGoMod} from './modules.mjs';
 
 export const platforms = ['linux', 'windows'];
-// The folder, inside the library's checkout, holding the members' clones and the go.work.
+// The folder, inside the job's checkout, holding the other repositories' clones and the go.work.
 export const workspaceDir = '_group';
 export const marker = 'ANVIL_GROUP_V1';
 
@@ -47,16 +50,34 @@ function folder(value, where) {
   return value;
 }
 
-// The group anvil dispatches, checked whole: version 1, the library's repository and the commit
-// tested (its pull request's head), the library modules it changes, and each member repository
-// at the commit tested (its default branch's), with its topics and its modules in the group.
+// The group anvil dispatches, checked whole: the tested pull request's repository and head (the
+// job's checkout), the library modules changed, and each member repository at the commit tested,
+// with its topics and its modules in the group. One repository is one checkout, so every entry
+// naming a repository names one commit for it.
+//
+// Version 1: {"version":1,"repo","sha","libraries":[{"module","dir"}],"members":[...]}: the
+// tested pull request is a library's, and every library module is in its repository, at sha.
+// Version 1 goes once merge-queue sends version 2 (it lands with merge-queue's stage 5, MQ-10).
+//
+// Version 2: {"version":2,"repo","sha","libraries":[{"repo","sha","module","dir"}],"members":[...]}:
+// each library module carries its own repository and commit (the library changes of the pull
+// requests ahead in a line, MQ-10), a library in repo at sha. The tested pull request's
+// repository needn't hold a library (an app's pull request behind a library change): then it is a
+// member, at sha. Either way it is a library's or a member's repository, or its change isn't tested.
+//
+// Members, in both: {"repo","sha","topics","modules":[{"path","dir"}]}, one entry per repository;
+// a member in repo is at sha, and a member in a library's repository at that library's commit.
+export const versions = [1, 2];
 export function parseGroup(text) {
   let group;
   try { group = JSON.parse(text); } catch (error) { throw new Error(`group isn't JSON: ${error.message}`); }
   fields(group, ['version', 'repo', 'sha', 'libraries', 'members'], 'group');
-  if (group.version !== 1) throw new Error(`group version ${JSON.stringify(group.version)}: this job reads version 1`);
+  if (!versions.includes(group.version)) throw new Error(`group version ${JSON.stringify(group.version)}: this job reads versions ${versions.join(' and ')}`);
   if (typeof group.repo !== 'string' || !repoName.test(group.repo)) throw new Error(`group repo ${JSON.stringify(group.repo)} isn't owner/name`);
   if (typeof group.sha !== 'string' || !commit.test(group.sha)) throw new Error(`group sha ${JSON.stringify(group.sha)} isn't a full commit id`);
+  const v2 = group.version === 2;
+  // Each repository's one commit, and why it is pinned there.
+  const commits = new Map([[group.repo, {sha: group.sha, why: v2 ? "the tested pull request's repository: its modules are tested at its commit" : "the library's repository: its modules are tested at the library's commit"}]]);
   const modules = new Map(), places = new Map();
   const claim = (repo, module, dir, where) => {
     if (typeof module !== 'string' || !modulePath.test(module)) throw new Error(`${where}: ${JSON.stringify(module)} isn't a module path`);
@@ -68,8 +89,18 @@ export function parseGroup(text) {
   };
   if (!Array.isArray(group.libraries) || !group.libraries.length) throw new Error('group libraries must list the library modules the change touches');
   group.libraries.forEach((library, i) => {
-    fields(library, ['module', 'dir'], `libraries[${i}]`);
-    claim(group.repo, library.module, library.dir, `libraries[${i}]`);
+    const where = `libraries[${i}]`;
+    if (!v2) {
+      fields(library, ['module', 'dir'], where);
+      return claim(group.repo, library.module, library.dir, where);
+    }
+    fields(library, ['repo', 'sha', 'module', 'dir'], where);
+    if (typeof library.repo !== 'string' || !repoName.test(library.repo)) throw new Error(`${where}: repo ${JSON.stringify(library.repo)} isn't owner/name`);
+    if (typeof library.sha !== 'string' || !commit.test(library.sha)) throw new Error(`${where}: sha ${JSON.stringify(library.sha)} isn't a full commit id`);
+    const pinned = commits.get(library.repo);
+    if (pinned && pinned.sha !== library.sha) throw new Error(`${where}: ${library.repo} is ${pinned.why} ${pinned.sha}, not ${library.sha}`);
+    if (!pinned) commits.set(library.repo, {sha: library.sha, why: `${where}'s repository: its modules are all tested at that library's commit`});
+    claim(library.repo, library.module, library.dir, where);
   });
   if (!Array.isArray(group.members)) throw new Error('group members must be a list');
   const repos = new Set();
@@ -80,7 +111,8 @@ export function parseGroup(text) {
     if (repos.has(member.repo)) throw new Error(`${member.repo} is a member twice: one entry lists all its modules`);
     repos.add(member.repo);
     if (typeof member.sha !== 'string' || !commit.test(member.sha)) throw new Error(`${member.repo}: sha ${JSON.stringify(member.sha)} isn't a full commit id`);
-    if (member.repo === group.repo && member.sha !== group.sha) throw new Error(`${member.repo} is the library's repository: its modules are tested at the library's commit ${group.sha}, not ${member.sha}`);
+    const pinned = commits.get(member.repo);
+    if (pinned && member.sha !== pinned.sha) throw new Error(`${member.repo} is ${pinned.why} ${pinned.sha}, not ${member.sha}`);
     if (!Array.isArray(member.topics) || member.topics.some(topic => !validTopic(topic))) throw new Error(`${member.repo}: topics must be a list of Forgejo topic names`);
     if (!Array.isArray(member.modules) || !member.modules.length) throw new Error(`${member.repo}: modules must list its modules in the group`);
     member.modules.forEach((module, j) => {
@@ -88,8 +120,13 @@ export function parseGroup(text) {
       claim(member.repo, module.path, module.dir, `${member.repo} modules[${j}]`);
     });
   });
+  if (!libraries(group).some(library => library.repo === group.repo) && !repos.has(group.repo)) throw new Error(`${group.repo}, the tested pull request's repository, holds no library and is no member: its change wouldn't be in the workspace`);
   return group;
 }
+
+// The group's library modules, each with its repository and commit ({repo, sha, module, dir}):
+// version 1's are all in the tested pull request's repository, at its commit.
+export const libraries = group => group.libraries.map(library => group.version === 1 ? {repo: group.repo, sha: group.sha, ...library} : library);
 
 // Where each member is tested: as its own pull request's go suite would test it, from its
 // topics (config.mjs, inputs.mjs testJobs). Linux when its topics name Linux, or when it has
@@ -112,13 +149,16 @@ export function planGroup(group) {
   return {members, linux: on('linux'), windows: on('windows')};
 }
 
+// Where a repository is checked out: the tested pull request's is the job's checkout, root; any
+// other is cloned under _group/<owner>/<name>, one clone for its libraries and its member alike.
+const checkout = (group, repo, root) => repo === group.repo ? root : path.join(root, workspaceDir, ...repo.split('/'));
+
 // Every module in a platform's workspace: the library modules, then each tested member's, with
-// the folder it is checked out in (the library's repository is the job's checkout, root; a
-// member's own repository is cloned under _group/<owner>/<name>).
+// the folder it is checked out in.
 export function workspaceModules(group, plan, platform, root = '.') {
-  const clone = repo => repo === group.repo ? root : path.join(root, workspaceDir, ...repo.split('/'));
+  const clone = repo => checkout(group, repo, root);
   return [
-    ...group.libraries.map(library => ({path: library.module, dir: path.join(root, library.dir), repo: group.repo, library: true})),
+    ...libraries(group).map(library => ({path: library.module, dir: path.join(clone(library.repo), library.dir), repo: library.repo, library: true})),
     ...plan.members.filter(member => member[platform]).flatMap(member => member.modules.map(module => ({path: module.path, dir: path.join(clone(member.repo), module.dir), repo: member.repo, library: false}))),
   ];
 }
@@ -249,25 +289,33 @@ function git(args, env, cwd) {
     child.on('close', code => code === 0 ? resolve() : reject(new Error(`git ${args[0]}: exit ${code}: ${error.trim().slice(0, 500)}`)));
   });
 }
-// Each member repository (but the library's own, which is the checkout) at its commit, a
-// shallow fetch of that commit alone, four at a time; url gives where a repository is fetched.
-export async function cloneMembers(group, members, {root = '.', url, env = process.env, limit = 4} = {}) {
-  const queue = members.filter(member => member.repo !== group.repo), failures = [];
+// The repositories a platform's workspace fetches, {repo, sha} once each: every library's and
+// every member's tested there, but the tested pull request's own, which is the job's checkout.
+export function fetches(group, plan, platform) {
+  const repos = new Map();
+  for (const {repo, sha} of [...libraries(group), ...plan.members.filter(member => member[platform])]) if (repo !== group.repo && !repos.has(repo)) repos.set(repo, sha);
+  return [...repos].map(([repo, sha]) => ({repo, sha}));
+}
+
+// Each repository at its commit, a shallow fetch of that commit alone, four at a time; url gives
+// where a repository is fetched.
+export async function cloneRepositories(repos, {root = '.', url, env = process.env, limit = 4} = {}) {
+  const queue = [...repos], failures = [];
   const work = async () => {
-    for (let member = queue.shift(); member; member = queue.shift()) {
-      const dir = path.join(root, workspaceDir, ...member.repo.split('/')), started = Date.now();
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const {repo, sha} = next, dir = path.join(root, workspaceDir, ...repo.split('/')), started = Date.now();
       try {
         fs.rmSync(dir, {recursive: true, force: true});
         fs.mkdirSync(dir, {recursive: true});
         await git(['init', '-q', dir], env);
-        await git(['-C', dir, 'fetch', '-q', '--depth', '1', '--no-tags', url(member.repo), member.sha], env);
+        await git(['-C', dir, 'fetch', '-q', '--depth', '1', '--no-tags', url(repo), sha], env);
         await git(['-C', dir, '-c', 'advice.detachedHead=false', 'checkout', '-q', 'FETCH_HEAD'], env);
-        console.log(`cloned ${member.repo} at ${member.sha.slice(0, 12)} (${((Date.now() - started) / 1000).toFixed(1)}s)`);
-      } catch (error) { failures.push(`${member.repo}: ${error.message}`); }
+        console.log(`cloned ${repo} at ${sha.slice(0, 12)} (${((Date.now() - started) / 1000).toFixed(1)}s)`);
+      } catch (error) { failures.push(`${repo}: ${error.message}`); }
     }
   };
   await Promise.all(Array.from({length: limit}, work));
-  if (failures.length) throw new Error(`couldn't fetch every member:\n${failures.join('\n')}`);
+  if (failures.length) throw new Error(`couldn't fetch every repository:\n${failures.join('\n')}`);
 }
 
 // Each module's go.mod, checked to name the module the group says is there.
@@ -282,13 +330,13 @@ export function readModules(modules) {
 }
 
 export async function prepare(group, plan, platform, {root = '.', url, env} = {}) {
-  const members = plan.members.filter(member => member[platform]);
-  await cloneMembers(group, members, {root, url, env});
+  const members = plan.members.filter(member => member[platform]), repos = fetches(group, plan, platform);
+  await cloneRepositories(repos, {root, url, env});
   const modules = readModules(workspaceModules(group, plan, platform, root));
   const work = renderWork(modules.map(module => ({...module, dir: path.relative(path.join(root, workspaceDir), module.dir) || '.'})));
   fs.mkdirSync(path.join(root, workspaceDir), {recursive: true});
   fs.writeFileSync(path.join(root, workspaceDir, 'go.work'), work);
-  console.log(`${platform} workspace: ${modules.length} modules (${group.libraries.length} library, ${members.length} member repositories)\n${work}`);
+  console.log(`${platform} workspace: ${modules.length} modules (${group.libraries.length} library, ${members.length} member repositories, ${repos.length} fetched)\n${work}`);
   return modules;
 }
 
@@ -378,7 +426,8 @@ export async function test(group, plan, platform, {root = '.'} = {}) {
 }
 
 function describe(group, plan) {
-  console.log(`group for ${group.repo} at ${group.sha.slice(0, 12)}: ${group.libraries.map(library => library.module).join(', ')}`);
+  console.log(`group (version ${group.version}) for ${group.repo} at ${group.sha.slice(0, 12)}`);
+  for (const library of libraries(group)) console.log(`  library ${library.module} from ${library.repo} at ${library.sha.slice(0, 12)}`);
   for (const member of plan.members) {
     const where = member.skip || [member.linux && `linux${Object.keys(member.services).length ? ` with ${Object.keys(member.services).join(', ')}` : ''}`, member.windows && 'windows'].filter(Boolean).join(' and ');
     console.log(`  ${member.repo} at ${member.sha.slice(0, 12)}: ${where}`);
@@ -392,7 +441,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const plan = planGroup(group);
   if (command === 'plan') {
     if (!/^[1-9]\d*$/.test(process.env.PR || '')) throw new Error(`pr ${JSON.stringify(process.env.PR)} isn't a pull request number`);
-    // The run tests the library at the commit it was dispatched on, so its jobs' events name it.
+    // The run tests the pull request at the commit it was dispatched on, so its jobs' events name it.
     if (process.env.GITHUB_REPOSITORY && process.env.GITHUB_REPOSITORY !== group.repo) throw new Error(`the group is ${group.repo}'s, dispatched in ${process.env.GITHUB_REPOSITORY}`);
     if (process.env.GITHUB_SHA && process.env.GITHUB_SHA !== group.sha) throw new Error(`dispatched at ${process.env.GITHUB_SHA}, but the group tests ${group.sha}: the branch moved; anvil dispatches again for its new head`);
     describe(group, plan);
