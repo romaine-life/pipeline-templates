@@ -15,7 +15,7 @@
 // Anything else is a full run, and a PC's home-sync that doesn't know the word runs in full.
 //
 // The forced-command keys are the cluster runner's, mounted into every job's container there
-// (forgejo-runner's runner-config.yml).
+// (forgejo-runner's k8s/runner-config.yaml).
 import {spawn as spawnProcess} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
