@@ -23,6 +23,18 @@ function state(rel) {
   if(value.plan?.version!==1 || value.plan.tag!==tag() || value.plan.sha!==source() || !/^[0-9a-f]{40,64}$/.test(value.plan.sha))throw new Error('release receipt tag or source SHA differs from the reserved draft');
   return value;
 }
+// A draft's plan and receipts, as reserve and each part wrote them into its body; null when it
+// holds none (deliver.mjs batch reads another repository's draft, with no tag or source of its own).
+export function draftState(text) {
+  const body=String(text ?? ''),start=body.indexOf(prefix),end=body.lastIndexOf('\n-->');
+  if(start<0 || end<start)return null;
+  try {const value=JSON.parse(body.slice(start+prefix.length,end));return value?.plan?.version===1 && value.receipts && typeof value.receipts==='object' ? value : null;}
+  catch {return null;}
+}
+// The parts a release is complete with, its own (local) and each external part; and those whose
+// receipt a draft still lacks, which finalize publishes nothing until there are none of.
+export const releaseParts=plan=>[...(plan.local?['local']:[]),...(plan.external || []).map(part=>part.id)];
+export const missingParts=value=>releaseParts(value.plan).filter(id=>!value.receipts?.[id]);
 async function save(rel,value) {
   if(!rel.draft)throw new Error('published releases are immutable');
   return request(`${api()}/releases/${rel.id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({body:body(value)})});
@@ -135,7 +147,7 @@ export async function finalize(completedPart='',completion='success',receipt) {
     await acceptReceipt(receipt);rel=await release();value=state(rel);
   }
   const missing=[],seen=new Set(),ids=new Set();
-  for(const id of [...(plan.local?['local']:[]),...plan.external.map(p=>p.id)]) {
+  for(const id of releaseParts(plan)) {
     const part=value.receipts[id];if(!part){missing.push(id);continue;}
     verifyReceipt(rel,value,part);
     for(const file of part.files){if(seen.has(file.name))throw new Error('release part names collide');seen.add(file.name);ids.add(file.id);}

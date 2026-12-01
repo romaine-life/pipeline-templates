@@ -165,13 +165,14 @@ test('every pin publisher and dependency PR writes with a write token',()=>{
 // workflows and the PCs.
 test('a release publishes and dispatches once, and only the PCs wait on publishing',()=>{
   const jobs=YAML.parse(fs.readFileSync(path.join(suites,'release/ci.yml'),'utf8')).jobs;
-  assert.equal(jobs.publish.if,"needs.finalize.outputs.ready == 'true'");
+  // A landing's batch publishes and delivers its own releases (release/batch.mjs, MQ-11).
+  assert.equal(jobs.publish.if,"needs.finalize.outputs.ready == 'true' && needs.finalize.outputs.batch != 'true'");
   assert.ok(jobs.publish.steps.some(step=>step.run==='node _ci/suites/release.mjs publish'));
   assert.equal(jobs.dispatch,undefined);
   // deliver (at-update, AHT-231) for a repository with the app topic, with nothing waiting on
   // it. home-sync installs no release: no job of the release starts it.
   assert.deepEqual(jobs.deliver.needs.filter(need=>need!=='scope'),['finalize','publish']);
-  assert.equal(jobs.deliver.if,"needs.finalize.outputs.ready == 'true' && needs.finalize.outputs.app == 'true'");
+  assert.equal(jobs.deliver.if,"needs.finalize.outputs.ready == 'true' && needs.finalize.outputs.app == 'true' && needs.finalize.outputs.batch != 'true'");
   assert.equal(jobs.finalize.outputs.app,'${{ steps.complete.outputs.app }}');
   for(const [name,job] of Object.entries(jobs))assert.ok(name==='deliver-prune' || ![job.needs].flat().includes('deliver'),name);
   assert.equal(jobs.pcs,undefined);assert.equal(jobs['pcs-prune'],undefined);assert.equal(jobs.finalize.outputs['home-sync'],undefined);
@@ -244,7 +245,9 @@ test("an app's delivery is the suite's own job, with the job identity its certif
 // any more, and the release suite has no pcs job.
 test('only home-sync.yml has a job named pcs',()=>{
   const workflows=path.join(suites,'..','.forgejo','workflows');
-  assert.ok(!fs.existsSync(path.join(workflows,'deliver.yml')));
+  // deliver.yml delivers a landing's batch (MQ-11): dispatched on main, where its job has an
+  // identity, never called, as the deliver.yml before the suite's deliver job was (AHT-231).
+  assert.deepEqual(Object.keys(YAML.parse(fs.readFileSync(path.join(workflows,'deliver.yml'),'utf8')).on),['workflow_dispatch']);
   const files=[...fs.readdirSync(workflows).map(file=>path.join(workflows,file)),
     ...fs.readdirSync(suites,{withFileTypes:true}).filter(d=>d.isDirectory() && d.name!=='node_modules').flatMap(d=>fs.readdirSync(path.join(suites,d.name)).filter(f=>f.endsWith('.yml')).map(f=>path.join(suites,d.name,f)))];
   const named=[];

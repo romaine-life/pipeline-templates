@@ -427,6 +427,42 @@ does, a manifest using a field the PCs' at-update has just learned fails here.
 pipeline-templates' own `manifest-check-linux` runs the pin on the four manifests at-update
 refused after their releases published, which must fail with its error, and their fixes.
 
+## A landing's apps, delivered together (MQ-11)
+
+A library change that lands releases every app that uses it (merge-queue writes each one's bump,
+MQ-8), and each PC installs them in one at-update pass rather than one per app. A release run
+ends at its complete draft, its `publish` and `deliver` jobs skipped, when `finalize`'s `batch`
+is `true` (`release/batch.mjs`), which takes all of:
+
+- the run is a push of a commit whose message carries the trailer `Anvil-Prebuilt:`, a bump
+  anvil pushed from a landing's plan (a callback or a dispatch never batches);
+- the commit's newest `merge-queue / delivery` status is merge-queue's own and pending, which
+  anvil posts on each app commit it pushes;
+- the release is an app's (`app`), with no joined image, no external part (its `build.yml`
+  completes it in a callback run of its own), no `.forgejo/workflows/released.yml`, no npm package
+  and no OpenTofu provider, so publishing it is only making the draft public, pruning and syncing
+  its push mirrors.
+
+Any other run, or one whose decision fails, publishes and delivers as before. While the
+commit's `merge-queue / delivery` status is pending, a rerun of its release ends as a draft again,
+by design: the batch delivers it. merge-queue sets that status to success or failure when the
+batch's `deliver.yml` run ends, so any run after that publishes and delivers itself as today.
+
+Once every app's run has ended, anvil dispatches pipeline-templates' own
+`.forgejo/workflows/deliver.yml` on main with `batch`,
+`{"version":1,"landing","releases":[{"repo","tag"}]}` (`release/deliver.mjs batch`). Its job,
+on the `cluster` runner as the suite's `deliver` job, publishes each draft that is complete (every
+part's receipt in and finalized, as `finalize` decides it), prunes the repository's older
+releases' files and syncs its push mirrors, with a write token from pipeline-templates' own
+integration. Each release goes apart: one that fails, or a draft still awaiting a part (which the
+run that completes it publishes and delivers), leaves the others to go on. Then it asks each PC
+once for every release that published,
+`release <owner/repo> <tag> release <owner/repo> <tag> ... since <time>`, which at-update installs
+in one pass. A PC whose at-update is older answers with the one-release grammar, and is asked for
+each release in turn with the same `since`. The log ends with each release's outcome, and the run
+fails if any release or PC did. A `prune` job after it prunes each repository again, as the
+suite's `deliver-prune` does.
+
 ## npm packages on Forgejo
 
 A repository whose root `package.json` names a package in its owner's scope
@@ -563,8 +599,9 @@ it (`tofu/providers.mjs`). A new provider or version is a change to `providers.t
 4. No job holds a runner while it waits on something else; test services start on the
    job's own Docker network and are ready on Docker's health events. The one exception
    is a delivery to the home PCs (the release suite's `deliver` job for a repository with the
-   `app` topic, and `home-sync.yml`'s runs after a configuration merge, AHT-183), whose job is to
-   wait for each PC's result: its step says so on a line of its own, `// waits: <why>`,
+   `app` topic, `deliver.yml`'s for a landing's batch, MQ-11, and `home-sync.yml`'s runs after a
+   configuration merge, AHT-183), whose job is to wait for each PC's result: its step says so
+   on a line of its own, `// waits: <why>`,
    which the rules check accepts in place of the loop it would otherwise refuse.
 5. A new push cancels the out-of-date PR run; a run on the default branch is never
    cancelled.

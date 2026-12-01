@@ -18,12 +18,15 @@
 // one command a login with it runs. Forgejo gives that token to a job of the suite's own
 // workflow, never to a called workflow's job, so this runs in the suite's deliver job.
 import {spawn as spawnProcess} from 'node:child_process';
+import {createRequire} from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {requirePublish} from '../lib.mjs';
+import {syncMirrors} from '../release.mjs';
+import {draftState, missingParts} from './protocol.mjs';
 import {waitingFetch} from '../../actions/waiting-fetch.js';
 
 // machine/state.json's sshUser and wakeMac in shell-config-profile-home, the one inventory
@@ -63,13 +66,30 @@ export async function publishDraft({api, tag, token, fetch = waitingFetch, log =
   log(`Published ${tag} at ${new Date().toISOString()}`);
 }
 
-// Every PC's delivery; the failures, each said once, are returned (none: every PC is done).
-export async function deliverRelease({repository, tag, server, env = process.env, pcs = machines,
+// The request a PC's at-update takes for releases, each "release <owner/repo> <tag>", then when
+// they asked (at-update task/answer.go Parse): several install in one pass (at-update#103).
+export function releaseRequest(releases, since) {
+  return `${releases.map(({repository, tag}) => `release ${repository} ${tag}`).join(' ')} since ${since}`;
+}
+// An at-update from before several releases in one request refuses one with its older grammar,
+// naming one release alone; such a PC is asked for each release in turn instead.
+export const takesOne = output => /forced command takes "release <owner\/repo> <tag> \[since <time>\]"/.test(output ?? '');
+
+// Every PC's delivery of one release; the failures, each said once, are returned (none: every
+// PC is done).
+export function deliverRelease({repository, tag, ...rest}) {
+  return deliverReleases({releases: [{repository, tag}], ...rest});
+}
+// Every PC's delivery of releases, all in one request to each PC: a landing's batch (MQ-11).
+export async function deliverReleases({releases, server, env = process.env, pcs = machines,
   spawn = spawnProcess, fetch = waitingFetch, pause = sleep, log = console.log, temp = os.tmpdir()}) {
   // at-update refuses any other request (task/queue.go validRelease); refusing it here says
   // so once rather than on every PC.
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '') || !validTag(tag)) throw new Error(`not a release: ${repository} ${tag}`);
-  const request = `release ${repository} ${tag} since ${new Date().toISOString()}`;
+  if (!releases?.length) throw new Error('no release to deliver');
+  for (const {repository, tag} of releases) if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '') || !validTag(tag)) throw new Error(`not a release: ${repository} ${tag}`);
+  const named = releases.map(release => release.repository.toLowerCase());
+  if (new Set(named).size !== named.length) throw new Error(`a request names a repository once: ${releases.map(release => release.repository).join(', ')}`);
+  const since = new Date().toISOString(), request = releaseRequest(releases, since);
   const main = `${server}/romaine-life/pipeline-templates/raw/branch/main/home-sync`;
   let work, hosts;
   function run(command, args) {
@@ -160,11 +180,26 @@ export async function deliverRelease({repository, tag, server, env = process.env
         const last = code === 255 ? output.trim().split(/\r?\n/).at(-1) : '';
         error.unreachable = /timed out|No route to host|Could not resolve hostname|Network is unreachable/.test(last);
         error.dropped = !error.unreachable && /Timeout, server .* not responding|Connection reset|closed by remote host|Broken pipe|kex_exchange_identification|banner exchange/.test(last);
+        error.output = output;
         reject(error);
       });
     });
   }
-  const install = pc => ssh(pc.name, pcPurpose, `${pc.user}@${pc.host ?? pc.name}`, request, pc.host && pc.name);
+  const ask = (pc, text) => ssh(pc.name, pcPurpose, `${pc.user}@${pc.host ?? pc.name}`, text, pc.host && pc.name);
+  // A PC whose at-update takes one release a request is asked for each in turn, in the batch's
+  // order and with its "since"; once it has said so, its tries ask that way from the start.
+  const single = new Set();
+  async function install(pc) {
+    if (releases.length > 1 && !single.has(pc.name)) {
+      try { return await ask(pc, request); }
+      catch (error) {
+        if (error.unreachable || error.dropped || !takesOne(error.output)) throw error;
+        log(`${pc.name}: its at-update takes one release a request, so it is asked for each of the ${releases.length} in turn`);
+        single.add(pc.name);
+      }
+    }
+    for (const release of releases) await ask(pc, releaseRequest([release], since));
+  }
   // Asking again is safe: at-update runs one run at a time, and answers a request that a
   // run in progress or already finished meets (the same "since") from that run
   // (at-update task/follow.go), so what this prints is the PC's own result.
@@ -230,4 +265,118 @@ export async function main(env = process.env) {
   for (const message of failures) console.error(message);
   if (failures.length) process.exitCode = 1;
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main().catch(error => { console.error(error.message); process.exitCode = 1; });
+
+// A landing's batch (MQ-11, anvil stage 6b): the apps a library change released, each a complete
+// draft its own release run left for the batch (release/batch.mjs), delivered together by
+// pipeline-templates' deliver.yml, which anvil dispatches once every member's run has ended. Each
+// draft is published, the repository's older releases' files pruned and its push mirrors synced,
+// as release.mjs publish does for an app's release (what else it does, a batch's releases don't
+// need); then every PC is asked once for them all, and installs them in one at-update pass.
+//
+// The batch, deliver.yml's input: {"version":1,"landing","releases":[{"repo","tag"}]}.
+export function parseBatch(text) {
+  let batch;
+  try { batch = JSON.parse(text); } catch (error) { throw new Error(`batch isn't JSON: ${error.message}`); }
+  if (!batch || typeof batch !== 'object' || Array.isArray(batch)) throw new Error('batch must be an object');
+  const unknown = Object.keys(batch).filter(key => !['version', 'landing', 'releases'].includes(key));
+  if (unknown.length) throw new Error(`batch: unknown field ${unknown.join(', ')}`);
+  if (batch.version !== 1) throw new Error(`batch version ${JSON.stringify(batch.version)}: this run reads version 1`);
+  if (typeof batch.landing !== 'string' || !/^[\w.:@/#-]{1,200}$/.test(batch.landing)) throw new Error(`batch landing ${JSON.stringify(batch.landing)} isn't anvil's name for a landing`);
+  if (!Array.isArray(batch.releases) || !batch.releases.length) throw new Error('batch releases must list the releases it delivers');
+  const releases = batch.releases.map((release, i) => {
+    if (!release || typeof release !== 'object' || Object.keys(release).sort().join() !== 'repo,tag') throw new Error(`releases[${i}] must be {"repo","tag"}`);
+    if (typeof release.repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(release.repo) || !validTag(release.tag)) throw new Error(`releases[${i}]: not a release: ${release.repo} ${release.tag}`);
+    return {repository: release.repo, tag: release.tag};
+  });
+  const named = releases.map(release => release.repository.toLowerCase());
+  if (new Set(named).size !== named.length) throw new Error('batch releases name each repository once');
+  return {landing: batch.landing, releases};
+}
+
+// Whether a release's draft is complete, as finalize decides it (protocol.mjs): every part's
+// receipt is in, and finalize has made it stable. An incomplete one isn't published here: the run
+// that completes it (an external part's callback, which never batches) publishes and delivers it.
+export async function draftReadiness({api, tag, token, fetch = waitingFetch}) {
+  if (!validTag(tag)) throw new Error('invalid release tag');
+  const response = await fetch(`${api}/releases/tags/${encodeURIComponent(tag)}`, {headers: {Authorization: `token ${token}`}, timeout: 30000});
+  if (!response.ok) throw new Error(`release lookup: HTTP ${response.status}`);
+  const release = await response.json();
+  if (!release.draft) return {ready: true};
+  const value = draftState(release.body);
+  if (!value) throw new Error("its draft holds no release plan, so it can't be told complete");
+  if (value.plan.tag !== tag) throw new Error(`its draft's plan is ${value.plan.tag}'s`);
+  const missing = missingParts(value);
+  if (missing.length) return {ready: false, missing};
+  if (release.prerelease) throw new Error('its draft has every part but was never finalized: its release run failed');
+  return {ready: true};
+}
+
+// Each release published as its own run's publish job would publish it, each apart: one that
+// fails, or is incomplete, leaves the others to go on. Returns each release's outcome:
+// {repository, tag, published, incomplete?, errors}; a release published whose prune or mirror
+// sync failed is still delivered, and still counts as failed.
+export async function publishBatch({releases, server, token, fetch = waitingFetch, log = console.log,
+  prune = pruneReleases, sync = options => syncMirrors(options)}) {
+  const outcomes = [];
+  for (const {repository, tag} of releases) {
+    const api = `${server}/api/v1/repos/${repository}`, say = line => log(`${repository}: ${line}`);
+    const outcome = {repository, tag, published: false, errors: []};
+    outcomes.push(outcome);
+    try {
+      const readiness = await draftReadiness({api, tag, token, fetch});
+      if (!readiness.ready) {
+        outcome.incomplete = readiness.missing;
+        say(`${tag}'s draft still awaits ${readiness.missing.join(', ')}, so it isn't delivered with the batch: the run that completes it publishes and delivers it`);
+        continue;
+      }
+      await publishDraft({api, tag, token, fetch, log: say});
+      outcome.published = true;
+    } catch (error) { outcome.errors.push(`publishing ${tag}: ${error.message}`); say(`::error::publishing ${tag} failed: ${error.message}`); continue; }
+    for (const [what, step] of [['pruning older releases', () => prune({api, token, log: say})], ['syncing push mirrors', () => sync({token, url: api, log: say})]]) {
+      try { await step(); }
+      catch (error) { outcome.errors.push(`${what}: ${error.message}`); say(`::error::${what} failed: ${error.message}`); }
+    }
+  }
+  return outcomes;
+}
+const pruneReleases = options => createRequire(import.meta.url)('../../actions/prune-releases/prune.js').prune(options);
+
+// The batch: what published goes to every PC in one request each; then each release's outcome,
+// and the run fails if any release or any PC did.
+export async function batch(env = process.env, {publish = publishBatch, deliver = deliverReleases, log = console.log, error = console.error} = {}) {
+  requirePublish();
+  const server = env.GITHUB_SERVER_URL, {landing, releases} = parseBatch(env.BATCH ?? '');
+  log(`Landing ${landing}: ${releases.map(release => `${release.repository} ${release.tag}`).join(', ')}`);
+  const outcomes = await publish({releases, server, token: env.TOKEN});
+  const published = outcomes.filter(outcome => outcome.published).map(({repository, tag}) => ({repository, tag}));
+  const failures = published.length ? await deliver({releases: published, server, env}) : [];
+  if (!published.length) log('No release of the batch published, so no PC is asked');
+  for (const message of failures) error(message);
+  log(`Landing ${landing}, each release:`);
+  for (const outcome of outcomes) {
+    const said = outcome.incomplete ? `not delivered here: its draft awaits ${outcome.incomplete.join(', ')}` : outcome.published ? (failures.length ? 'published; a PC failed (above)' : 'published and delivered') : 'not published';
+    log(`  ${outcome.repository} ${outcome.tag}: ${said}${outcome.errors.length ? `; failed: ${outcome.errors.join('; ')}` : ''}`);
+  }
+  const failed = outcomes.some(outcome => outcome.errors.length) || failures.length > 0;
+  if (failed) process.exitCode = 1;
+  return {outcomes, failures, failed};
+}
+// After the PCs have them: each repository's older releases' files pruned again, as the
+// release suite's deliver-prune job does, each apart.
+export async function pruneBatch(env = process.env, {prune = pruneReleases} = {}) {
+  requirePublish();
+  const {releases} = parseBatch(env.BATCH ?? ''), failed = [];
+  for (const {repository} of releases) {
+    try { await prune({api: `${env.GITHUB_SERVER_URL}/api/v1/repos/${repository}`, token: env.TOKEN, log: line => console.log(`${repository}: ${line}`)}); }
+    catch (error) { failed.push(repository); console.error(`${repository}: pruning failed: ${error.message}`); }
+  }
+  if (failed.length) process.exitCode = 1;
+  return failed;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const command = process.argv[2];
+  const run = command === 'batch' ? batch : command === 'prune' ? pruneBatch : command === undefined ? main : null;
+  if (!run) throw new Error('deliver.mjs [batch | prune]');
+  await run().catch(error => { console.error(error.message); process.exitCode = 1; });
+}

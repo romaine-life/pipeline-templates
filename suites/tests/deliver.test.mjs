@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {EventEmitter} from 'node:events';
-import {audience, auth, deliverRelease, machines, publishDraft} from '../release/deliver.mjs';
+import {audience, auth, batch, deliverRelease, deliverReleases, draftReadiness, machines, parseBatch, publishBatch, publishDraft, pruneBatch, releaseRequest, takesOne} from '../release/deliver.mjs';
+import {draftState, missingParts, releaseParts} from '../release/protocol.mjs';
 import {suites} from '../lib.mjs';
 
 test('the draft is published only complete and stable, and its token never reaches the log', async () => {
@@ -101,7 +102,7 @@ async function attempt(t, current) {
   const options = {repository: current.repository ?? 'romaine-life/at-update', tag: current.tag ?? 'v1.2.3', server, env: current.env ?? identity,
     spawn, fetch, pause: async ms => { pauses.push(ms); }, log: line => logs.push(line), temp};
   let failures, error;
-  try { failures = await deliverRelease(options); } catch (caught) { error = caught; }
+  try { failures = await (current.releases ? deliverReleases({...options, releases: current.releases}) : deliverRelease(options)); } catch (caught) { error = caught; }
   // Nothing of the run (keys, certificates, host keys) is left behind.
   assert.deepEqual(fs.readdirSync(temp), [], `${current.name}: the run's folder is removed`);
   return {calls, logs, minted, failures, error, pauses};
@@ -221,4 +222,158 @@ test('a certificate with under a minute left is replaced for the next connection
   assert.deepEqual(failures, []);
   assert.equal(minted.filter(purpose => purpose === 'treadmill-wake').length, 1);
   assert.ok(minted.filter(purpose => purpose === 'at-update-release').length >= 3, minted.join(','));
+});
+
+// A landing's batch (MQ-11): every release in one request to each PC, which at-update installs in
+// one pass (at-update#103).
+const batchOf = [{repository: 'romaine-life/at-update', tag: 'v1.2.3'}, {repository: 'romaine-life/fzt-terminal', tag: 'v0.9.12'}];
+const sent = (calls, user) => calls.filter(args => dest(args) === user).map(args => args.at(-1));
+// The refusal an at-update from before several releases a request gives one (its older Parse).
+const oldRefusal = `at-update's forced command takes "release <owner/repo> <tag> [since <time>]" or "since <time>", not "release romaine-life/at-update v1.2.3 release romaine-life/fzt-terminal v0.9.12 since 2026-12-01T10:00:00Z"`;
+
+test('a batch is one request to each PC naming every release, all with one since', async t => {
+  const {calls, failures} = await attempt(t, {name: 'batch', releases: batchOf});
+  assert.deepEqual(failures, []);
+  const requests = calls.map(args => args.at(-1));
+  assert.equal(requests.length, machines.length);
+  assert.match(requests[0], /^release romaine-life\/at-update v1\.2\.3 release romaine-life\/fzt-terminal v0\.9\.12 since \d{4}-\d\d-\d\dT[\d:.]+Z$/);
+  assert.equal(new Set(requests).size, 1, 'every PC is asked the same');
+  assert.equal(releaseRequest(batchOf, '2026-12-01T10:00:00.000Z'), 'release romaine-life/at-update v1.2.3 release romaine-life/fzt-terminal v0.9.12 since 2026-12-01T10:00:00.000Z');
+  assert.equal(releaseRequest([batchOf[0]], 'T'), 'release romaine-life/at-update v1.2.3 since T');
+});
+
+test("a PC whose at-update takes one release a request is asked for each in turn, and only that refusal does it", async t => {
+  const answers = {'nelson@nelsonpc': [[1, oldRefusal], [0, 'up to date'], [0, 'up to date']]};
+  const {calls, failures, logs} = await attempt(t, {name: 'older at-update', releases: batchOf, answers});
+  assert.deepEqual(failures, []);
+  const mine = sent(calls, 'nelson@nelsonpc'), since = mine[0].match(/ since (\S+)$/)[1];
+  assert.deepEqual(mine, [releaseRequest(batchOf, since), releaseRequest([batchOf[0]], since), releaseRequest([batchOf[1]], since)]);
+  assert.match(logs.join('\n'), /^nelsonpc: its at-update takes one release a request, so it is asked for each of the 2 in turn$/m);
+  // The other PCs took the batch at once.
+  assert.equal(sent(calls, 'upstairspc@upstairspc').length, 1);
+  // A failure that isn't that refusal is the PC's result, asked nothing more.
+  const failed = await attempt(t, {name: 'a failed batch', releases: batchOf, answers: {'nelson@nelsonpc': [[1, 'error: install failed']]}});
+  assert.deepEqual(failed.failures, ['nelsonpc: SSH exit 1']);
+  assert.equal(sent(failed.calls, 'nelson@nelsonpc').length, 1);
+  // A release a PC fails on its own fails it, and the rest aren't asked.
+  const second = await attempt(t, {name: 'one of them fails', releases: batchOf, answers: {'nelson@nelsonpc': [[1, oldRefusal], [1, 'error: install failed']]}});
+  assert.deepEqual(second.failures, ['nelsonpc: SSH exit 1']);
+  assert.equal(sent(second.calls, 'nelson@nelsonpc').length, 2);
+  // A PC that fell back and dropped its session is asked one at a time from the start.
+  const dropped = await attempt(t, {name: 'fell back, then dropped', releases: batchOf, answers: {'nelson@nelsonpc': [[1, oldRefusal], [255, 'Connection reset by 10.0.0.2 port 22'], [0, 'ok'], [0, 'ok']]}});
+  assert.deepEqual(dropped.failures, []);
+  assert.deepEqual(sent(dropped.calls, 'nelson@nelsonpc').map(text => text.split(' since ')[0]), [releaseRequest(batchOf, 'x').split(' since ')[0], 'release romaine-life/at-update v1.2.3', 'release romaine-life/at-update v1.2.3', 'release romaine-life/fzt-terminal v0.9.12']);
+  assert.equal(takesOne(oldRefusal), true);
+  assert.equal(takesOne(`at-update's forced command takes "release <owner/repo> <tag> [release <owner/repo> <tag> ...] [since <time>]" or "since <time>", not "x"`), false);
+});
+
+test('a batch names each repository once, each a release', async t => {
+  for (const [releases, why] of [[[batchOf[0], batchOf[0]], /names a repository once/], [[], /no release to deliver/], [[{repository: 'x', tag: 'v1'}], /not a release/]]) {
+    const {error, calls} = await attempt(t, {name: String(why), releases});
+    assert.match(error?.message ?? '', why);
+    assert.equal(calls.length, 0);
+  }
+});
+
+test("deliver.yml's batch is anvil's landing and its releases, each named once", () => {
+  const text = JSON.stringify({version: 1, landing: 'romaine-life/logline#41', releases: [{repo: 'romaine-life/at-update', tag: 'v1.2.3'}, {repo: 'romaine-life/fzt-terminal', tag: 'v0.9.12'}]});
+  assert.deepEqual(parseBatch(text), {landing: 'romaine-life/logline#41', releases: batchOf});
+  for (const [value, why] of [[{version: 2}, /version 2/], [{version: 1, landing: 'x y', releases: []}, /landing/], [{version: 1, landing: 'l', releases: []}, /must list/],
+    [{version: 1, landing: 'l', releases: [{repo: 'o/a', tag: 'v1', extra: 1}]}, /must be \{"repo","tag"\}/], [{version: 1, landing: 'l', releases: [{repo: 'o/a', tag: 'v1'}, {repo: 'O/A', tag: 'v2'}]}, /each repository once/],
+    [{version: 1, landing: 'l', releases: [{repo: 'o/a', tag: '../x'}]}, /not a release/], [{version: 1, landing: 'l', releases: [], more: 1}, /unknown field more/]]) assert.throws(() => parseBatch(JSON.stringify(value)), why);
+  assert.throws(() => parseBatch('nope'), /isn't JSON/);
+});
+
+
+// A release's draft as reserve and its parts leave it (protocol.mjs): its plan and the receipts in.
+const draftBody = (tag, {external = [], receipts = ['local']} = {}) => `Joined release from ${'a'.repeat(40)}.\n\n<!-- ci-release-v2\n${JSON.stringify({plan: {version: 1, tag, sha: 'a'.repeat(40), local: true, external: external.map(id => ({id, workflow: 'build.yml'}))}, receipts: Object.fromEntries(receipts.map(id => [id, {id}])), requests: {}})}\n-->`;
+// Forgejo's releases, by repository: each a draft (or published) as given; PATCH publishes.
+function releasesOf(drafts) {
+  const done = [];
+  const fetch = async (url, options = {}) => {
+    assert.equal(options.headers.Authorization, 'token write-token');
+    const repo = url.match(/repos\/(.+?)\/releases/)[1], method = options.method ?? 'GET';
+    done.push(`${method} ${repo}`);
+    const release = drafts[repo];
+    if (release.lookup) return {ok: false, status: release.lookup};
+    if (method === 'GET') return {ok: true, status: 200, json: async () => ({id: 7, draft: true, prerelease: false, assets: [{name: 'app.exe'}], ...release})};
+    return {ok: true, status: 200};
+  };
+  return {fetch, done};
+}
+const three = [...batchOf, {repository: 'romaine-life/spirelens', tag: 'v2.0.4'}];
+
+test("a batch publishes each complete draft in its own repository with the batch's token, prunes and syncs it, and goes on past one that fails", async () => {
+  const {fetch, done} = releasesOf({'romaine-life/at-update': {body: draftBody('v1.2.3')}, 'romaine-life/fzt-terminal': {lookup: 500}, 'romaine-life/spirelens': {body: draftBody('v2.0.4')}});
+  const logs = [], steps = [];
+  const outcomes = await publishBatch({releases: three, server: 'https://f.example', token: 'write-token', fetch, log: line => logs.push(line),
+    prune: async ({api, token}) => { assert.equal(token, 'write-token'); steps.push(`prune ${api.split('/repos/')[1]}`); if (api.endsWith('spirelens')) throw new Error('HTTP 502'); },
+    sync: async ({url, token}) => { assert.equal(token, 'write-token'); steps.push(`sync ${url.split('/repos/')[1]}`); }});
+  assert.deepEqual(outcomes.map(({repository, published, errors}) => [repository, published, errors]), [
+    ['romaine-life/at-update', true, []],
+    ['romaine-life/fzt-terminal', false, ['publishing v0.9.12: release lookup: HTTP 500']],
+    ['romaine-life/spirelens', true, ['pruning older releases: HTTP 502']]]);
+  assert.deepEqual(done, ['GET romaine-life/at-update', 'GET romaine-life/at-update', 'PATCH romaine-life/at-update', 'GET romaine-life/fzt-terminal', 'GET romaine-life/spirelens', 'GET romaine-life/spirelens', 'PATCH romaine-life/spirelens']);
+  // A failed prune doesn't skip the mirror sync.
+  assert.deepEqual(steps, ['prune romaine-life/at-update', 'sync romaine-life/at-update', 'prune romaine-life/spirelens', 'sync romaine-life/spirelens']);
+  assert.match(logs.join('\n'), /romaine-life\/fzt-terminal: ::error::publishing v0\.9\.12 failed/);
+});
+
+test("a draft still awaiting a part isn't published with the batch: the run that completes it delivers it", async () => {
+  const {fetch, done} = releasesOf({'romaine-life/at-update': {body: draftBody('v1.2.3', {external: ['msix'], receipts: ['local']})}, 'romaine-life/fzt-terminal': {body: draftBody('v0.9.12')}});
+  const logs = [];
+  const outcomes = await publishBatch({releases: batchOf, server: 'https://f.example', token: 'write-token', fetch, log: line => logs.push(line), prune: async () => {}, sync: async () => {}});
+  assert.deepEqual(outcomes.map(({published, incomplete, errors}) => [published, incomplete, errors]), [[false, ['msix'], []], [true, undefined, []]]);
+  assert.ok(!done.includes('PATCH romaine-life/at-update'));
+  assert.match(logs.join('\n'), /^romaine-life\/at-update: v1\.2\.3's draft still awaits msix, so it isn't delivered with the batch: the run that completes it publishes and delivers it$/m);
+  // Readiness as finalize reads it: a draft with every part but never made stable failed its run;
+  // one with no plan can't be told complete; a published one is ready as it is.
+  const read = release => draftReadiness({api: 'https://f.example/api/v1/repos/o/a', tag: 'v1.2.3', token: 'write-token', fetch: releasesOf({'o/a': release}).fetch});
+  await assert.rejects(read({body: draftBody('v1.2.3'), prerelease: true}), /never finalized/);
+  await assert.rejects(read({body: 'Built from x.'}), /holds no release plan/);
+  await assert.rejects(read({body: draftBody('v1.2.4')}), /plan is v1\.2\.4's/);
+  assert.deepEqual(await read({draft: false, body: ''}), {ready: true});
+  assert.deepEqual(releaseParts({local: true, external: [{id: 'msix'}]}), ['local', 'msix']);
+  assert.deepEqual(missingParts(draftState(draftBody('v1', {external: ['msix', 'dll'], receipts: ['local', 'dll']}))), ['msix']);
+  assert.equal(draftState('no plan here'), null);
+});
+
+test("a batch delivers what published, says each release's outcome, and fails when any release or PC did", async () => {
+  const saved = process.exitCode, env = {GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', DEFAULT_BRANCH: 'main'};
+  const old = {...process.env};
+  Object.assign(process.env, env);
+  const input = JSON.stringify({version: 1, landing: 'romaine-life/logline#41', releases: three.map(({repository, tag}) => ({repo: repository, tag}))});
+  try {
+    const run = async (outcomes, failures = []) => {
+      const asked = [], logs = [], errors = [];
+      process.exitCode = undefined;
+      const result = await batch({...env, GITHUB_SERVER_URL: 'https://f.example', TOKEN: 'write-token', BATCH: input},
+        {publish: async () => outcomes, deliver: async ({releases}) => { asked.push(...releases); return failures; }, log: line => logs.push(line), error: line => errors.push(line)});
+      return {asked, logs: logs.join('\n'), errors, result, code: process.exitCode};
+    };
+    const outcome = (i, over = {}) => ({repository: three[i].repository, tag: three[i].tag, published: true, errors: [], ...over});
+    const mixed = await run([outcome(0), outcome(1, {published: false, errors: ['publishing v0.9.12: HTTP 500']}), outcome(2, {published: false, incomplete: ['msix']})]);
+    assert.deepEqual(mixed.asked, [three[0]]);
+    assert.equal(mixed.code, 1);
+    assert.match(mixed.logs, /romaine-life\/at-update v1\.2\.3: published and delivered$/m);
+    assert.match(mixed.logs, /romaine-life\/fzt-terminal v0\.9\.12: not published; failed: publishing v0\.9\.12: HTTP 500$/m);
+    assert.match(mixed.logs, /romaine-life\/spirelens v2\.0\.4: not delivered here: its draft awaits msix$/m);
+    // All well: every release to every PC, and the run passes.
+    const well = await run([outcome(0), outcome(1), outcome(2)]);
+    assert.deepEqual([well.asked.length, well.code, well.result.failed], [3, undefined, false]);
+    // A PC that fails fails the run; nothing published asks no PC.
+    const pc = await run([outcome(0)], ['nelsonpc: SSH exit 1']);
+    assert.deepEqual([pc.code, pc.errors], [1, ['nelsonpc: SSH exit 1']]);
+    const none = await run([outcome(0, {published: false, incomplete: ['msix']})]);
+    assert.deepEqual([none.asked, none.code], [[], undefined]);
+    assert.match(none.logs, /No release of the batch published, so no PC is asked/);
+    // The prune after delivery goes on past a repository that fails, and fails the run.
+    process.exitCode = undefined;
+    const pruned = [], quiet = console.log, loud = console.error;
+    console.log = () => {}; console.error = () => {};
+    let failed;
+    try { failed = await pruneBatch({...env, GITHUB_SERVER_URL: 'https://f.example', TOKEN: 'write-token', BATCH: input}, {prune: async ({api}) => { pruned.push(api); if (api.endsWith('fzt-terminal')) throw new Error('HTTP 502'); }}); }
+    finally { console.log = quiet; console.error = loud; }
+    assert.deepEqual([pruned.length, failed, process.exitCode], [3, ['romaine-life/fzt-terminal'], 1]);
+  } finally { process.env = old; process.exitCode = saved; }
 });

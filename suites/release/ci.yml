@@ -411,6 +411,14 @@ jobs:
         COMPLETED_RECEIPT: ${{ inputs.receipt }}
         COMPLETION: ${{ inputs.completion }}
       id: complete
+    # A bump anvil pushed from a landing's plan, whose delivery anvil holds, ends here as a
+    # complete draft: the landing's batch publishes and delivers it with the others (MQ-11,
+    # release/batch.mjs). Any other run publishes and delivers as it always has.
+    - run: node _ci/suites/release/batch.mjs
+      id: batch
+      if: steps.complete.outputs.ready == 'true' && !inputs.release-tag && contains(github.event.head_commit.message, 'Anvil-Prebuilt:')
+      env:
+        TOKEN: ${{ secrets.GITHUB_TOKEN }}
     - run: node _ci/suites/release/protocol.mjs abandon
       if: failure()
       env:
@@ -420,6 +428,7 @@ jobs:
       app: ${{ steps.complete.outputs.app }}
       tag: ${{ steps.complete.outputs.tag }}
       image: ${{ steps.complete.outputs.image }}
+      batch: ${{ steps.batch.outputs.batch }}
     enable-openid-connect: true
   # An app's release (the app topic) goes to the PCs through at-update once it is published,
   # and a PC that fails it fails the run (AHT-183, AHT-231); nothing else waits on them, so
@@ -429,7 +438,7 @@ jobs:
   # name is its own, deliver: only home-sync.yml's job is named pcs (SES-318).
   deliver:
     needs: [scope, finalize, publish]
-    if: needs.finalize.outputs.ready == 'true' && needs.finalize.outputs.app == 'true'
+    if: needs.finalize.outputs.ready == 'true' && needs.finalize.outputs.app == 'true' && needs.finalize.outputs.batch != 'true'
     # The `cluster` runner, on the home network with the PCs. This job reads none of the
     # keys mounted there: its certificate comes from its own identity (enable-openid-connect).
     runs-on: [linux, cluster]
@@ -475,7 +484,7 @@ jobs:
   publish:
     enable-openid-connect: true
     needs: [scope, finalize]
-    if: needs.finalize.outputs.ready == 'true'
+    if: needs.finalize.outputs.ready == 'true' && needs.finalize.outputs.batch != 'true'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
