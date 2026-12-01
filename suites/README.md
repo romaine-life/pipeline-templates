@@ -537,12 +537,11 @@ whole project but its documentation.
 
 `platformio` builds each PlatformIO project, a folder holding a `platformio.ini`, every
 environment it declares, four jobs at a time, on Linux, with the PlatformIO `tools.mjs` pins,
-run by the pinned uv from PyPI through Artifact Keeper. PlatformIO reads its registry through
-Artifact Keeper too (`platformio/registry.py`, which sets the addresses PlatformIO has no setting
-for): the API at `/general/platformio-api/` and each package file at `/general/platformio-dl/`,
-checked against the SHA-256 its record lists. Its core folder (the platforms, toolchains and
-frameworks a project names) is kept in the runner's cache, so each is fetched once per runner.
-It reads each project's folder whole.
+run by the pinned uv from PyPI through Artifact Keeper. PlatformIO's core folder (the
+platforms, toolchains and frameworks a project names) is kept in the runner's cache, so each is
+downloaded once per runner, from PlatformIO's registry: Artifact Keeper's generic cache drops a
+search's query string and the registry refuses its file downloads (FORGEJO-29). It reads each
+project's folder whole.
 
 ## Before a push
 
