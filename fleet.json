@@ -847,11 +847,13 @@
     },
     "romaine-life/kb": {
       "suites": [
+        "cluster-service",
         "go",
         "release"
       ],
       "topics": [
         "app",
+        "cluster-image",
         "go-test-windows",
         "release-go"
       ]
