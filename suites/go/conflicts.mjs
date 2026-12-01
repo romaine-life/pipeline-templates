@@ -1,7 +1,7 @@
 // A pull request whose go.mod or go.sum conflicts with the default branch, merged up to it
 // (PIPT-66, MQ-3). Two branches that each took a newer version of the same module, a PR that
-// needs a module's new release and the take-up that took it too (go/dependencies.yml),
-// change the same go.mod and go.sum lines, so Forgejo can't update the PR and merge-queue
+// needs a module's new release and the bump merge-queue wrote onto the default branch for it
+// (MQ-8), change the same go.mod and go.sum lines, so Forgejo can't update the PR and merge-queue
 // would stop it. merge-queue dispatches this instead (go/dependencies.yml with the PR's
 // number and head): it merges the default branch into the PR's branch, keeps each module
 // at the newer of the two versions, runs go mod tidy, and pushes the merge, a new head

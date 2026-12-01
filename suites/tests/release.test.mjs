@@ -63,10 +63,7 @@ test('source release, publication, pruning, dispatch and successful-input gating
     carriedTopics(({version:1,docs:{release:true}}),'test/source');
     // The repository's own released.yml runs once the release is out.
     fs.mkdirSync('.forgejo/workflows',{recursive:true});fs.writeFileSync('.forgejo/workflows/released.yml','on: workflow_dispatch\n');
-    // A live repository with the go suite whose go.mod requires this one's module gets its
-    // take-up too; an archived one doesn't, and Forgejo's search finds both.
-    const owned=[{full_name:'romaine-life/consumer',owner:{login:'romaine-life'},topics:['ci-go'],default_branch:'master'},
-      {full_name:'romaine-life/retired',owner:{login:'romaine-life'},topics:['ci-go'],default_branch:'main',archived:true}];
+    // A Go module's release dispatches nothing to its users: merge-queue writes their bumps (MQ-8).
     fs.writeFileSync('README.md','# Source\n');
     fs.writeFileSync('go.mod','module github.com/romaine-life/source\n');
     run('git',['init','-b','main']);run('git',['add','.']);
@@ -76,7 +73,7 @@ test('source release, publication, pruning, dispatch and successful-input gating
       VERSION:'v0.1.1',TOKEN:'repo-token',DISPATCH_TOKEN:'dispatch-token',GITHUB_OUTPUT:path.join(dir,'outputs')});
     globalThis.fetch=async (url,options={}) => {
       const u=String(url),method=options.method || 'GET';calls.push([method,u]);
-      assert.equal(options.headers.Authorization,u.includes('/romaine-life/consumer') || u.includes('/repos/search') || u.includes('/push_mirrors') || u.endsWith('/test/source') || u.includes('/test/source/actions/') ? 'token dispatch-token' : 'token repo-token');
+      assert.equal(options.headers.Authorization,u.includes('/push_mirrors') || u.endsWith('/test/source') || u.includes('/test/source/actions/') ? 'token dispatch-token' : 'token repo-token');
       let body={};
       if (u.endsWith('/releases/tags/v0.1.1') && !release) return new Response('{}',{status:404});
       if (u.endsWith('/releases') && method==='POST') release={...JSON.parse(options.body),id:1,assets:[]};
@@ -85,9 +82,7 @@ test('source release, publication, pruning, dispatch and successful-input gating
       if (u.includes('/releases?')) body=[release];
       else if (u.includes('/releases')) body=release;
       else if (u.endsWith('/push_mirrors')) body=mirrors;
-      else if (u.includes('/repos/search?')) body={data:owned};
-      else if (u.endsWith('/romaine-life/consumer') || u.endsWith('/test/source')) body={default_branch:'master'};
-      else if (u.endsWith('/romaine-life/consumer/raw/go.mod?ref=master')) return new Response('module x\n\nrequire github.com/romaine-life/source v0.1.0\n');
+      else if (u.endsWith('/test/source')) body={default_branch:'master'};
       else if (u.endsWith('/dispatches')) {
         assert.deepEqual(JSON.parse(options.body),{ref:'master'});
         return new Response(null,{status:204});
@@ -98,15 +93,15 @@ test('source release, publication, pruning, dispatch and successful-input gating
     assert.ok(fs.statSync('dist/source.zip').size>0);
     await publish();assert.equal(release.draft,false);
     assert.ok(calls.some(([method,url])=>method==='GET' && url.endsWith('/test/source/push_mirrors')) && !calls.some(([,url])=>url.endsWith('/push_mirrors-sync')),'a repository without push mirrors syncs none');
-    assert.equal(calls.filter(([method,url])=>method==='POST' && url.endsWith('/romaine-life/consumer/actions/workflows/go%2Fdependencies.yml/dispatches')).length,1);
+    assert.equal(calls.some(([,url])=>url.includes('/repos/search') || url.includes('go%2Fdependencies.yml')),false,'a module release looks for no users and starts no take-up');
     assert.equal(calls.filter(([method,url])=>method==='POST' && url.endsWith('/test/source/actions/workflows/released.yml/dispatches')).length,1);
-    // A repository with push mirrors syncs them before any take-up, so the GitHub copy the home
-    // Go proxy reads has the tag as early as it can (PIPT-61).
+    // A repository with push mirrors syncs them first, so the GitHub copy the home Go proxy
+    // reads has the tag as early as it can (PIPT-61).
     mirrors=[{remote_name:'github'}];calls.length=0;
     await dispatch();
     const synced=calls.findIndex(([method,url])=>method==='POST' && url.endsWith('/test/source/push_mirrors-sync'));
-    const takeUp=calls.findIndex(([method,url])=>method==='POST' && url.endsWith('/romaine-life/consumer/actions/workflows/go%2Fdependencies.yml/dispatches'));
-    assert.ok(synced>=0 && takeUp>synced,'the mirrors sync before the take-ups');
+    const released=calls.findIndex(([method,url])=>method==='POST' && url.endsWith('/test/source/actions/workflows/released.yml/dispatches'));
+    assert.ok(synced>=0 && released>synced,'the mirrors sync before anything else the release starts');
     await releaseScope('docs');assert.match(fs.readFileSync('outputs','utf8'),/build=false/);
     // A rerun on an image release's own commit delivers it (AVATARS-6).
     fs.writeFileSync('outputs','');await releaseScope('cluster-service');assert.equal(fs.readFileSync('outputs','utf8'),'build=true\n');

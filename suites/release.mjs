@@ -13,7 +13,6 @@ import {clusterImages, imagePins} from './layout.mjs';
 import {zipDirectory} from './release/zip.mjs';
 import {dispatchConsumers, publishPackage} from './packages.mjs';
 import {publishProvider} from './release/tofu-provider.mjs';
-import {dispatchConsumers as dispatchModuleConsumers, ownModule} from './go/modules.mjs';
 const require = createRequire(import.meta.url);
 
 export async function stage({url = api(), tag = process.env.VERSION, sha = process.env.GITHUB_SHA, files, token = process.env.TOKEN}) {
@@ -127,7 +126,7 @@ export async function publish() {
 export async function dispatch() {
   requirePublish();
   // The repository's push mirrors (fzt's GitHub copies) take the release's tag first, before
-  // any take-up: the home Go proxy reads a module's GitHub copy (PIPT-61).
+  // anything takes it up: the home Go proxy reads a module's GitHub copy (PIPT-61).
   if (process.env.DISPATCH_TOKEN) await syncMirrors({token:process.env.DISPATCH_TOKEN});
   // The release's npm package, when its package.json names one, then a take-up to every
   // repository that uses it (packages.mjs).
@@ -135,10 +134,8 @@ export async function dispatch() {
   if (name) await dispatchConsumers(name);
   // The release's OpenTofu provider packages, to Artifact Keeper (release/tofu-provider.mjs).
   if (config().release?.tofuProvider) console.log(`Published ${await publishProvider({repository: currentRepository()})}`);
-  // The release's Go module, when go.mod names one, then a take-up to every repository whose
-  // go.mod requires it (go/modules.mjs).
-  const module = ownModule();
-  if (module) await dispatchModuleConsumers(module);
+  // A Go module's release dispatches nothing: merge-queue writes each user's bump onto its
+  // default branch (MQ-8).
   // The repository's own released.yml, when it has one, runs on its default branch once the
   // release is out (spirelens uploads it to Steam Workshop). The release's own event can't start
   // it: Forgejo starts no workflow for what a job's automatic token does.

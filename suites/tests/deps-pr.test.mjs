@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {proposeDependencies} from '../deps-pr.mjs';
 
-// One take-up run against an open take-up with the same go.mod: reused while it merges,
+// One take-up run against an open take-up with the same package.json: reused while it merges,
 // replaced and closed once Forgejo says it conflicts with main (ROLAT-3).
 async function propose(mergeable) {
   process.env.GITHUB_SERVER_URL = 'https://f';
@@ -14,14 +14,14 @@ async function propose(mergeable) {
   const call = async (url, {method = 'GET'} = {}) => {
     calls.push([method, url]);
     if (url.includes('/pulls?state=open')) return [open, {number: 6, head: {ref: 'feature', sha: 'def'}}];
-    if (url.includes('/contents/go.mod')) return {content: Buffer.from('module x\n').toString('base64')};
+    if (url.includes('/contents/package.json')) return {content: Buffer.from('{"name": "x"}\n').toString('base64')};
     return {};
   };
   const send = async (url, body) => { calls.push(['POST', url, body]); return {number: 7, html_url: 'https://f/o/r/pulls/7'}; };
   const queued = [];
-  const pr = await proposeDependencies({files: ['go.mod'], title: 't', message: 'm', summary: 's', token: 'k'},
+  const pr = await proposeDependencies({files: ['package.json'], title: 't', message: 'm', summary: 's', token: 'k'},
     {call, send, exec: (...args) => calls.push(['exec', ...args]), queue: async n => queued.push(n),
-      read: () => Buffer.from('module x\n'), exists: () => true});
+      read: () => Buffer.from('{"name": "x"}\n'), exists: () => true});
   return {pr, calls, queued};
 }
 

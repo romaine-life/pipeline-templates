@@ -117,8 +117,8 @@ jobs:
       module: ${{ steps.scope.outputs.module }}
       manifest: ${{ steps.scope.outputs.manifest }}
   # A Go library (release-module): the next tag, released with its source, when its code
-  # changed since the last one. Each repository whose go.mod requires it takes the tag up
-  # (go/modules.mjs).
+  # changed since the last one. merge-queue writes the bump onto the default branch of each
+  # repository whose go.mod requires it (MQ-8).
   module:
     needs: scope
     if: github.event_name != 'pull_request' && !inputs.release-tag && needs.scope.outputs.module == 'true' && needs.scope.outputs.build == 'true'

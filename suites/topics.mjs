@@ -23,6 +23,8 @@ export const serviceNames = Object.keys(serviceImages);
 
 // Every topic the suites read: with nas and the applier- topics below, every topic
 // infra-bootstrap's list sets besides `ci-` (tofu/forgejo-repositories.tf).
+// no-take-up is read by the npm take-ups (packages.mjs) and by merge-queue, which writes no Go
+// bump onto its default branch (MQ-8); the suites dispatch no Go take-up of their own.
 export const settingTopics = [
   ...testTools.flatMap(tool => [`${tool}-test-linux`, `${tool}-test-windows`]),
   'go-race', ...lints.map(lint => `rust-${lint}`), 'windows-powershell',

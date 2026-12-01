@@ -6,7 +6,6 @@ import {inputs,relevant} from './input-patterns.mjs';
 import {changedFor} from './comments.mjs';
 import {checkVariants,found,packageCheck} from './fingerprints.mjs';
 import {ownPackage} from './packages.mjs';
-import {ownModule} from './go/modules.mjs';
 import {pinnedSeries} from './release/snapshots.mjs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -117,7 +116,7 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
   output('static-app', Boolean(cfg.web?.staticApp));
   output('has-image', Boolean(cfg.web?.image));
   output('test-history', cfg.web?.history === true);
-  output('has-dispatch', Boolean(suite === 'release' || cfg.release?.dispatch?.length || ownPackage(repository.split('/')[0]) || ownModule()));
+  output('has-dispatch', Boolean(suite === 'release' || cfg.release?.dispatch?.length || ownPackage(repository.split('/')[0])));
   for (const name of ['postgres', 'manticore', 'greenmail']) output(name, cfg.service?.[name] || '');
   return {outputs, variants, touched};
 }

@@ -24,12 +24,12 @@ const mod = (requires, extra = '') => `module github.com/romaine-life/app\n\ngo 
 
 test('a go.mod both sides changed keeps each module at the newer version', () => {
   const base = mod({'github.com/romaine-life/fzt': 'v0.1.4', 'github.com/romaine-life/auth': 'v0.2.0', 'golang.org/x/sys': 'v0.30.0'});
-  // The PR took fzt v0.1.6 and added logline; the take-up took fzt v0.1.5 and auth v0.2.1.
+  // The PR took fzt v0.1.6 and added logline; main's bump took fzt v0.1.5 and auth v0.2.1.
   const ours = mod({'github.com/romaine-life/fzt': 'v0.1.6', 'github.com/romaine-life/auth': 'v0.2.0', 'github.com/romaine-life/logline': 'v0.1.0', 'golang.org/x/sys': 'v0.30.0'});
   const theirs = mod({'github.com/romaine-life/fzt': 'v0.1.5', 'github.com/romaine-life/auth': 'v0.2.1', 'golang.org/x/sys': 'v0.30.0'});
   assert.deepEqual(settleGoMod(base, ours, theirs).edits,
     ['-require=github.com/romaine-life/fzt@v0.1.6', '-require=github.com/romaine-life/logline@v0.1.0']);
-  // The take-up got further than the PR: main's version stands.
+  // The bump got further than the PR: main's version stands.
   const ahead = mod({'github.com/romaine-life/fzt': 'v0.1.7', 'github.com/romaine-life/auth': 'v0.2.0', 'golang.org/x/sys': 'v0.30.0'});
   assert.deepEqual(settleGoMod(base, ours, ahead).edits, ['-require=github.com/romaine-life/logline@v0.1.0']);
 });
@@ -56,7 +56,7 @@ test('go.sum keeps both sides once each', () => {
   assert.equal(unionGoSum('b h1:2\na h1:1\n', 'a h1:1\nc h1:3\n'), 'a h1:1\nb h1:2\nc h1:3\n');
 });
 
-// A repository whose PR and default branch each took a different fzt, as the take-up and a
+// A repository whose PR and default branch each took a different fzt, as merge-queue's bump and a
 // PR needing a new release do, merged up with real git and a stand-in for go.
 function repository() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-up-'));
@@ -103,11 +103,11 @@ test('a PR that took a newer module than the default branch is merged up and pus
     commit({'go.mod': mod({'github.com/romaine-life/fzt': 'v0.1.6'}), 'go.sum': sum('v0.1.6'), 'main.go': 'package main\n\nfunc main() {}\n'}, 'needs fzt v0.1.6');
     git(work, 'push', 'origin', 'HEAD:refs/heads/feature');
     const head = git(work, 'rev-parse', 'HEAD');
-    git(work, 'checkout', '-b', 'take-up', 'origin/main');
-    commit({'go.mod': mod({'github.com/romaine-life/fzt': 'v0.1.5'}), 'go.sum': sum('v0.1.5')}, 'Take Go dependencies');
+    git(work, 'checkout', '-b', 'bump', 'origin/main');
+    commit({'go.mod': mod({'github.com/romaine-life/fzt': 'v0.1.5'}), 'go.sum': sum('v0.1.5')}, 'Bump fzt');
     git(work, 'push', 'origin', 'HEAD:refs/heads/main');
     git(work, 'checkout', 'main');
-    git(work, 'reset', '--hard', 'take-up');
+    git(work, 'reset', '--hard', 'bump');
     const {outcome, statuses, goCalls} = await runMergeUp(work, 7, head);
     assert.equal(outcome, 'merged');
     assert.deepEqual(statuses, []);

@@ -78,7 +78,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 | `web-static` | The web app deploys to its Static Web App |
 | `web-history` | The tests compare with the base branch, so the test job gets full history (`origin/<base>`) |
 | `release-source` | A documentation repository cuts a source release |
-| `release-module` | A Go library, a data repository its services load (avatar-pack), or this repository's package of the suites ([The package](#the-package)): a merge that changes the code takes the next tag and publishes it with its source, building nothing; each live repository with the go suite (`ci-go`) whose `go.mod` requires it gets a take-up (`go/dependencies.yml`), unless it is `no-take-up` |
+| `release-module` | A Go library, a data repository its services load (avatar-pack), or this repository's package of the suites ([The package](#the-package)): a merge that changes the code takes the next tag and publishes it with its source, building nothing; merge-queue then writes the bump onto the default branch of each repository whose `go.mod` requires it (MQ-8), unless it is `no-take-up` |
 | `release-go`, `release-rust`, `release-npm`, `release-python`, `release-dotnet`, `release-cmake`, `release-powershell`, `release-android` | The toolchains a release builds ([An Android app](#an-android-app) for `android`) |
 | `rust-build-windows-amd64`, `rust-build-windows-arm64`, `rust-build-linux-amd64`, `rust-build-linux-arm64`, `rust-build-gba` | The Rust release targets (`gba` is a Game Boy Advance ROM); with none, Linux x86_64 |
 | `version-from-manifest` | The version series comes from the root manifest's version, or a fork's `VERSION` file; for a release that builds nothing, from its pinned download's ([What a release downloads](#what-a-release-downloads)) |
@@ -86,7 +86,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 | `app` | The release is one app's: once published, at-update installs it on every home PC (the suite's [`deliver` job](../README.md#app-delivery), AHT-231) |
 | `release-external` | The repository's own `.forgejo/workflows/build.yml` builds a release part: the release dispatches it with the tag it reserved, and publishes the files that build uploads (`release/complete-external.mjs`). On a pull request that changes what the release reads, it builds the part too, stamped with the tag its merge would take, and keeps the files ([below](#a-release-external-part-on-a-pull-request)), which the merge publishes instead of dispatching it |
 | `release-tofu-provider` | The repository, `terraform-provider-<type>`, is an OpenTofu provider: its release publishes it to Artifact Keeper ([OpenTofu providers](#opentofu-providers-on-artifact-keeper)), and its Go tests run with OpenTofu on PATH, `TF_ACC=1` and `TF_ACC_TERRAFORM_PATH` naming tofu, so its tests drive it through tofu |
-| `no-take-up` | No take-up is dispatched to the repository when a module or package it requires releases (`go/dependencies.yml`, `release/dependencies.yml`, `web-app/dependencies.yml`); its requirements move only by hand. No repository has it now; at-home-tools had it while it was taken apart (AHT-231, AGT-85), since each take-up cost a full CI run and release for programs that were leaving it |
+| `no-take-up` | No take-up reaches the repository when a module or package it requires releases: merge-queue writes it no Go bump, and no npm take-up (`release/dependencies.yml`, `web-app/dependencies.yml`) is dispatched to it; its requirements move only by hand. No repository has it now; at-home-tools had it while it was taken apart (AHT-231, AGT-85), since each take-up cost a full CI run and release for programs that were leaving it |
 
 ### What the repository's name and files decide
 
@@ -189,11 +189,11 @@ own business; the check is about the stamp landing.
 
 ## A Go PR whose go.mod conflicts with its base
 
-A PR that takes a module's new release itself and the take-up that took it too change the same
-`go.mod` and `go.sum` lines, so once one lands the other conflicts and Forgejo can't update it
-(PIPT-66). merge-queue then dispatches `go/dependencies.yml` on the default branch with the
-PR's number and the head it judged (`pr`, `head`), and the job merges up instead of taking up
-(`go/conflicts.mjs`): it merges the default branch into the PR's branch, keeps each module at
+A PR that takes a module's new release itself and the bump merge-queue wrote onto the default
+branch for it change the same `go.mod` and `go.sum` lines, so once one lands the other conflicts
+and Forgejo can't update it (PIPT-66). merge-queue then dispatches `go/dependencies.yml` on the
+default branch with the PR's number and the head it judged (`pr`, `head`), the only thing that
+workflow does (`go/conflicts.mjs`): it merges the default branch into the PR's branch, keeps each module at
 the newer of the two versions, keeps what only the PR added or dropped, takes the newer `go`
 and `toolchain`, unions `go.sum`, runs `go mod tidy`, and pushes the merge, a new head
 merge-queue carries on with. It runs on the default branch because `ci-repo-write`, the write
@@ -207,7 +207,7 @@ moved or closed meanwhile is left to its own events.
 A repository that releases and builds an image (its `cluster-image` or `web-image` topic)
 releases them together under one version. A CMake, .NET or Python release builds on Windows
 when that toolchain's tests run on Windows alone, else on Linux, and a release syncs the
-repository's Forgejo push mirrors, when it has any, before it dispatches any take-up (a sync
+repository's Forgejo push mirrors, when it has any, before it dispatches anything (a sync
 that fails, as one racing Forgejo's own push of the tag does, is tried twice more 10 seconds
 apart, then fails the release). Once a release is published, the
 repository's own `.forgejo/workflows/released.yml`, when it has one, runs on its default
@@ -257,8 +257,8 @@ which only the merge makes, so it is built on the merge (landing-page, tuimail).
 An image's `docker build` gets our Go modules (`forgejo.romaine.life/romaine-life/*`, and `github.com/romaine-life/*` for those named before AGT-85) from Forgejo
 through git, as every suite Go step does (`go/environment.mjs`), never through the home Go
 proxy: a module's new tag is on Forgejo at once, while the proxy (Artifact Keeper, whose
-source is proxy.golang.org reading the module's GitHub push mirror) has it only later, so a
-take-up's image check would otherwise fail (PIPT-61). When the build's `go.mod` requires one,
+source is proxy.golang.org reading the module's GitHub push mirror) has it only later, so the
+image check of a bump to it would otherwise fail (PIPT-61). When the build's `go.mod` requires one,
 `image.mjs` passes `GOPRIVATE` and `GONOSUMDB` as build arguments, and the git settings that
 fetch them from Forgejo, signed in with the job's short-lived `ci-repo-read` token (`actions/forgejo-token`), as the BuildKit
 secret `go-private-git`, a git config file that is never an argument or in a layer. The

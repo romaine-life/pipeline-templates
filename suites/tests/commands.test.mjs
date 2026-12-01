@@ -413,22 +413,11 @@ test('a js/wasm release target is vetted as js/wasm and ships its wasm_exec.js',
   assert.deepEqual(shipped,['fzt.wasm','wasm_exec.js']);
   fs.rmSync(goroot,{recursive:true,force:true});
 });
-test('Go dependency dispatch takes every romaine-life module go.mod requires, and opens and queues one PR', () => {
-  const {result,trace} = probe('go/dependencies.mjs',[],{PROBE_DIFF:'go.mod'},{},{'go.mod':goMod});
-  assert.equal(result.status,0,result.stderr);
-  assert.deepEqual(trace.find(t=>t.command==='go' && t.args[0]==='get').args,['get','-p','4','github.com/romaine-life/auth@latest','github.com/romaine-life/fzt@latest','github.com/romaine-life/fzt-terminal@latest']);
-  assert.equal(trace.some(t=>t.url?.endsWith('/issues/7/labels')),true);
-  const none=probe('go/dependencies.mjs',[],{PROBE_DIFF:'go.mod'},{},{'go.mod':'module github.com/romaine-life/fzt\n\nrequire github.com/gdamore/tcell/v2 v2.7.0\n'});
-  assert.equal(none.result.status,0,none.result.stderr);
-  assert.equal(none.trace.some(t=>t.command==='go'),false);
-  const same=probe('go/dependencies.mjs',[],{PROBE_DIFF:'go.mod',PROBE_OPEN:'identical'},{},{'go.mod':goMod});
-  assert.equal(same.result.status,0,same.result.stderr);
-  assert.equal(same.trace.some(t=>t.method==='POST' && t.url?.endsWith('/pulls')),false);
-  assert.ok(same.trace.some(t=>t.url?.endsWith('/issues/6/labels')));
-  const newer=probe('go/dependencies.mjs',[],{PROBE_DIFF:'go.mod',PROBE_OPEN:'superseded'},{},{'go.mod':goMod});
-  assert.equal(newer.result.status,0,newer.result.stderr);
-  assert.equal(newer.trace.some(t=>t.method==='PATCH' && t.url.endsWith('/pulls/6')),true);
-  assert.equal(newer.trace.some(t=>t.method==='DELETE' && t.url.endsWith('/branches/deps%2F0')),true);
+test('Go dependencies only merge up a PR merge-queue names: dispatched without one, the run refuses and touches nothing', () => {
+  const {result,trace} = probe('go/dependencies.mjs',[],{},{},{'go.mod':goMod});
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/only merges up a PR merge-queue names/);
+  assert.equal(trace.some(t=>t.command==='go' || t.command==='git' || t.url),false);
 });
 test('web publication logs into ACR, and its pin PR moves the file that pins the image', () => {
   const cfg={suites:['web-app'],web:{image:true}},files={'k8s/values.yaml':`image: romainecr.azurecr.io/probe:v0.1.0@sha256:${'a'.repeat(64)}\n`,'.ci-image-pin':`romainecr.azurecr.io/probe:v0.1.1@sha256:${'b'.repeat(64)}`};
@@ -450,7 +439,7 @@ test('manifest script executes every renderer, strict schemas and digest check',
 
 test('bot PRs are queued for merge-queue by their queue label',()=>{
   const cfg={suites:['cluster-service']},tracked={PROBE_TRACKED:'k8s/deployment.yaml'};
-  for(const [script,args,settings,extra,files] of [['cluster-service/image.mjs',['publish'],cfg,tracked],['cluster-service/pin.mjs',[],cfg,tracked],['go/dependencies.mjs',[],{},{PROBE_DIFF:'go.mod'},{'go.mod':goMod}]]) {
+  for(const [script,args,settings,extra,files] of [['cluster-service/image.mjs',['publish'],cfg,tracked],['cluster-service/pin.mjs',[],cfg,tracked]]) {
     const result=probe(script,args,extra,settings,files);assert.equal(result.result.status,0,result.result.stderr);
     assert.equal(result.trace.some(t=>t.url?.endsWith('/merge')),false);
     if(!script.endsWith('/image.mjs'))assert.equal(result.trace.some(t=>t.url?.endsWith('/issues/7/labels') && t.method==='POST'),true);

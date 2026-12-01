@@ -1,8 +1,8 @@
 name: Suite Go dependencies
 'on':
-  # A take-up, dispatched with no inputs when a module it requires releases (go/modules.mjs),
-  # or a merge-up of a PR whose go.mod or go.sum conflicts with the default branch, which
+  # A merge-up of a PR whose go.mod or go.sum conflicts with the default branch, which
   # merge-queue dispatches with the PR and the head it judged (go/conflicts.mjs, PIPT-66).
+  # Nothing else: a module's users take its releases from merge-queue's bumps (MQ-8).
   workflow_dispatch:
     inputs:
       pr:
