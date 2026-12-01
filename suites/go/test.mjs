@@ -1,7 +1,7 @@
 import {capture, run} from '../lib.mjs';
 import {config} from '../config.mjs';
 import {goReleaserBuilds, goReleaserConfig, unreleasedCommands, unstampedBuilds} from './goreleaser.mjs';
-import {goEnvironment} from './environment.mjs';
+import {goEnvironment, tofuAcceptance} from './environment.mjs';
 goEnvironment();
 const builds = goReleaserBuilds();
 // A program added under cmd/ without its build fails the release (build.mjs); checking here
@@ -18,16 +18,8 @@ if (builds.length) {
 const wasm = builds.some(b => b.targets.some(t => t.goos === 'js'));
 const native = capture('go', ['list', './...']) !== '';
 if (!native && !wasm) throw new Error('no Go packages build here, and no js/wasm release target names where they do');
-// An OpenTofu provider's tests drive it through tofu, which TF_ACC turns on: the job puts tofu
-// on PATH (pull-request check, the PC's own), and terraform-plugin-testing runs the binary
-// TF_ACC_TERRAFORM_PATH names rather than looking for terraform.
-if (config().release?.tofuProvider) {
-  process.env.TF_ACC = '1';
-  if (!process.env.TF_ACC_TERRAFORM_PATH) {
-    try { process.env.TF_ACC_TERRAFORM_PATH = capture(process.platform === 'win32' ? 'where.exe' : 'which', ['tofu']).split(/\r?\n/)[0]; }
-    catch { throw new Error("an OpenTofu provider's tests need tofu on PATH (install OpenTofu, or name its binary in TF_ACC_TERRAFORM_PATH)"); }
-  }
-}
+// An OpenTofu provider's tests run through tofu (environment.mjs, tofuAcceptance).
+if (config().release?.tofuProvider) tofuAcceptance();
 if (native) {
   run('go', ['vet', '-p', '4', './...']);
   run('go', ['test', '-p', '4', './...']);

@@ -185,7 +185,8 @@ test('a started run reads pipeline-templates at one commit throughout',()=>{
           assert.ok(!String(step.uses ?? '').startsWith('romaine-life/pipeline-templates/'),`${where} ${name}: ${step.uses}`);
           if(step.with?.repository!=='romaine-life/pipeline-templates')continue;
           if(index===0)assert.equal(step.with.ref,"${{ vars.CI_SUITES_REF || 'main' }}",`${where} ${name}`);
-          else assert.equal(step.with.ref,'${{ needs.scope.outputs.suite-sha }}',`${where} ${name}`);
+          // The first job (scope; go/group.yml's plan) names the commit every later job reads.
+          else assert.equal(step.with.ref,`\${{ needs.${jobs[0][0]}.outputs.suite-sha }}`,`${where} ${name}`);
         }
       }
     }

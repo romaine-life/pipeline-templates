@@ -25,6 +25,14 @@ export function testPlatforms(suite,cfg,needed) {
   const services=['go','rust'].includes(suite) && Object.keys(cfg.service || {}).length>0;
   return {platforms,run:Object.fromEntries(platforms.map(platform=>[platform,!(services && platform==='ubuntu-latest') && needed(platform)]))};
 }
+// Which of a suite's test jobs run, needed(variant) saying whether each would: check-test-<platform>
+// on each platform its topics name, and with service- topics check-services, on Linux with the
+// services started, which takes check-test-linux's place (go and rust). The go group job
+// (go/group.mjs) tests each member where these say its own pull request would.
+export function testJobs(suite,cfg,needed) {
+  const {platforms,run}=testPlatforms(suite,cfg,needed);
+  return {platforms,linux:run['ubuntu-latest']===true,windows:run['windows-latest']===true,services:Object.keys(cfg.service || {}).length>0 && needed('services')};
+}
 export async function scope(suite) {
   const cfg = config();
   const files = process.env.GITHUB_EVENT_NAME === 'pull_request' || !process.env.GITHUB_EVENT_NAME ? changed() : [];
@@ -70,11 +78,11 @@ export async function scope(suite) {
     output('apply', process.env.GITHUB_EVENT_NAME !== 'pull_request' && (pushed === null || relevant(pushed, 'tofu.plan')));
   }
   output('has-services', Object.keys(cfg.service || {}).length > 0);
-  const platforms=testPlatforms(suite,cfg,platform=>relevant(of(testInputs),testInputs,testFound) && needed(`${suite}.test`,platform));
-  output('platforms',JSON.stringify(platforms.platforms));
-  output('test-linux',platforms.run['ubuntu-latest']===true);
-  output('test-windows',platforms.run['windows-latest']===true);
-  output('service-test',Object.keys(cfg.service || {}).length>0 && relevant(of(testInputs),testInputs,testFound) && needed(`${suite}.test`,'services'));
+  const tests=testJobs(suite,cfg,variant=>relevant(of(testInputs),testInputs,testFound) && needed(`${suite}.test`,variant));
+  output('platforms',JSON.stringify(tests.platforms));
+  output('test-linux',tests.linux);
+  output('test-windows',tests.windows);
+  output('service-test',tests.services);
   output('parse-legacy',suite==='powershell' && cfg.powershell?.windowsPowerShell===true && relevant(of('powershell.parse'),'powershell.parse') && needed('powershell.parse','windows-legacy'));
   output('fingerprints',JSON.stringify(reuse?.checks || {}));
   output('suite-sha',reuse?.suiteSHA || capture('git',['-C',path.dirname(fileURLToPath(import.meta.url)),'rev-parse','HEAD']));

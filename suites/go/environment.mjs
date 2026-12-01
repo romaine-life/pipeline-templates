@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {capture} from '../lib.mjs';
 // Our Go modules' prefixes. A module is named for where it lives, forgejo.romaine.life/romaine-life/
 // (AGT-85); github.com/romaine-life/ is the older name, after the GitHub push mirrors, which the
 // modules named before it keep. Both come from Forgejo.
@@ -29,10 +30,21 @@ export function gitConfigFile(git) {
     return `[${section} "${quote(sub)}"]\n\t${name} = "${quote(value)}"\n`;
   }).join('');
 }
-export function goEnvironment() {
-  const settings = goPrivate(fs.readFileSync('go.mod', 'utf8'), process.env.PRIVATE_GO_TOKEN);
+// goMod: the go.mod text whose requirements decide it, the checkout's own unless given (a group
+// job passes every workspace module's, go/group.mjs).
+export function goEnvironment(goMod = fs.readFileSync('go.mod', 'utf8')) {
+  const settings = goPrivate(goMod, process.env.PRIVATE_GO_TOKEN);
   if (!settings) return;
   const env = {...settings.env, GIT_CONFIG_COUNT: String(settings.git.length)};
   settings.git.forEach(([key, value], i) => Object.assign(env, {[`GIT_CONFIG_KEY_${i}`]: key, [`GIT_CONFIG_VALUE_${i}`]: value}));
   Object.assign(process.env, env);
+}
+// An OpenTofu provider's tests drive it through tofu, which TF_ACC turns on: the job puts tofu
+// on PATH (pull-request check, the PC's own), and terraform-plugin-testing runs the binary
+// TF_ACC_TERRAFORM_PATH names rather than looking for terraform.
+export function tofuAcceptance() {
+  process.env.TF_ACC = '1';
+  if (process.env.TF_ACC_TERRAFORM_PATH) return;
+  try { process.env.TF_ACC_TERRAFORM_PATH = capture(process.platform === 'win32' ? 'where.exe' : 'which', ['tofu']).split(/\r?\n/)[0]; }
+  catch { throw new Error("an OpenTofu provider's tests need tofu on PATH (install OpenTofu, or name its binary in TF_ACC_TERRAFORM_PATH)"); }
 }

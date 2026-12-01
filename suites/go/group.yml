@@ -1,0 +1,144 @@
+name: Suite go group
+# A Go library's change tested with everything downstream of it before it lands (MQ-5, RLMQ-6):
+# anvil (merge-queue) dispatches this on the library pull request's head branch with the group it
+# read from the module graph, and gates landing on the test jobs (go/group.mjs).
+'on':
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: The library pull request's number
+        type: string
+        required: true
+      group:
+        description: 'The group as JSON: {"version":1,"repo","sha","libraries":[{"module","dir"}],"members":[{"repo","sha","topics","modules":[{"path","dir"}]}]}'
+        type: string
+        required: true
+# A newer dispatch for the same pull request replaces the run still going.
+concurrency:
+  group: suite-go-group-${{ github.repository }}-${{ inputs.pr }}
+  cancel-in-progress: true
+env:
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+  GOMAXPROCS: '4'
+  CARGO_BUILD_JOBS: '4'
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    steps:
+    # The library's checkout, which the suite scripts' setup reads (packages.mjs sign-in).
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ vars.CI_SUITES_REF || 'main' }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+    - run: node _ci/suites/go/group.mjs plan
+      id: plan
+      env:
+        GROUP: ${{ inputs.group }}
+        PR: ${{ inputs.pr }}
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      suite-sha: ${{ steps.plan.outputs.suite-sha }}
+      test-linux: ${{ steps.plan.outputs.test-linux }}
+      test-windows: ${{ steps.plan.outputs.test-windows }}
+      tofu-linux: ${{ steps.plan.outputs.tofu-linux }}
+      tofu-windows: ${{ steps.plan.outputs.tofu-windows }}
+      services: ${{ steps.plan.outputs.services }}
+      tofu: ${{ steps.plan.outputs.tofu }}
+  test-linux:
+    enable-openid-connect: true
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.plan.outputs.sha }}
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ needs.plan.outputs.suite-sha }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+    - uses: ./_ci/actions/home-cache
+    - id: forgejo-clone
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/go/group.mjs prepare linux
+      env:
+        GROUP: ${{ inputs.group }}
+        TOKEN: ${{ steps.forgejo-clone.outputs.token }}
+    - uses: ./_ci/actions/setup-go
+      with:
+        go-version-file: _group/go.work
+    - uses: ./_ci/actions/setup-opentofu
+      if: needs.plan.outputs.tofu-linux == 'true'
+      with:
+        tofu-version: ${{ needs.plan.outputs.tofu }}
+    - run: node _ci/suites/go/group.mjs services
+      if: needs.plan.outputs.services == 'true'
+      env:
+        GROUP: ${{ inputs.group }}
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/go/group.mjs test linux
+      env:
+        GROUP: ${{ inputs.group }}
+        PRIVATE_GO_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+    - name: Remove job services
+      if: always()
+      run: node _ci/suites/services.mjs stop
+    needs: plan
+    if: needs.plan.outputs.test-linux == 'true'
+  test-windows:
+    enable-openid-connect: true
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.plan.outputs.sha }}
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ needs.plan.outputs.suite-sha }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+    - uses: ./_ci/actions/home-cache
+    - id: forgejo-clone
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/go/group.mjs prepare windows
+      env:
+        GROUP: ${{ inputs.group }}
+        TOKEN: ${{ steps.forgejo-clone.outputs.token }}
+    - uses: ./_ci/actions/setup-go
+      with:
+        go-version-file: _group/go.work
+    - uses: ./_ci/actions/setup-opentofu
+      if: needs.plan.outputs.tofu-windows == 'true'
+      with:
+        tofu-version: ${{ needs.plan.outputs.tofu }}
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/go/group.mjs test windows
+      env:
+        GROUP: ${{ inputs.group }}
+        PRIVATE_GO_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+    needs: plan
+    if: needs.plan.outputs.test-windows == 'true'
+    defaults:
+      run:
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
