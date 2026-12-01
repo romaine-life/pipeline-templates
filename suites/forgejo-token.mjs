@@ -18,12 +18,14 @@ export const audiences = {
   'romaine-life/pipeline-templates': 'u:1:ea00c132-73be-459f-ab1f-f0c02dba494d',
 };
 
-// The audience for an access level in a repository: a repository with its own write
-// integration uses it.
-export function audience(access, repository = process.env.GITHUB_REPOSITORY) {
+// The audience for an access level in a repository. Write is the suites' integration, which
+// admits every repository's suite workflows; a repository's own workflow (own) uses the
+// repository's own integration when it has one, which admits only its own workflows: a suite
+// run in that repository (pipeline-templates' release, MQ-9) is refused there.
+export function audience(access, repository = process.env.GITHUB_REPOSITORY, own = false) {
   if (access === 'read') return audiences.read;
   if (access !== 'write') throw new Error(`access is read or write, not ${access}`);
-  return audiences[repository] ?? audiences.write;
+  return (own && audiences[repository]) || audiences.write;
 }
 
 // The job's own token for an audience.
@@ -36,10 +38,10 @@ export async function jobToken(aud, env = process.env) {
 }
 
 // The action: the token as the step's output `token`, masked in the log.
-export async function main(access, env = process.env) {
-  const token = await jobToken(audience(access, env.GITHUB_REPOSITORY), env);
+export async function main(access, own = 'false', env = process.env) {
+  const token = await jobToken(audience(access, env.GITHUB_REPOSITORY, own === 'true'), env);
   console.log(`::add-mask::${token}`);
   fs.appendFileSync(env.GITHUB_OUTPUT, `token=${token}\n`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv[2]);
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv[2], process.argv[3]);

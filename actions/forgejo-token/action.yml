@@ -2,8 +2,11 @@ name: Forgejo token
 description: A short-lived Forgejo token for repositories from the job's own identity (suites/forgejo-token.mjs), as the output token. The job sets enable-openid-connect true; make it in the step before the one that uses it, since it lasts an hour.
 inputs:
   access:
-    description: read (read:repository) or write (the repository's write integration).
+    description: read (read:repository) or write (the suites' write integration, or with own the repository's own).
     default: read
+  own:
+    description: true in a repository's own workflow (.forgejo/workflows), which takes write from the repository's own integration when it has one; a suite workflow takes the suites' (MQ-9).
+    default: 'false'
 outputs:
   token:
     description: The token.
@@ -16,12 +19,14 @@ runs:
       shell: bash
       env:
         ACCESS: ${{ inputs.access }}
+        OWN: ${{ inputs.own }}
         SCRIPT: ${{ github.action_path }}/../../suites/forgejo-token.mjs
-      run: node "$SCRIPT" "$ACCESS"
+      run: node "$SCRIPT" "$ACCESS" "$OWN"
     - id: windows
       if: runner.os == 'Windows'
       shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
       env:
         ACCESS: ${{ inputs.access }}
+        OWN: ${{ inputs.own }}
         SCRIPT: ${{ github.action_path }}/../../suites/forgejo-token.mjs
-      run: node $env:SCRIPT $env:ACCESS
+      run: node $env:SCRIPT $env:ACCESS $env:OWN

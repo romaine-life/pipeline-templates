@@ -43,6 +43,7 @@ jobs:
         uses: ./actions/forgejo-token
         with:
           access: write
+          own: 'true'
       - name: Show what it would do
         if: steps.scope.outputs.run == 'true' && github.event_name == 'pull_request'
         env:
@@ -53,6 +54,7 @@ jobs:
         uses: ./actions/forgejo-token
         with:
           access: write
+          own: 'true'
       - name: Keep the repositories in step
         if: steps.scope.outputs.run == 'true' && github.event_name != 'pull_request'
         env:
