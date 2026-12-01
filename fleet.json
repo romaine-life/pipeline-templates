@@ -326,8 +326,7 @@
     },
     "romaine-life/agalmata": {
       "suites": [
-        "docs",
-        "godot"
+        "docs"
       ]
     },
     "romaine-life/agent-guidance": {
@@ -904,8 +903,7 @@
     },
     "romaine-life/macrocraft": {
       "suites": [
-        "docs",
-        "godot"
+        "docs"
       ]
     },
     "romaine-life/magnet-open": {
@@ -1306,7 +1304,6 @@
     "romaine-life/string-box": {
       "suites": [
         "docs",
-        "platformio",
         "python"
       ],
       "topics": [
