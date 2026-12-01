@@ -68,7 +68,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 | `go-race` | Every package's tests run again under the race detector, in the Linux test job |
 | `rust-typos`, `rust-machete`, `rust-audit` | Rust lints; `audit` checks RustSec's advisories, read fresh through Artifact Keeper, when `Cargo.lock` changes |
 | `windows-powershell` | The PowerShell parse check runs in Windows PowerShell too |
-| `service-postgres`, `service-manticore`, `service-greenmail` | The tests' services, each the one image every repository's tests use (`suites/conventions.mjs`). GreenMail has two accounts, `alice@example.com` and `bob@example.com`, password `secret`, each signing in with its whole address. The tests get `DATABASE_URL`, `MANTICORE_URL`, or GreenMail's `SMTP_HOST`, `IMAP_HOST` and `POP3_HOST` (one address) with `SMTP_PORT`, `IMAP_PORT`, `POP3_PORT` and, over TLS, `SMTPS_PORT`, `IMAPS_PORT`, `POP3S_PORT`, and `GREENMAIL_CERT`: a file holding the certificate GreenMail presents |
+| `service-postgres`, `service-manticore`, `service-greenmail`, `service-forgejo` | The tests' services, each the one image every repository's tests use (`suites/conventions.mjs`). GreenMail has two accounts, `alice@example.com` and `bob@example.com`, password `secret`, each signing in with its whole address. The tests get `DATABASE_URL`, `MANTICORE_URL`, or GreenMail's `SMTP_HOST`, `IMAP_HOST` and `POP3_HOST` (one address) with `SMTP_PORT`, `IMAP_PORT`, `POP3_PORT` and, over TLS, `SMTPS_PORT`, `IMAPS_PORT`, `POP3S_PORT`, and `GREENMAIL_CERT`: a file holding the certificate GreenMail presents. Forgejo, on SQLite, has a site administrator, `tfadmin`, whose password and token it makes for the run: the tests get `FORGEJO_HOST` (its address, which is also its `ROOT_URL`), `FORGEJO_USERNAME`, `FORGEJO_PASSWORD` and `FORGEJO_API_TOKEN` |
 | `cluster-image` | A cluster service builds and smoke-tests its own image; without it the service renders and pins what upstream publishes |
 | `web-image` | The web app builds its image |
 | `web-static` | The web app deploys to its Static Web App |
@@ -81,7 +81,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 | `version-four-part` | Versions take a fourth part, `.0` |
 | `app` | The release is one app's: once published, at-update installs it on every home PC (the suite's [`deliver` job](../README.md#app-delivery), AHT-231) |
 | `release-external` | The repository's own `.forgejo/workflows/build.yml` builds a release part: the release dispatches it with the tag it reserved, and publishes the files that build uploads (`release/complete-external.mjs`). On a pull request that changes what the release reads, it builds the part too, stamped with the tag its merge would take, and keeps the files ([below](#a-release-external-part-on-a-pull-request)), which the merge publishes instead of dispatching it |
-| `release-tofu-provider` | The repository, `terraform-provider-<type>`, is an OpenTofu provider: its release publishes it to Artifact Keeper ([OpenTofu providers](#opentofu-providers-on-artifact-keeper)) |
+| `release-tofu-provider` | The repository, `terraform-provider-<type>`, is an OpenTofu provider: its release publishes it to Artifact Keeper ([OpenTofu providers](#opentofu-providers-on-artifact-keeper)), and its Go tests run with OpenTofu on PATH, `TF_ACC=1` and `TF_ACC_TERRAFORM_PATH` naming tofu, so its tests drive it through tofu |
 | `no-take-up` | No take-up is dispatched to the repository when a module or package it requires releases (`go/dependencies.yml`, `release/dependencies.yml`, `web-app/dependencies.yml`); its requirements move only by hand. No repository has it now; at-home-tools had it while it was taken apart (AHT-231, AGT-85), since each take-up cost a full CI run and release for programs that were leaving it |
 
 ### What the repository's name and files decide
@@ -168,7 +168,7 @@ first line, the upstream release it is built on, so it numbers on that version (
 forks has it (PIPT-7). Some are the same everywhere: OpenTofu 1.11.0,
 with each repository's state at `<repo>.tfstate` in the `nelsontofu` account's `tfstate`
 container, `README.md` the one document the docs suite requires, and each test service's
-image (Postgres 18.6, Manticore 29.9.0, GreenMail 2.1.3). And a Go release builds what its `.goreleaser.yaml` lists, through `goreleaser build` (the
+image (Postgres 18.6, Manticore 29.9.0, GreenMail 2.1.3, and Forgejo 17.0.1, our server's version). And a Go release builds what its `.goreleaser.yaml` lists, through `goreleaser build` (the
 suite keeps versions, upload and home-sync): one Linux job builds the programs, the Windows
 runner the `c-shared` DLLs, and each file GoReleaser builds publishes under the name its
 `binary` gives it. Every program under `cmd/` must be one of its builds, every program and

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import {startServices,stopServices,stateFile,ownerLabel,watchHealth} from '../services.mjs';
+import {startServices,stopServices,stateFile,ownerLabel,watchHealth,forgejoScript} from '../services.mjs';
 
 test('service ownership survives partial startup and cleanup failure without publishing ports',async()=>{
   const cwd=process.cwd(),oldEnv={...process.env},dir=fs.mkdtempSync(path.join(os.tmpdir(),'services-'));
@@ -94,6 +94,31 @@ test('GreenMail starts with its two accounts and hands the tests its TLS ports a
     assert.equal(fs.existsSync(env.GREENMAIL_CERT),false);
     let port=0;
     await assert.rejects(startServices({greenmail:`example/greenmail@sha256:${'b'.repeat(64)}`},{...deps,certificate:async()=>`PEM ${port++}\n`}),/different certificates/);
+    stopServices({read:()=>'',execute:()=>{}});
+  } finally {process.chdir(cwd);process.env=oldEnv;fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('Forgejo starts as its script, makes its administrator, and hands the tests its address, password and token',async()=>{
+  const cwd=process.cwd(),oldEnv={...process.env},dir=fs.mkdtempSync(path.join(os.tmpdir(),'services-'));
+  try {
+    process.chdir(dir);delete process.env.CI_SERVICE_STATE;delete process.env.GITHUB_ENV;
+    let run,onEvent,asked;
+    const deps={
+      subscribe:async(filters,observe)=>{onEvent=observe;return {close(){}};},
+      read:(cmd,args)=>{const state=JSON.parse(fs.readFileSync(stateFile(),'utf8'));return args[0]==='inspect' ? JSON.stringify([{NetworkSettings:{Networks:{[state.id]:{IPAddress:'172.18.0.4'}}}}]) : '';},
+      execute:(cmd,args)=>{if(args[0]==='run'){run=args;onEvent({Action:'health_status: healthy',Actor:{Attributes:{name:args[args.indexOf('--name')+1]}}});}},
+      probe:async()=>{},
+      token:async(host,password)=>{asked={host,password};return 'f'.repeat(40);}
+    };
+    const image=`example/forgejo@sha256:${'c'.repeat(64)}`;
+    const env=await startServices({forgejo:image},deps);
+    const password=run.find(arg=>arg.startsWith('FORGEJO_ADMIN_PASSWORD=')).slice('FORGEJO_ADMIN_PASSWORD='.length);
+    assert.match(password,/^[0-9a-f]{48}$/);
+    assert.equal(run[run.indexOf('--entrypoint')+1],'sh');
+    assert.deepEqual(run.slice(run.indexOf(image)+1),['-c',forgejoScript]);
+    assert.match(forgejoScript,/ROOT_URL = http:\/\/\$ip:3000\//);
+    assert.deepEqual(asked,{host:'172.18.0.4',password});
+    assert.deepEqual(env,{CI_SERVICE_NETWORK:env.CI_SERVICE_NETWORK,FORGEJO_HOST:'http://172.18.0.4:3000',FORGEJO_USERNAME:'tfadmin',FORGEJO_PASSWORD:password,FORGEJO_API_TOKEN:'f'.repeat(40)});
     stopServices({read:()=>'',execute:()=>{}});
   } finally {process.chdir(cwd);process.env=oldEnv;fs.rmSync(dir,{recursive:true,force:true});}
 });

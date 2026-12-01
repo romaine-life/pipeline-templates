@@ -3,13 +3,57 @@ import path from 'node:path';
 import net from 'node:net';
 import tls from 'node:tls';
 import os from 'node:os';
-import {randomUUID} from 'node:crypto';
+import {randomBytes,randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {capture,run} from './lib.mjs';
 import {config} from './config.mjs';
 import {dockerEvents} from './docker-events.mjs';
 export const ownerLabel='life.romaine.ci.services';
 export const greenmailUsers=['alice:secret@example.com','bob:secret@example.com'];
+// Forgejo's site administrator: the start makes its password, then asks Forgejo for its token,
+// with the scopes an OpenTofu provider's tests need.
+export const forgejoAdmin='tfadmin';
+export const forgejoTokenScopes=['write:organization','write:repository','write:user','write:admin'];
+// Forgejo on SQLite, set up as upstream's provider tests expect (svalabs/terraform-provider-forgejo's
+// docker/app.ini), its administrator made before the server starts. Its ROOT_URL is the address
+// the tests reach it at, which the container learns only once it runs on the network, so the
+// script writes the configuration itself.
+export const forgejoScript=String.raw`set -eu
+ip=$(hostname -i)
+w=/tmp/ci-forgejo
+mkdir -p "$w/data" "$w/repos"
+cat > "$w/app.ini" <<INI
+RUN_USER = $(id -un)
+WORK_PATH = $w/data
+[server]
+HTTP_PORT = 3000
+ROOT_URL = http://$ip:3000/
+DISABLE_SSH = true
+SSH_DOMAIN = localhost
+SSH_PORT = 2222
+SSH_USER = git
+OFFLINE_MODE = true
+[database]
+DB_TYPE = sqlite3
+PATH = $w/data/forgejo.db
+[repository]
+ROOT = $w/repos
+[security]
+INSTALL_LOCK = true
+[service]
+DEFAULT_ALLOW_CREATE_ORGANIZATION = true
+[mailer]
+ENABLED = false
+[cron.update_checker]
+ENABLED = false
+[log]
+MODE = console
+LEVEL = warn
+INI
+fj() { /app/gitea/gitea --config "$w/app.ini" --work-path "$w/data" "$@"; }
+fj migrate
+fj admin user create --username ${forgejoAdmin} --email ${forgejoAdmin}@localhost --password "$FORGEJO_ADMIN_PASSWORD" --must-change-password=false --admin
+exec /app/gitea/gitea --config "$w/app.ini" --work-path "$w/data" web`;
 export const stateFile=()=>path.resolve(process.env.CI_SERVICE_STATE || '.ci-services.json');
 const list=text=>text.split(/\r?\n/).filter(Boolean);
 function readState() {
@@ -28,6 +72,8 @@ export function serviceEnvironment(state) {
     // GreenMail's own certificate, for a client that pins it the way an account trusts its server's.
     if(state.certificate) env.GREENMAIL_CERT=state.certificate;
   }
+  if(state.addresses.forgejo) Object.assign(env,{FORGEJO_HOST:`http://${state.addresses.forgejo}:3000`,FORGEJO_USERNAME:forgejoAdmin,
+    FORGEJO_PASSWORD:state.forgejo.password,FORGEJO_API_TOKEN:state.forgejo.token});
   return env;
 }
 export function connection(host,port,onConnect,onData) {
@@ -89,11 +135,25 @@ export async function probeService(name,host) {
       if(!greeting.test(bytes.toString()))throw new Error('GreenMail readiness greeting failed');
       finish();
     });
+  } else if(name==='forgejo') {
+    const response=await fetch(`http://${host}:3000/api/healthz`,{signal:AbortSignal.timeout(3000)});
+    if(!response.ok)throw new Error(`Forgejo health HTTP ${response.status}`);
   } else throw new Error(`unknown service: ${name}`);
+}
+// A token for Forgejo's administrator, asked of Forgejo with its password.
+export async function forgejoToken(host,password) {
+  const response=await fetch(`http://${host}:3000/api/v1/users/${forgejoAdmin}/tokens`,{method:'POST',signal:AbortSignal.timeout(10000),
+    headers:{'Content-Type':'application/json',Authorization:`Basic ${Buffer.from(`${forgejoAdmin}:${password}`).toString('base64')}`},
+    body:JSON.stringify({name:'ci',scopes:forgejoTokenScopes})});
+  if(!response.ok)throw new Error(`Forgejo refused ${forgejoAdmin} a token: HTTP ${response.status}`);
+  const {sha1}=await response.json();
+  if(!sha1)throw new Error('Forgejo returned no token');
+  return sha1;
 }
 const healthChecks={
   postgres:'pg_isready -q -h 127.0.0.1 -U postgres -d postgres',
   manticore:`response=$(wget -q -O - --timeout=2 --tries=1 --post-data='query=SHOW TABLES' 'http://127.0.0.1:9308/sql?mode=raw') && printf '%s' "$response" | grep -Eq '"error"[[:space:]]*:[[:space:]]*""'`,
+  forgejo:'wget -q -O /dev/null http://127.0.0.1:3000/api/healthz',
   greenmail:String.raw`bash -ec 'exec 3<>/dev/tcp/127.0.0.1/3025; IFS= read -r smtp <&3; [[ "$smtp" == 220\ * ]]; exec 3<&-; exec 3>&-; exec 4<>/dev/tcp/127.0.0.1/3143; IFS= read -r imap <&4; [[ "$imap" == \*\ OK* ]]; exec 4<&-; exec 4>&-; for port in 3110 3465 3993 3995; do exec 5<>/dev/tcp/127.0.0.1/$port; exec 5<&-; exec 5>&-; done'`
 };
 export async function watchHealth(id,names,{subscribe=dockerEvents,timeout=180000,schedule=setTimeout,cancel=clearTimeout}={}) {
@@ -115,12 +175,12 @@ export async function watchHealth(id,names,{subscribe=dockerEvents,timeout=18000
     return {ready,close};
   } catch(error){const failure=controller.signal.aborted ? controller.signal.reason : error;close();throw failure;}
 }
-export async function startServices(services=config().service || {},{read=capture,execute=run,probe=probeService,certificate=peerCertificate,subscribe=dockerEvents,timeout=180000}={}) {
+export async function startServices(services=config().service || {},{read=capture,execute=run,probe=probeService,certificate=peerCertificate,token=forgejoToken,subscribe=dockerEvents,timeout=180000}={}) {
   if(fs.existsSync(stateFile()))throw new Error('service state already exists; run services.mjs stop first');
   if(!Object.keys(services).length)return {};
   const state={id:`ci-services-${randomUUID()}`,addresses:{},volumes:[]};
   fs.writeFileSync(stateFile(),JSON.stringify(state));
-  for(const [name,image]of Object.entries(services))if(!['postgres','manticore','greenmail'].includes(name) || !/@sha256:[0-9a-f]{64}$/.test(image))throw new Error('services require known names and digest-pinned images');
+  for(const [name,image]of Object.entries(services))if(!['postgres','manticore','greenmail','forgejo'].includes(name) || !/@sha256:[0-9a-f]{64}$/.test(image))throw new Error('services require known names and digest-pinned images');
   // The images are pulled before the readiness deadline starts, which is the containers' alone:
   // a runner without them spent most of its three minutes pulling (pipeline-templates#269).
   for(const image of new Set(Object.values(services)))execute('docker',['pull','--quiet',image]);
@@ -133,8 +193,11 @@ export async function startServices(services=config().service || {},{read=captur
     // GreenMail has two accounts, as Postgres signs in postgres on trust: alice@example.com and
     // bob@example.com, password secret, each signing in with its whole address.
     const mail=['-Dgreenmail.setup.test.all','-Dgreenmail.hostname=0.0.0.0',`-Dgreenmail.users=${greenmailUsers.join(',')}`,'-Dgreenmail.users.login=email'];
-    const env=name==='postgres' ? ['-e','POSTGRES_HOST_AUTH_METHOD=trust'] : name==='greenmail' ? ['-e',`GREENMAIL_OPTS=${mail.join(' ')}`] : [];
-    execute('docker',['run','-d','--name',`${state.id}-${name}`,'--label',`${ownerLabel}=${state.id}`,'--network',state.id,'--network-alias',name,'--health-cmd',healthChecks[name],'--health-interval','1s','--health-timeout','5s','--health-retries','180',...env,image],remaining());
+    if(name==='forgejo') {state.forgejo={password:randomBytes(24).toString('hex')};fs.writeFileSync(stateFile(),JSON.stringify(state));}
+    const env=name==='postgres' ? ['-e','POSTGRES_HOST_AUTH_METHOD=trust'] : name==='greenmail' ? ['-e',`GREENMAIL_OPTS=${mail.join(' ')}`]
+      : name==='forgejo' ? ['-e',`FORGEJO_ADMIN_PASSWORD=${state.forgejo.password}`,'--entrypoint','sh'] : [];
+    const command=name==='forgejo' ? ['-c',forgejoScript] : [];
+    execute('docker',['run','-d','--name',`${state.id}-${name}`,'--label',`${ownerLabel}=${state.id}`,'--network',state.id,'--network-alias',name,'--health-cmd',healthChecks[name],'--health-interval','1s','--health-timeout','5s','--health-retries','180',...env,image,...command],remaining());
     const info=JSON.parse(read('docker',['inspect',`${state.id}-${name}`],remaining()))[0];
     const address=info.NetworkSettings.Networks[state.id]?.IPAddress;
     if(!net.isIPv4(address))throw new Error(`service ${name} has no bridge IPv4 address`);
@@ -149,8 +212,13 @@ export async function startServices(services=config().service || {},{read=captur
     fs.writeFileSync(stateFile(),JSON.stringify(state));
     await greenmailCertificate(state.addresses.greenmail,state.certificate,certificate);
   }
+  if(state.addresses.forgejo) {
+    state.forgejo.token=await token(state.addresses.forgejo,state.forgejo.password);
+    fs.writeFileSync(stateFile(),JSON.stringify(state));
+  }
   } finally {monitor.close();}
   const env=serviceEnvironment(state);
+  for(const secret of [state.forgejo?.password,state.forgejo?.token].filter(Boolean))console.log(`::add-mask::${secret}`);
   if(process.env.GITHUB_ENV)fs.appendFileSync(process.env.GITHUB_ENV,Object.entries(env).map(([key,value])=>`${key}=${value}\n`).join(''));
   return env;
 }

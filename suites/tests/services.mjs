@@ -41,6 +41,8 @@ try {
   });
   await overlap;
   await Promise.all(Object.entries(state.addresses).map(([name,address])=>probeService(name,address)));
-  assert.equal(new Set(Object.values(state.addresses)).size,3);
+  assert.equal(new Set(Object.values(state.addresses)).size,Object.keys(serviceImages).length);
+  // Forgejo answered its administrator's password with a token.
+  assert.match(env.FORGEJO_API_TOKEN,/^[0-9a-f]{40}$/);
   console.log(`Concurrent TCP proof: ${slot}, network ${env.CI_SERVICE_NETWORK}, ${JSON.stringify(state.addresses)}`);
 } finally {clearTimeout(timer);response?.destroy();request?.destroy();}

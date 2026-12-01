@@ -94,6 +94,8 @@ export async function scope(suite) {
   output('suffix', cfg.release?.suffix || '');
   output('node', nodeVersion());
   output('tofu', tofuVersion);
+  // An OpenTofu provider's tests drive it through tofu (go/test.mjs).
+  output('tofu-provider', cfg.release?.tofuProvider === true);
   output('dotnet', '9.0');
   output('python', pythonVersion());
   output('static-app', Boolean(cfg.web?.staticApp));

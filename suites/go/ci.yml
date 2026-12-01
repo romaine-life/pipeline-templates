@@ -51,6 +51,7 @@ jobs:
       suffix: ${{ steps.scope.outputs.suffix }}
       node: ${{ steps.scope.outputs.node }}
       tofu: ${{ steps.scope.outputs.tofu }}
+      tofu-provider: ${{ steps.scope.outputs.tofu-provider }}
       postgres: ${{ steps.scope.outputs.postgres }}
       manticore: ${{ steps.scope.outputs.manticore }}
       greenmail: ${{ steps.scope.outputs.greenmail }}
@@ -95,6 +96,10 @@ jobs:
         token: ${{ github.token }}
     - uses: ./_ci/actions/home-cache
     - uses: ./_ci/actions/setup-go
+    - uses: ./_ci/actions/setup-opentofu
+      if: needs.scope.outputs.tofu-provider == 'true'
+      with:
+        tofu-version: ${{ needs.scope.outputs.tofu }}
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token
       with:
@@ -122,6 +127,10 @@ jobs:
         token: ${{ github.token }}
     - uses: ./_ci/actions/home-cache
     - uses: ./_ci/actions/setup-go
+    - uses: ./_ci/actions/setup-opentofu
+      if: needs.scope.outputs.tofu-provider == 'true'
+      with:
+        tofu-version: ${{ needs.scope.outputs.tofu }}
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token
       with:
@@ -154,6 +163,10 @@ jobs:
       if: needs.scope.outputs.has-services == 'true'
     - uses: ./_ci/actions/home-cache
     - uses: ./_ci/actions/setup-go
+    - uses: ./_ci/actions/setup-opentofu
+      if: needs.scope.outputs.tofu-provider == 'true'
+      with:
+        tofu-version: ${{ needs.scope.outputs.tofu }}
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token
       with:
