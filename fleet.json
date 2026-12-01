@@ -367,7 +367,6 @@
       ],
       "topics": [
         "app",
-        "home-sync-push",
         "release-powershell",
         "windows-powershell"
       ]
@@ -1217,9 +1216,6 @@
     "romaine-life/shell-config": {
       "suites": [
         "powershell"
-      ],
-      "topics": [
-        "home-sync-push"
       ]
     },
     "romaine-life/shell-config-profile-1": {
@@ -1235,7 +1231,6 @@
         "powershell"
       ],
       "topics": [
-        "home-sync-push",
         "windows-powershell"
       ]
     },
@@ -1244,7 +1239,6 @@
         "powershell"
       ],
       "topics": [
-        "home-sync-push",
         "windows-powershell"
       ]
     },
