@@ -8,6 +8,7 @@
 // counts.
 import {execFileSync} from 'node:child_process';
 import YAML from 'yaml';
+import ts from 'typescript';
 import {readsComments} from './input-patterns.mjs';
 
 const words = /[A-Za-z0-9_]/;
@@ -62,12 +63,11 @@ function quoted(src, at, quote, {escapes = true, newlines = false, doubled = fal
 const lineEnd = (src, at) => { const end = src.indexOf('\n', at); return end < 0 ? src.length : end; };
 function closing(src, at, close) { const end = src.indexOf(close, at); if (end < 0) fail(); return end + close.length; }
 
-// The C family's lexer (Go, Rust, JavaScript and TypeScript, C#, C, CSS): each language gives
+// The C family's lexer (Go, Rust, C#, C, CSS): each language gives
 // its strings (string: its end from `at`, or nothing when no string starts there), whether a
 // comment is code (kept: 'code', 'doc', or nothing to drop it) and its line and block markers.
-function cFamily(src, {line = '//', nested = false, string, kept = () => null, regex = false, continued = false, indent = false}) {
+function cFamily(src, {line = '//', nested = false, string, kept = () => null, continued = false, indent = false}) {
   const out = new Output(indent);
-  let previous = null;
   const comment = (text, at, newline) => {
     const kind = kept(text);
     if (kind === 'code') out.code(text, src, at);
@@ -100,32 +100,12 @@ function cFamily(src, {line = '//', nested = false, string, kept = () => null, r
       i = end;
       continue;
     }
-    if (regex && c === '/' && regexAllowed(previous)) {
-      let end = i + 1, inClass = false;
-      for (; end < src.length; end++) {
-        const d = src[end];
-        if (d === '\\') { end++; continue; }
-        if (d === '\n') fail();
-        if (d === '[') inClass = true;
-        else if (d === ']') inClass = false;
-        else if (d === '/' && !inClass) break;
-      }
-      if (end >= src.length) fail();
-      end++;
-      while (end < src.length && words.test(src[end])) end++;
-      out.code(src.slice(i, end), src, i);
-      previous = {type: 'regex'};
-      i = end;
-      continue;
-    }
     const end = string(src, i);
-    if (end !== undefined) { out.code(src.slice(i, end), src, i); previous = {type: 'string'}; i = end; continue; }
+    if (end !== undefined) { out.code(src.slice(i, end), src, i); i = end; continue; }
     if (/[A-Za-z_$\u0080-\uffff]/.test(c)) {
       let end = i + 1;
       while (end < src.length && /[A-Za-z0-9_$\u0080-\uffff]/.test(src[end])) end++;
-      const word = src.slice(i, end);
-      out.code(word, src, i);
-      previous = {type: 'word', value: word};
+      out.code(src.slice(i, end), src, i);
       i = end;
       continue;
     }
@@ -133,24 +113,13 @@ function cFamily(src, {line = '//', nested = false, string, kept = () => null, r
       let end = i + 1;
       while (end < src.length && /[A-Za-z0-9_.]/.test(src[end])) end++;
       out.code(src.slice(i, end), src, i);
-      previous = {type: 'number'};
       i = end;
       continue;
     }
     out.code(c, src, i);
-    previous = {type: 'punctuator', value: c};
     i++;
   }
   return out.text();
-}
-// Whether a slash opens a regular expression rather than dividing: after an operator, an opening
-// bracket or a keyword that takes an expression, not after a value.
-const expressionKeywords = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await']);
-function regexAllowed(previous) {
-  if (!previous) return true;
-  if (previous.type === 'punctuator') return ![')', ']', '}'].includes(previous.value);
-  if (previous.type === 'word') return expressionKeywords.has(previous.value);
-  return false;
 }
 // A shebang is the first line, whatever it holds.
 function shebang(src) { return src.startsWith('#!') && !src.startsWith('#![') ? lineEnd(src, 0) : 0; }
@@ -190,41 +159,42 @@ function rust(src) {
   }))(src);
 }
 
-// JavaScript and TypeScript. Template literals hold code in ${}; a comment TypeScript, ESLint or
-// a bundler reads is code (a directive, a reference, a pure annotation, a kept licence); in
-// JavaScript, JSDoc's types are what TypeScript checks. JSX's text isn't read here, so a .jsx or
-// .tsx file, or a JavaScript file that may hold JSX, counts whole; a .ts file can't hold it.
+// JavaScript and TypeScript, JSX included, read by TypeScript's own parser, since only a parser
+// knows a regular expression from a division and JSX's text from a comment. The code is the
+// syntax tree with each token's exact text; a comment a tool reads stays in it, before the token
+// it precedes: TypeScript's and ESLint's directives, @deprecated (which TypeScript marks and a
+// lint rule can refuse), a reference, a bundler's pure annotation or
+// kept licence, and in JavaScript, JSDoc's types, which TypeScript checks. A file with a syntax
+// error counts whole.
+const scriptKinds = {'.ts': 'TS', '.mts': 'TS', '.cts': 'TS', '.tsx': 'TSX', '.js': 'JS', '.mjs': 'JS', '.cjs': 'JS', '.jsx': 'JSX'};
 function script(src, file) {
-  const javascript = /\.[cm]?js$/.test(file);
-  if (/\.[jt]sx$/.test(file) || javascript && /<\/[A-Za-z]|\/>/.test(src)) fail();
-  return withShebang(text => cFamily(text, {
-    regex: true,
-    kept: comment => /@ts-|eslint|<reference|[@#]__(PURE|NO_SIDE_EFFECTS)__|webpack[A-Z]|@vite-ignore|@jsx|prettier-ignore|istanbul|\b[cv]8 ignore|sourceMappingURL|@license|@preserve|tslint|jshint|^\/\*\s*globals?\s|^\/\*!|@flow/.test(comment)
-      || javascript && /^\/\*\*/.test(comment) && /@(type|typedef|param|returns?|template|satisfies|import|callback|overload|this|enum|extends|augments|implements)\b/.test(comment) ? 'code' : null,
-    string: (s, i) => s[i] === '"' || s[i] === "'" ? quoted(s, i, s[i]) : s[i] === '`' ? template(s, i) : undefined
-  }))(src);
-}
-function template(src, at) {
-  for (let i = at + 1; i < src.length; i++) {
-    if (src[i] === '\\') { i++; continue; }
-    if (src[i] === '`') return i + 1;
-    if (src.startsWith('${', i)) i = hole(src, i + 2) - 1;
-  }
-  fail();
-}
-// The code in a template's ${...}: its end, past the closing brace.
-function hole(src, at) {
-  let depth = 0;
-  for (let i = at; i < src.length; i++) {
-    const c = src[i];
-    if (c === '"' || c === "'") { i = quoted(src, i, c) - 1; continue; }
-    if (c === '`') { i = template(src, i) - 1; continue; }
-    if (src.startsWith('//', i)) { i = lineEnd(src, i) - 1; continue; }
-    if (src.startsWith('/*', i)) { i = closing(src, i + 2, '*/') - 1; continue; }
-    if (c === '{') depth++;
-    else if (c === '}') { if (!depth) return i + 1; depth--; }
-  }
-  fail();
+  const extension = file.slice(file.lastIndexOf('.')), javascript = /^\.[cm]?jsx?$/.test(extension);
+  const source = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, false, ts.ScriptKind[scriptKinds[extension]]);
+  if (source.parseDiagnostics.length) fail();
+  const kept = text => /@ts-|@deprecated|eslint|<reference|[@#]__(PURE|NO_SIDE_EFFECTS)__|webpack[A-Z]|@vite-ignore|@jsx|prettier-ignore|istanbul|\b[cv]8 ignore|sourceMappingURL|@license|@preserve|tslint|jshint|^\/\*\s*globals?\s|^\/\*!|@flow/.test(text)
+    || javascript && /^\/\*\*/.test(text) && /@(type|typedef|param|returns?|template|satisfies|import|callback|overload|this|enum|extends|augments|implements)\b/.test(text);
+  const parts = [ts.getShebang(src) ?? ''], seen = new Set();
+  const visit = node => {
+    if (node.kind >= ts.SyntaxKind.FirstJSDocNode && node.kind <= ts.SyntaxKind.LastJSDocNode) return;
+    const children = node.kind === ts.SyntaxKind.JsxText ? [] : node.getChildren(source);
+    if (children.length) {
+      parts.push(`(${node.kind}`);
+      for (const child of children) visit(child);
+      parts.push(')');
+      return;
+    }
+    // A token: the comments before it, then its text. JSX's text has none; a // in it is text.
+    if (node.kind !== ts.SyntaxKind.JsxText) for (const range of [...ts.getTrailingCommentRanges(src, node.pos) ?? [], ...ts.getLeadingCommentRanges(src, node.pos) ?? []]) {
+      if (seen.has(range.pos)) continue;
+      seen.add(range.pos);
+      const text = src.slice(range.pos, range.end);
+      if (kept(text)) parts.push(`\u0001${text}`);
+      else trace?.push([range.pos, range.end]);
+    }
+    parts.push(`${node.kind}\u0002${node.getText(source)}`);
+  };
+  visit(source);
+  return parts.join('\u0003');
 }
 
 // C#. /// and /** */ are XML documentation, a doc comment as Rust's is. Strings: verbatim (@),

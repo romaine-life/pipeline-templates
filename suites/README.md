@@ -435,13 +435,15 @@ it (`tofu/providers.mjs`). A new provider or version is a change to `providers.t
    PowerShell parse check (`readsComments`). So a pull request or merge that changes only
    comments and documentation builds, tests and releases nothing (`comments.mjs`, SES-359).
    Each version of the file is read by its language's lexer, keeping strings exactly and
-   dropping comments; the two must give the same code. A comment a tool reads is code: Go's
-   directives, TypeScript's, ESLint's and bundlers' comments, JSDoc types in JavaScript, Python's
+   dropping comments; the two must give the same code. JavaScript and TypeScript, JSX included,
+   are read by TypeScript's own parser (6.0, the last whose parser is a stable JavaScript API),
+   whose syntax tree is their code. A comment a tool reads is code: Go's
+   directives, TypeScript's, ESLint's and bundlers' comments, `@deprecated`, JSDoc types in JavaScript, Python's
    type and noqa comments, PowerShell's `#requires`, a Dockerfile's parser directives, a C
    fall-through comment. Rust and C# doc comments count by their presence (a lint can require
    one), and their words when they hold a code fence (a doc test). Go, Rust, JavaScript and
    TypeScript, C#, C and C++, CSS, Python, shell, PowerShell, CMake, TOML, Lua, YAML and
-   Dockerfiles are read; any other file, and any file read with doubt (a lexing surprise, JSX,
+   Dockerfiles are read; any other file, and any file read with doubt (a lexing surprise, a syntax error,
    cgo, a Go example's expected output, uv's inline script metadata, non-UTF-8, a PowerShell
    file with non-ASCII letters and no byte-order mark, or a signed script), counts as changed.
    An app's manifest, the root's `at-app.json`, cuts a release whatever the release reads (a
