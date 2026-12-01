@@ -381,11 +381,6 @@
         "release-go"
       ]
     },
-    "romaine-life/at-home-tools": {
-      "suites": [
-        "docs"
-      ]
-    },
     "romaine-life/at-protocol": {
       "suites": [
         "cmake"

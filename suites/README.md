@@ -82,7 +82,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 | `app` | The release is one app's: once published, at-update installs it on every home PC (the suite's [`deliver` job](../README.md#app-delivery), AHT-231) |
 | `release-external` | The repository's own `.forgejo/workflows/build.yml` builds a release part: the release dispatches it with the tag it reserved, and publishes the files that build uploads (`release/complete-external.mjs`). On a pull request that changes what the release reads, it builds the part too, stamped with the tag its merge would take, and keeps the files ([below](#a-release-external-part-on-a-pull-request)), which the merge publishes instead of dispatching it |
 | `release-tofu-provider` | The repository, `terraform-provider-<type>`, is an OpenTofu provider: its release publishes it to Artifact Keeper ([OpenTofu providers](#opentofu-providers-on-artifact-keeper)) |
-| `no-take-up` | No take-up is dispatched to the repository when a module or package it requires releases (`go/dependencies.yml`, `release/dependencies.yml`, `web-app/dependencies.yml`); its requirements move only by hand. at-home-tools has it while it is taken apart (AHT-231, AGT-85), since each take-up cost a full CI run and release for programs that are leaving it |
+| `no-take-up` | No take-up is dispatched to the repository when a module or package it requires releases (`go/dependencies.yml`, `release/dependencies.yml`, `web-app/dependencies.yml`); its requirements move only by hand. No repository has it now; at-home-tools had it while it was taken apart (AHT-231, AGT-85), since each take-up cost a full CI run and release for programs that were leaving it |
 
 ### What the repository's name and files decide
 
