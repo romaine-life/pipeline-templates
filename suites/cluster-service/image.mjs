@@ -87,26 +87,7 @@ if (mode === 'publish' && build && workflow && prior.reusable(section, process.e
 }
 try {
 if (build && !reused) {
-  // The release version (on a PR, the tag its merge would take) and commit, for an image that
-  // shows them.
-  const args = ['--build-arg', `SOURCE_SHA=${process.env.GITHUB_SHA || capture('git', ['rev-parse', 'HEAD']).trim()}`,
-    ...(process.env.VERSION ? ['--build-arg', `APP_VERSION=${process.env.VERSION}`] : []),
-    // The job's sign-in for npm packages on Forgejo (packages.mjs), which a Dockerfile's
-    // `RUN --mount=type=secret,id=FORGEJO_PACKAGES_TOKEN,env=FORGEJO_PACKAGES_TOKEN` reads.
-    ...(process.env.FORGEJO_PACKAGES_TOKEN ? ['--secret', 'id=FORGEJO_PACKAGES_TOKEN,env=FORGEJO_PACKAGES_TOKEN'] : [])];
-  const context = section.context || '.';
-  // Our Go modules from Forgejo, as every suite Go step takes them (go/environment.mjs): their
-  // GOPRIVATE and GONOSUMDB as build arguments, and the git settings that fetch them from
-  // Forgejo, signed in with PRIVATE_GO_TOKEN, as the secret file go-private-git, which a
-  // Dockerfile mounts for its `go mod download` alone (PIPT-61).
-  const goMod = path.join(context, 'go.mod');
-  const go = fs.existsSync(goMod) ? goPrivate(fs.readFileSync(goMod, 'utf8'), process.env.PRIVATE_GO_TOKEN) : null;
-  const goEnv = {};
-  if (go) {
-    args.push(...Object.entries(go.env).flatMap(([key, value]) => ['--build-arg', `${key}=${value}`]), '--secret', 'id=go-private-git,env=GO_PRIVATE_GIT');
-    goEnv.GO_PRIVATE_GIT = gitConfigFile(go.git);
-  }
-  run('docker', ['build', '--network', 'host', ...args, '-f', path.posix.join(context, 'Dockerfile'), '-t', image, context], {env: {...process.env, ...goEnv, DOCKER_BUILDKIT: '1'}});
+  buildImage(section, image);
   tagged.push(image);
 } else if (!build && !section.image) throw new Error('upstream service requires cluster.image pinned by digest');
 if (mode === 'check') {
@@ -152,6 +133,32 @@ if (mode === 'check') {
 }
 return pin;
 }
+
+// A section's image built from the checkout and tagged `image` in the job's Docker, for the image
+// check and the smoke test (smoke.mjs).
+export function buildImage(section, image) {
+  // The release version (on a PR, the tag its merge would take) and commit, for an image that
+  // shows them.
+  const args = ['--build-arg', `SOURCE_SHA=${process.env.GITHUB_SHA || capture('git', ['rev-parse', 'HEAD']).trim()}`,
+    ...(process.env.VERSION ? ['--build-arg', `APP_VERSION=${process.env.VERSION}`] : []),
+    // The job's sign-in for npm packages on Forgejo (packages.mjs), which a Dockerfile's
+    // `RUN --mount=type=secret,id=FORGEJO_PACKAGES_TOKEN,env=FORGEJO_PACKAGES_TOKEN` reads.
+    ...(process.env.FORGEJO_PACKAGES_TOKEN ? ['--secret', 'id=FORGEJO_PACKAGES_TOKEN,env=FORGEJO_PACKAGES_TOKEN'] : [])];
+  const context = section.context || '.';
+  // Our Go modules from Forgejo, as every suite Go step takes them (go/environment.mjs): their
+  // GOPRIVATE and GONOSUMDB as build arguments, and the git settings that fetch them from
+  // Forgejo, signed in with PRIVATE_GO_TOKEN, as the secret file go-private-git, which a
+  // Dockerfile mounts for its `go mod download` alone (PIPT-61).
+  const goMod = path.join(context, 'go.mod');
+  const go = fs.existsSync(goMod) ? goPrivate(fs.readFileSync(goMod, 'utf8'), process.env.PRIVATE_GO_TOKEN) : null;
+  const goEnv = {};
+  if (go) {
+    args.push(...Object.entries(go.env).flatMap(([key, value]) => ['--build-arg', `${key}=${value}`]), '--secret', 'id=go-private-git,env=GO_PRIVATE_GIT');
+    goEnv.GO_PRIVATE_GIT = gitConfigFile(go.git);
+  }
+  run('docker', ['build', '--network', 'host', ...args, '-f', path.posix.join(context, 'Dockerfile'), '-t', image, context], {env: {...process.env, ...goEnv, DOCKER_BUILDKIT: '1'}});
+}
+
 // The registry signed in for one action, in a Docker config of its own that the action leaves
 // behind it.
 async function signedIn(cfg, login, action) {

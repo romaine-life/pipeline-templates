@@ -48,10 +48,12 @@ async function kubeconform(files, {ignoreMissing = false} = {}) {
     '-schema-location', 'https://artifacts.home.romaine.life/general/githubusercontent/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json', ...files]);
 }
 // A render goes straight to its file: a platform chart's output is larger than a captured buffer.
-function renderTo(executable, args, file) {
+export function renderTo(executable, args, file) {
   const out = fs.openSync(file, 'w');
   try { run(executable, args, {stdio: ['ignore', out, 'inherit']}); } finally { fs.closeSync(out); }
 }
+// A Helm chart or kustomization's render command (an Argo CD app of apps renders through argoPlan).
+export const renderArgs = render => render.kind === 'helm' ? ['template', render.name || 'app', render.path, ...(render.values ? ['-f', render.values] : [])] : ['build', render.path];
 const digests = file => run(process.platform === 'win32' ? 'python' : 'python3', [path.join(templates, 'actions/check-image-digests/check.py'), file]);
 
 export async function main() {
@@ -79,7 +81,7 @@ export async function main() {
         continue;
       }
       const executable = await tool(render.kind);
-      const args = render.kind === 'helm' ? ['template', render.name || 'app', render.path, ...(render.values ? ['-f', render.values] : [])] : ['build', render.path];
+      const args = renderArgs(render);
       const file = path.join(temp, `${index}.yaml`);
       renderTo(executable, args, file);
       await kubeconform([file]);

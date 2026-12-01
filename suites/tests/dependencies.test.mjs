@@ -13,14 +13,14 @@ test('image inputs come from named COPY sources, excluding prior build stages', 
 test('an image built from another context takes its inputs there', () => {
   const files = {'k8s/image/Dockerfile': 'FROM scratch\nCOPY run.sh stager.sh /\n', 'Dockerfile': 'FROM scratch\nCOPY src /src\n'};
   const read = file => files[file] ?? null;
-  assert.deepEqual(imageInputs({context: 'k8s/image'}, read), ['k8s/image/Dockerfile', 'k8s/image/.dockerignore', 'ci/smoke/**', 'k8s/image/run.sh', 'k8s/image/run.sh/**', 'k8s/image/stager.sh', 'k8s/image/stager.sh/**']);
-  assert.deepEqual(imageInputs({}, read), ['Dockerfile', '.dockerignore', 'ci/smoke/**', 'src', 'src/**']);
+  assert.deepEqual(imageInputs({context: 'k8s/image'}, read), ['k8s/image/Dockerfile', 'k8s/image/.dockerignore', 'k8s/image/run.sh', 'k8s/image/run.sh/**', 'k8s/image/stager.sh', 'k8s/image/stager.sh/**']);
+  assert.deepEqual(imageInputs({}, read), ['Dockerfile', '.dockerignore', 'src', 'src/**']);
 });
 test("a cluster section's inputs are each of its images', its other images' in their own folders", () => {
   const files = {'Dockerfile': 'FROM scratch\nCOPY VERSION patches/ /src/\n', 'k8s/image/docker/Dockerfile': 'FROM scratch\nCOPY daemon.json /etc/docker/\n'};
   const read = file => files[file] ?? null;
-  const own = ['Dockerfile', '.dockerignore', 'ci/smoke/**', 'VERSION', 'VERSION/**', 'patches', 'patches/**'];
-  const docker = ['k8s/image/docker/Dockerfile', 'k8s/image/docker/.dockerignore', 'ci/smoke/**', 'k8s/image/docker/daemon.json', 'k8s/image/docker/daemon.json/**'];
+  const own = ['Dockerfile', '.dockerignore', 'VERSION', 'VERSION/**', 'patches', 'patches/**'];
+  const docker = ['k8s/image/docker/Dockerfile', 'k8s/image/docker/.dockerignore', 'k8s/image/docker/daemon.json', 'k8s/image/docker/daemon.json/**'];
   assert.deepEqual(imageInputs({image: 'x'}, read), own);
   assert.deepEqual(imageInputs({image: 'x', images: [{name: 'docker', image: 'x-docker', context: 'k8s/image/docker'}]}, read), [...own, ...docker]);
 });

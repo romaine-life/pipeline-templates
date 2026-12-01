@@ -71,6 +71,7 @@ jobs:
       parse-legacy: ${{ steps.scope.outputs.parse-legacy }}
       manifests: ${{ steps.scope.outputs.manifests }}
       image: ${{ steps.scope.outputs.image }}
+      smoke: ${{ steps.scope.outputs.smoke }}
       platforms: ${{ steps.scope.outputs.platforms }}
       windows-powershell: ${{ steps.scope.outputs.windows-powershell }}
       source-release: ${{ steps.scope.outputs.source-release }}
@@ -144,6 +145,42 @@ jobs:
       run: node _ci/suites/services.mjs stop
     needs: scope
     if: github.event_name == 'pull_request' && needs.scope.outputs.image == 'true' && needs.scope.outputs.cluster-image-check == 'true'
+  # The service started as k8s/ renders it, the PR's own images in their pins' place, and the
+  # repository's ci/smoke/ scripts run against it (smoke.mjs).
+  check-smoke:
+    enable-openid-connect: true
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ needs.scope.outputs.suite-sha }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+      with:
+        token: ${{ github.token }}
+    # What a script runs reaches Artifact Keeper as every suite job's does, and has the suites'
+    # OpenTofu (a store's setup applied by tofu, openbao's).
+    - uses: ./_ci/actions/home-cache
+    - uses: ./_ci/actions/setup-opentofu
+      with:
+        tofu-version: ${{ needs.scope.outputs.tofu }}
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/cluster-service/smoke.mjs
+      env:
+        PRIVATE_GO_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+    - name: Remove the smoke test's containers
+      if: always()
+      run: node _ci/suites/cluster-service/smoke.mjs stop
+    needs: scope
+    if: github.event_name == 'pull_request' && needs.scope.outputs.smoke == 'true'
   publish:
     runs-on: ubuntu-latest
     steps:
@@ -204,6 +241,7 @@ jobs:
     - scope
     - check-manifests
     - check-image
+    - check-smoke
     if: always() && github.event_name == 'pull_request' && needs.scope.result == 'success' && needs.scope.outputs.fingerprints != '{}'
     runs-on: ubuntu-latest
     steps:

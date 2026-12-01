@@ -18,6 +18,23 @@ export function renders(files, name) {
   return [];
 }
 
+// The smoke test's scripts (cluster-service/smoke.mjs): each file directly in ci/smoke/, run in
+// name order against the service started as k8s/ renders it.
+export const smokeScripts = files => files.filter(file => /^ci\/smoke\/[^/]+$/.test(file)).sort();
+// What else a smoke script reads in the repository, beside k8s/ and ci/smoke/ (a store's setup
+// applied by tofu): its `# reads: <glob> ...` lines, each glob repository-relative.
+export function smokeReads(scripts, read = readFile) {
+  const globs = [];
+  for (const script of scripts) for (const [, list] of (read(script) || '').matchAll(/^[ \t]*(?:#|\/\/)[ \t]*reads:[ \t]*(.+)$/gm)) {
+    for (const glob of list.trim().split(/\s+/)) {
+      if (glob.startsWith('/') || glob.split('/').includes('..') || glob.includes('\\')) throw new Error(`${script}: reads ${glob}, which isn't a repository-relative path`);
+      globs.push(glob);
+    }
+  }
+  return [...new Set(globs)].sort();
+}
+const smoke = files => { const scripts = smokeScripts(files); return scripts.length ? {smokeScripts: scripts} : {}; };
+
 // An image builds from k8s/image/ when its Dockerfile is there, else from the root.
 export const imageContext = files => files.includes('k8s/image/Dockerfile') ? 'k8s/image' : '.';
 
@@ -162,7 +179,7 @@ export function layout(cfg, repo, {files, read = readFile} = {}) {
     try { files = tracked(); } catch { return cfg; }
   }
   const name = repo.split('/')[1];
-  if (cluster) cfg.cluster = {...cfg.cluster, renders: renders(files, name)};
+  if (cluster) cfg.cluster = {...cfg.cluster, renders: renders(files, name), ...smoke(files)};
   if (cfg.cluster?.image) Object.assign(cfg.cluster, {context: imageContext(files), pinFile: pinFile(cfg.cluster.image, files, read)});
   const others = cfg.cluster?.image && cfg.cluster.build !== false ? otherImageNames(files) : [];
   if (others.length) cfg.cluster.images = others.map(other => {

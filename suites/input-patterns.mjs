@@ -25,9 +25,12 @@ export const inputs = {
   'python.test': everything,
   'rust.test': everything,
   'cluster-service.manifests': ['k8s/**'],
-  'cluster-service.image': ['Dockerfile', '.dockerignore', 'ci/smoke/**'],
+  'cluster-service.image': ['Dockerfile', '.dockerignore'],
+  // The smoke test reads what the cluster runs and its scripts; with an image of its own, what
+  // that image's build reads too (fingerprints.mjs, found).
+  'cluster-service.smoke': ['k8s/**', 'ci/smoke/**'],
   'web-app.test': everything,
-  'web-app.image': ['Dockerfile', '.dockerignore', 'ci/smoke/**'],
+  'web-app.image': ['Dockerfile', '.dockerignore'],
   'tofu.plan': ['tofu/**'],
   'docs.validate': ['**/*.md'],
   'powershell.parse': ['**/*.ps1', '**/*.psm1', '**/*.psd1'],
@@ -42,11 +45,12 @@ export const inputs = {
 };
 export const broad = Object.keys(inputs).filter(check => inputs[check] === everything);
 // The checks whose tools read comments: a formatter lays them out, typos spells them, the
-// fetches and rules checks read their `# internet:` and `// waits:` lines, the logs check
+// fetches and rules checks read their `# internet:` and `// waits:` lines, the smoke test its
+// scripts' `# reads:` lines, the logs check
 // strips only whole-line ones, and Windows PowerShell can misread a comment's letters. A change
 // that only edits a source's comments (comments.mjs) is a change to these and no other: it
 // builds, tests and releases nothing (SES-359).
-export const readsComments = ['default.fetches', 'default.logs', 'default.rules', 'go.format', 'rust.format', 'rust.typos', 'docs.validate', 'powershell.parse'];
+export const readsComments = ['default.fetches', 'default.logs', 'default.rules', 'cluster-service.smoke', 'go.format', 'rust.format', 'rust.typos', 'docs.validate', 'powershell.parse'];
 // The web app's tests are a check per npm package (layout.mjs): one at the root reads the whole
 // repository, one in a folder of its own reads that folder, the root's Node version
 // (conventions.mjs) and the folders it references elsewhere (dependencies.mjs,

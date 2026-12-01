@@ -20,6 +20,7 @@ import {forgejoGitDependency} from './rust/environment.mjs';
 // Check jobs a PC doesn't run; the pull request runs them.
 export const ciOnly = {
   'cluster-service/check-image': 'builds and smoke-tests the container image',
+  'cluster-service/check-smoke': "runs the rendered service on the runner's Docker",
   'web-app/check-image': 'builds and smoke-tests the container image',
   'release/check-build': 'builds every release target',
   'release/check-package': 'packages and signs the release',

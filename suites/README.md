@@ -272,6 +272,56 @@ RUN --mount=type=secret,id=go-private-git,target=/root/.gitconfig go mod downloa
 Built by hand without them, the arguments are empty and the modules come through the proxy, as
 before.
 
+## A cluster service's smoke test
+
+A cluster service with scripts in `ci/smoke/` (each file directly there, executable, run in
+name order) gets `check-smoke` on a pull request that changes `k8s/`, `ci/smoke/`, what its
+own images' builds read, or what a script names on a `# reads: <glob> ...` line (openbao's
+store test applies `tofu/`) (PIPT-86, `cluster-service/smoke.mjs`). It renders `k8s/` as
+`check-manifests` does (the chart with its own `values.yaml`, or every app of an Argo CD app of
+apps), builds the repository's own images (`cluster-image`), which run in their pins' place,
+and runs each script with `smoke` on its `PATH` and `SMOKE_NETWORK` (the run's Docker network),
+`SMOKE_RENDERED` (every rendered document, as a JSON list) and `SMOKE_IMAGES` (each manifest
+image and the image the run runs for it, every other one through Artifact Keeper by its digest),
+on the runner's Linux image with Artifact Keeper's settings (`home-cache`) and the suites'
+OpenTofu.
+A script holds only its assertions and what only a test needs (a stand-in source, a client
+container on the network); it starts what it tests:
+
+- `smoke start <Kind>/<name> [--instance <name>] [--only <c,...> | --without <c,...>] [--env <container>/<NAME>=<value>] [--no-wait] [--timeout <seconds>]`
+  runs a workload's pod (a Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob or Pod;
+  a name ending in `*` takes the one whose name starts so) as Docker containers, translated from
+  its pod spec: a network holder in the pod's place, reached by the pod's name and the names of
+  the Services that select it; its init containers to completion in order, a sidecar
+  (`restartPolicy: Always`) ready by its startup probe before the next; then its containers, with
+  their user, groups, read-only root, capabilities, privilege (a privileged container in its
+  host's cgroup namespace, as on the cluster), environment, mounts, devices and DNS as rendered.
+  It returns once each container's readiness probe (else startup probe) passes, read from
+  Docker's health events: an exec probe runs in the container, an HTTP or TCP probe from beside
+  it in the pod's network. A container that exits first fails it, as does the deadline (300 s by
+  default). A Job's containers run to completion, each exiting 0, and the pod is removed after,
+  so it can run again. A field with no Docker form (host networking, a hostPath other than a
+  device, a gRPC probe) fails the start, naming it. `--env` sets or replaces a variable, and may
+  name the rendered value it replaces as `$(NAME)`. A CloudNativePG `Cluster` starts as the
+  suites' Postgres (`conventions.mjs`, which must be its major version), reached as
+  `<name>-rw`, with its `<name>-app` Secret as the operator makes it.
+- Volumes are folders on the runner's Docker host, laid out as the kubelet lays them out: an
+  emptyDir, a claim (one for the run, shared by every pod that names it) and an NFS share start
+  empty and writable, given to the pod's `fsGroup`; a ConfigMap's or Secret's keys are files with
+  their modes, mounted read-only.
+- Secrets: a rendered one as it is; an ExternalSecret's values are made up for the run and fill
+  its template; one the render doesn't hold (made outside the chart) is the script's to set.
+  `smoke secret <name> <key> [<value>]` reads a value, or sets one before a pod uses it.
+- `smoke address <Kind>/<name>` is the pod's address on the network, which the job reaches;
+  `smoke container <Kind>/<name> [<container>]` a container's Docker name, or with none the
+  pod's holder, which `docker run --network container:<it>` joins; `smoke image <Kind>/<name>
+  <container>` the image a container runs; `smoke claim <claim>` a claim's folder on the Docker
+  host, for files a pod should find there.
+
+Everything the run made (its containers, those its scripts put on its network or in a pod's
+network, the network, the folders, its images) is removed when it ends, failed or not, after
+each container's log on a failure; a cancelled run's is removed by `smoke.mjs stop`.
+
 ## A release-external part on a pull request
 
 A merge publishes what its pull request built of a `release-external` part, as it does the
@@ -533,7 +583,7 @@ through the same scripts. It reads each suite's `ci.yml` for the jobs, their con
 and their commands, so a suite change reaches it with no edit there. A test job runs only on
 its own platform, and a few jobs run on the pull request only, each with the reason
 `check.mjs` gives (`ciOnly`): image builds, release builds and packaging, OpenTofu plans,
-and tests that need services on the runner's Docker network.
+a cluster service's smoke test, and tests that need services on the runner's Docker network.
 
 The repository's own workflows (`.forgejo/workflows`, else `.github/workflows`) count too
 (`own-workflows.mjs`, AHT-168): every job a pull request would start there runs through its

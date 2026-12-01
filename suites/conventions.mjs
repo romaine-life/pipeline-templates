@@ -18,6 +18,10 @@ export const serviceImages = {
   forgejo: 'artifacts.home.romaine.life/data-forgejo/forgejo/forgejo:17.0.1-rootless@sha256:5ef02fbcf22beef56b8c844952ffad58cfe177b6f98e46e6abb5df90b88dc8d3',
 };
 
+// The cluster-service smoke test's own containers (cluster-service/smoke.mjs): each pod's network
+// holder, its HTTP and TCP probes, and the one that lays out its volumes on the Docker host.
+export const smokeHelperImage = 'artifacts.home.romaine.life/dockerhub/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f';
+
 // Every repository's OpenTofu state is <repo>.tfstate in the one state container.
 export const tofuBackend = repo => ({
   resource_group_name: 'infra', storage_account_name: 'nelsontofu', container_name: 'tfstate',

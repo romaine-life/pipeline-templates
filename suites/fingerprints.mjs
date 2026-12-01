@@ -6,6 +6,7 @@ import {appManifest,inputs,input,ignoredBy,matches,packageInputs} from './input-
 import {embedded,imageInputs,docLinks,packageReferences} from './dependencies.mjs';
 import {packagingInputs,packagingMetadata,releaseInputs,releaseOwn,settings} from './release/inputs.mjs';
 import {pythonProjects,requiredDocs,tofuVersion} from './conventions.mjs';
+import {smokeReads} from './layout.mjs';
 
 export const canonical=value=>JSON.stringify(value,(_,item)=>item && typeof item==='object' && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b))) : item);
 export function tree(ref='HEAD') {
@@ -21,6 +22,8 @@ export async function found(check,cfg,read) {
   if(check==='docs.validate')return [...docLinks().flatMap(target=>[target,`${target.replace(/\/+$/,'')}/**`]),...requiredDocs];
   if(check==='default.rules'){const {dependencies}=await import('./default/rules.mjs');return dependencies();}
   if(check.endsWith('.image'))return [appManifest,...imageInputs((check==='cluster-service.image'?cfg.cluster:cfg.web) || {},read)];
+  // The smoke test runs the PR's build of the repository's own images (cluster-service/smoke.mjs).
+  if(check==='cluster-service.smoke')return [...smokeReads(cfg.cluster?.smokeScripts || [],read),...(cfg.cluster?.image && cfg.cluster.build!==false ? imageInputs(cfg.cluster,read) : [])];
   if(check==='release.build')return releaseInputs(cfg,read);
   if(check==='release.package')return packagingInputs(cfg,read).patterns;
   return [];
@@ -42,6 +45,7 @@ export async function fingerprint(check,variant,cfg,suite,entries=tree()) {
   if(check==='web-app.test')configuration={package:variant};
   if(check==='tofu.plan')configuration={version:tofuVersion};
   if(check==='cluster-service.manifests')configuration={renders:cfg.cluster?.renders || []};
+  if(check==='cluster-service.smoke')configuration={renders:cfg.cluster?.renders || [],scripts:cfg.cluster?.smokeScripts || [],build:Boolean(cfg.cluster?.image) && cfg.cluster?.build!==false,...(cfg.cluster?.context?{context:cfg.cluster.context}:{})};
   if(check.endsWith('.image')) {
     const section=(check==='cluster-service.image'?cfg.cluster:cfg.web) || {};
     configuration={build:section.build!==false,...(section.context?{context:section.context}:{}),...(section.build===false?{image:section.image}:{})};
@@ -65,7 +69,7 @@ export function checkVariants(suite,cfg) {
   const result=[];
   for(const check of Object.keys(inputs).filter(check=>check.startsWith(suite+'.') && check!=='release.build')) {
     const name=check.split('.')[1];
-    if(['typos','machete','audit'].includes(name) && !cfg.rust?.lints?.includes(name) || check==='cluster-service.image' && cfg.cluster?.smoke===false || check.endsWith('.image') && cfg.release?.image && !(check==='cluster-service.image' && cfg.release?.module) || check==='web-app.image' && !cfg.web?.image || check==='release.package' && !cfg.release?.toolchains?.length && !(cfg.release?.image && !cfg.release?.module) || check==='release.manifest' && !cfg.release?.app)continue;
+    if(['typos','machete','audit'].includes(name) && !cfg.rust?.lints?.includes(name) || check==='cluster-service.image' && cfg.cluster?.smoke===false || check==='cluster-service.smoke' && !cfg.cluster?.smokeScripts?.length || check.endsWith('.image') && cfg.release?.image && !(check==='cluster-service.image' && cfg.release?.module) || check==='web-app.image' && !cfg.web?.image || check==='release.package' && !cfg.release?.toolchains?.length && !(cfg.release?.image && !cfg.release?.module) || check==='release.manifest' && !cfg.release?.app)continue;
     let variants=check==='web-app.test'?[...(cfg.web?.packages || ['.'])]:['ubuntu-latest'];
     if(name==='test' && ['go','rust','cmake','dotnet','python'].includes(suite)) {
       variants=[...(cfg[suite]?.platforms || ['ubuntu-latest'])];
