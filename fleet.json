@@ -70,7 +70,7 @@
       "topics": [
         "app",
         "cluster-image",
-        "release-go",
+        "release-external",
         "version-from-manifest"
       ]
     },
