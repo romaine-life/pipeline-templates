@@ -60,12 +60,32 @@ runs:
         $ErrorActionPreference = 'Stop'
         $cache = 'https://artifacts.home.romaine.life'
         $cargo = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+        # Cargo's and NuGet's files are the runner user's, shared by every job on the PC: write one
+        # only when it differs, so jobs starting together don't both rewrite it (the second write
+        # failed as in use). Two jobs on a PC that has never had it can still meet on the first
+        # write, so a file in use is tried again.
+        function Set-Shared([string]$path, [string[]]$lines) {
+          $text = ($lines -join "`r`n") + "`r`n"
+          for ($try = 1; ; $try++) {
+            try {
+              if (Test-Path -LiteralPath $path) {
+                $reader = [IO.StreamReader]::new([IO.File]::Open($path, 'Open', 'Read', 'ReadWrite'))
+                try { if ($reader.ReadToEnd() -eq $text) { return } } finally { $reader.Dispose() }
+              }
+              [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
+              return
+            } catch [IO.IOException] {
+              if ($try -ge 10) { throw }
+              Start-Sleep -Milliseconds 200
+            }
+          }
+        }
         New-Item -ItemType Directory -Force $cargo | Out-Null
-        Set-Content -LiteralPath (Join-Path $cargo 'config.toml') -Encoding utf8NoBOM -Value @(
+        Set-Shared (Join-Path $cargo 'config.toml') @(
           '[source.crates-io]', 'replace-with = "home"', '', '[source.home]', "registry = `"sparse+$cache/cargo/crates/`"")
         $nuget = Join-Path $env:APPDATA 'NuGet'
         New-Item -ItemType Directory -Force $nuget | Out-Null
-        Set-Content -LiteralPath (Join-Path $nuget 'NuGet.Config') -Encoding utf8NoBOM -Value @(
+        Set-Shared (Join-Path $nuget 'NuGet.Config') @(
           '<?xml version="1.0" encoding="utf-8"?>', '<configuration>', '  <packageSources>', '    <clear />',
           "    <add key=`"home`" value=`"$cache/nuget/nuget/v3/index.json`" protocolVersion=`"3`" />",
           '  </packageSources>', '</configuration>')
