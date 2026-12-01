@@ -1,9 +1,10 @@
-name: Fleet
+name: Suite upkeep
 
-# fleet.json decides the topics each repository carries: its suites (ci- topics) and setting
-# topics, which everything that acts on it reads from Forgejo (PIPT-78). A pull request that
-# changes the list or how it is applied shows the changes it would make; its merge makes
-# them.
+# After each push to main, keeps the repositories on the suites in step with them, from each
+# repository's own state on Forgejo (suites/upkeep.mjs): a CI_SUITES_REF naming a branch here
+# that is gone goes back to main, and a release repository's new latest download takes its
+# first pin. Which topics a repository carries is infra-bootstrap's list (PIPT-78). A pull
+# request that changes how this is done shows what it would do.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -12,11 +13,11 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: fleet-${{ github.ref }}
+  group: suite-upkeep-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  align:
+  upkeep:
     runs-on: ubuntu-latest
     enable-openid-connect: true
     steps:
@@ -27,37 +28,33 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
-          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          if [ "$EVENT" = workflow_dispatch ]; then echo run=true >> "$GITHUB_OUTPUT"; exit 0; fi
-          from=${BASE:-$BEFORE}
-          if [ -z "$from" ] || [ "$from" = 0000000000000000000000000000000000000000 ]; then echo run=true >> "$GITHUB_OUTPUT"; exit 0; fi
-          range="$from...HEAD"; [ "$EVENT" = pull_request ] || range="$from..HEAD"
-          if git diff --name-only "$range" | grep -qxE 'fleet\.json|suites/fleet\.mjs|suites/config\.mjs|suites/topics\.mjs|suites/lib\.mjs|\.forgejo/workflows/fleet\.yml'; then
+          if [ "$EVENT" != pull_request ]; then echo run=true >> "$GITHUB_OUTPUT"; exit 0; fi
+          if git diff --name-only "$BASE...HEAD" | grep -qxE 'suites/upkeep\.mjs|suites/config\.mjs|suites/topics\.mjs|suites/lib\.mjs|\.forgejo/workflows/suite-upkeep\.yml'; then
             echo run=true >> "$GITHUB_OUTPUT"
           fi
       - uses: ./actions/suite
         if: steps.scope.outputs.run == 'true'
-      # The plan sets this repository's own topics, so it writes too (pipeline-templates-write
-      # admits a pull request).
+      # The plan signs in as the apply does, so a pull request proves the token
+      # (pipeline-templates-write admits a pull request).
       - id: forgejo-plan
         if: steps.scope.outputs.run == 'true' && github.event_name == 'pull_request'
         uses: ./actions/forgejo-token
         with:
           access: write
-      - name: Show what the merge would change
+      - name: Show what it would do
         if: steps.scope.outputs.run == 'true' && github.event_name == 'pull_request'
         env:
           TOKEN: ${{ steps.forgejo-plan.outputs.token }}
-        run: node suites/fleet.mjs plan
+        run: node suites/upkeep.mjs plan
       - id: forgejo-write
         if: steps.scope.outputs.run == 'true' && github.event_name != 'pull_request'
         uses: ./actions/forgejo-token
         with:
           access: write
-      - name: Align every repository
+      - name: Keep the repositories in step
         if: steps.scope.outputs.run == 'true' && github.event_name != 'pull_request'
         env:
           TOKEN: ${{ steps.forgejo-write.outputs.token }}
-        run: node suites/fleet.mjs apply
+        run: node suites/upkeep.mjs apply

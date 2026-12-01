@@ -21,7 +21,8 @@ export const rustBuilds = {
 const lints = ['typos', 'machete', 'audit'];
 export const serviceNames = Object.keys(serviceImages);
 
-// Every topic the suites read: with nas and the applier- topics below, every topic Fleet owns besides `ci-`.
+// Every topic the suites read: with nas and the applier- topics below, every topic
+// infra-bootstrap's list sets besides `ci-` (tofu/forgejo-repositories.tf).
 export const settingTopics = [
   ...testTools.flatMap(tool => [`${tool}-test-linux`, `${tool}-test-windows`]),
   'go-race', ...lints.map(lint => `rust-${lint}`), 'windows-powershell',
@@ -39,7 +40,7 @@ const known = new Set(settingTopics);
 // it and reports so on ntfy's activity topic as the source <service>/<where> (avatar-pack's is
 // applier-avatars.home, home's avatars service loading each of its releases, AVATARS-6). homesvc
 // reads nas itself, so a repository it applies says nas, never applier-homesvc.nas. The suites
-// read neither; they are setting topics so that the list sets them.
+// read neither; they are setting topics so that infra-bootstrap's list sets them.
 export const applierTopic = /^applier-([a-z0-9][a-z0-9-]*)\.([a-z0-9][a-z0-9-]*)$/;
 export const isApplyTopic = topic => topic === 'nas' || applierTopic.test(topic);
 export const isSettingTopic = topic => known.has(topic) || isApplyTopic(topic);
@@ -124,8 +125,8 @@ export async function readTopics(repo, {token = process.env.TOKEN, get = request
 }
 
 // The owners' live repositories, as Forgejo's search returns them, each with its topics:
-// archived ones and mirrors aside. What acts on every repository (Fleet, take-ups) finds them
-// here and chooses by their topics, never by a list.
+// archived ones and mirrors aside. What acts on every repository (take-ups, suite upkeep) finds
+// them here and chooses by their topics, never by a list.
 export const owners = ['romaine-life', 'nelsong6'];
 export async function ownedRepositories({token = process.env.TOKEN, base = server(), get = request, archived = false} = {}) {
   const found = [];

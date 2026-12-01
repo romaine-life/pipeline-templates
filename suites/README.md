@@ -18,28 +18,32 @@ the running repository's, and a take-up finds the repositories it goes to by the
 owners' live repositories (Forgejo's search, archived ones and mirrors aside). A repository
 with no `ci-` topic runs no suite, and an archived one none at all.
 
-## The fleet list
+## The list of repositories
 
-`fleet.json` at this repository's root decides which topics each repository carries: the
-suites it takes and its setting topics. Nothing else reads it. The `Fleet` workflow aligns
-every owned repository to it: on a PR it prints what the merge would change, and the merge
-changes it. The list moves to infra-bootstrap's OpenTofu, which will set the same topics
-(PIPT-78).
+Which topics each repository carries, and which suites its default branch requires, are
+infra-bootstrap's list: `tofu/forgejo-repositories.tf` in romaine-life/infra-bootstrap, applied
+by its OpenTofu (PIPT-78). Putting a repository on the suites, changing its suites or settings,
+or taking it off is a PR there. Nothing here reads the list.
 
-- A listed repository's `ci-` topics become exactly `ci-<suite>` for each suite listed,
-  and its setting topics exactly the entry's `topics`.
-- Its default branch requires each suite's pull-request statuses, `Suite <suite> / *
-  (pull_request)`, `default` included.
-- A repository the list doesn't name carries no `ci-` or setting topics.
-- A repository the list names that has since been archived is skipped, with a line saying so.
-- Any other topic, one set by hand, is left as it is.
+- A listed repository's topics are exactly its entry's, `ci-<suite>` ones included.
+- Its default branch, once it has a commit, requires each suite's pull-request statuses,
+  `Suite <suite> / * (pull_request)`, `default` included.
+
+The suites validate what a repository carries when they read it (`config.mjs`): a topic
+combination that can't run, such as `web-static` beside `web-image`, fails the suite.
+
+### Suite upkeep
+
+After each push to main here, the `Suite upkeep` workflow (`suites/upkeep.mjs`) goes through the
+owners' live repositories on the suites, found by their own topics as a take-up finds them:
+
 - A `CI_SUITES_REF` naming a pipeline-templates branch that no longer exists is removed, so
   the repository's suites come from `main` again.
-- A release download that keeps only its newest file (`latest`) and has no lock yet gets its
-  first pin: Fleet starts the repository's `release/dependencies.yml`.
+- A release repository (`ci-release`) with a download that keeps only its newest file
+  (`latest`) and has no lock yet gets its first pin: upkeep starts the repository's
+  `release/dependencies.yml`.
 
-An entry is `{"suites": [...], "topics": [...]}`. `config.mjs` validates it, and what a
-repository carries the same way when a suite reads it; an unknown field or topic fails.
+A PR that changes how it does this shows what it would do.
 
 ### What applies a repository
 

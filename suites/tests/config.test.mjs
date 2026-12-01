@@ -1,14 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import {config, fleet, suitesOf, validate} from '../config.mjs';
+import {config, suitesOf, validate} from '../config.mjs';
 import {currentTopics, isSettingTopic, resolve, settingTopics, validTopic} from '../topics.mjs';
 import {checkVariants} from '../fingerprints.mjs';
 import {serviceImages} from '../conventions.mjs';
 import {rustTargets} from '../layout.mjs';
-import {checksFor, emptyRule, listed, missingPins, topicsFor} from '../fleet.mjs';
+import {missingPins, upkeep} from '../upkeep.mjs';
 
 test('unknown settings and unsafe paths fail visibly', () => {
   for (const bad of [{}, {suites: ['nope']}, {suites: ['default']}, {suites: ['go', 'go']}, {suites: [], go: {command: 'whatever'}},
@@ -30,18 +27,18 @@ test('unknown settings and unsafe paths fail visibly', () => {
   assert.deepEqual(validate({suites: ['python'], topics: ['nas']}).topics, ['nas']);
   // applier-<service>.<where>: another service applies the repo and reports so as that source (AVATARS-6).
   assert.deepEqual(validate({suites: ['go', 'release'], topics: ['applier-avatars.home', 'release-module']}).topics, ['applier-avatars.home', 'release-module']);
-  // Fleet owns them as it does the suites' settings, of which they select none.
+  // infra-bootstrap's list sets them as it does the suites' settings, of which they select none.
   assert.ok(isSettingTopic('nas') && isSettingTopic('applier-avatars.home') && !isSettingTopic('applier-avatars'));
   assert.deepEqual(resolve({suites: ['go']}, ['nas', 'applier-avatars.home', 'go-race']), {suites: ['go'], go: {race: ['./...']}, topics: ['go-race']});
 });
 
-test('setting topics are Forgejo topics, never a suite, and the list holds only them', () => {
+test("setting topics are Forgejo topics, never a suite, and a repository's settings are only them", () => {
   for (const topic of settingTopics) assert.ok(validTopic(topic) && !topic.startsWith('ci-'), topic);
   for (const topics of [['ci-go'], ['game'], ['go-race', 'go-race'], 'go-race']) assert.throws(() => validate({suites: ['go'], topics}), JSON.stringify(topics));
   assert.throws(() => validate({suites: ['go'], topics: settingTopics.slice(0, 25)}), /25 topics/);
 });
 
-test('a selected value is in the list exactly when its topic is', () => {
+test('a selected value comes only from its topic', () => {
   const image = `artifacts.home.romaine.life/dockerhub/library/postgres:17@sha256:${'a'.repeat(64)}`;
   validate({suites: ['go'], topics: ['service-postgres']});
   for (const bad of [{suites: ['go'], topics: ['service-postgres'], service: {postgres: image}},
@@ -83,8 +80,6 @@ test('topics select the settings the suites read', () => {
 });
 
 test('a repository runs the suites and settings its own topics name, and one with none runs no suite', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-'));
-  const file = path.join(dir, 'fleet.json');
   const saved = process.env.CI_TOPICS;
   try {
     // Its ci- topics are its suites; default always runs, and a topic naming no suite is none.
@@ -96,48 +91,15 @@ test('a repository runs the suites and settings its own topics name, and one wit
     assert.throws(() => config('o/one'), /topics weren't read/);
     process.env.CI_TOPICS = '["ci-go","go-test-windows","go-test-linux"]';
     assert.deepEqual(config('o/one').go.platforms, ['ubuntu-latest', 'windows-latest']);
-    // As Fleet leaves a repository the list doesn't name: no ci- or setting topic.
+    // No ci- or setting topic: no suite and no settings.
     assert.deepEqual(config('o/other', ['game']), {suites: []});
-    // What a repository carries holds as a fleet entry must.
+    // What a repository carries must hold, so a suite fails a combination that can't run.
     assert.throws(() => config('o/one', ['ci-web-app', 'web-static', 'web-image']), /not both/);
     assert.throws(() => config('o/one', ['ci-python', 'nas', 'applier-avatars.home']), /carries nas/);
     assert.throws(() => currentTopics('{"go-race":true}'), /JSON list/);
-    fs.writeFileSync(file, JSON.stringify({repos: {'not a name': {suites: []}}}));
-    assert.throws(() => fleet(file), /owner\/repo/);
   } finally {
     if (saved === undefined) delete process.env.CI_TOPICS; else process.env.CI_TOPICS = saved;
-    fs.rmSync(dir, {recursive: true, force: true});
   }
-});
-
-test('Fleet aligns the live repositories the list names, skips an archived one, and fails on any other name', () => {
-  const found = [{full_name: 'o/live'}, {full_name: 'o/unlisted'}, {full_name: 'o/retired', archived: true}];
-  const lines = [];
-  assert.deepEqual(listed(['o/live', 'o/retired'], found, line => lines.push(line)).map(r => r.full_name), ['o/live', 'o/unlisted']);
-  assert.deepEqual(lines, ['o/retired: archived, so left as it is (fleet.json still names it)']);
-  assert.throws(() => listed(['o/typo'], found, () => {}), /fleet\.json names o\/typo, which is not a live repository/);
-});
-
-test('Fleet owns ci- and setting topics, and leaves any other topic as it is', () => {
-  // nas and applier- topics are Fleet's too.
-  assert.deepEqual(topicsFor(['nas', 'applier-x.home', 'game'], ['python'], ['applier-avatars.home']), ['applier-avatars.home', 'ci-python', 'game']);
-  assert.deepEqual(topicsFor(['game', 'ci-old', 'go-race', 'rust-audit'], ['go'], ['go-race', 'windows-powershell']), ['ci-go', 'game', 'go-race', 'windows-powershell']);
-  assert.deepEqual(topicsFor(['game', 'ci-go', 'go-race'], []), ['game']);
-  // app is a setting topic: Fleet puts it on, and takes it off a repository whose entry drops it.
-  assert.deepEqual(topicsFor(['game', 'ci-go'], ['go', 'release'], ['app', 'release-go']), ['app', 'ci-go', 'ci-release', 'game', 'release-go']);
-  assert.deepEqual(topicsFor(['app', 'ci-go'], ['go'], ['go-race']), ['ci-go', 'go-race']);
-});
-
-test('Fleet takes only its own rule off an empty repository, so its first push can land', () => {
-  const checks = checksFor(['go', 'release']);
-  assert.equal(emptyRule({enable_push: false, enable_status_check: true, status_check_contexts: [...checks].reverse()}, checks), true);
-  assert.equal(emptyRule({enable_push: true, enable_status_check: true, status_check_contexts: checks}, checks), false, 'pushes allowed: set by hand');
-  assert.equal(emptyRule({enable_push: false, enable_status_check: true, status_check_contexts: [...checks, 'other']}, checks), false, 'another check: set by hand');
-  assert.equal(emptyRule({enable_push: false, enable_status_check: false}, checks), false);
-});
-
-test('the real fleet list is valid', () => {
-  assert.ok(Object.keys(fleet()).length > 0);
 });
 
 // A service- topic starts its service from the one image every repository's tests use.
@@ -174,7 +136,7 @@ glibc = "2.35"
   }
 });
 
-test("Fleet takes a latest download's first pin when its lock doesn't exist yet", () => {
+test("Suite upkeep takes a latest download's first pin when its lock doesn't exist yet", () => {
   const list = JSON.stringify([
     {latest: 'https://artifacts.home.romaine.life/general/x/a-latest.7z', lock: 'release/a.lock', extract: '*/a.exe', destination: 'dist/a.exe'},
     {latest: 'https://artifacts.home.romaine.life/general/x/a-latest.7z', lock: 'release/a.lock', extract: '*/b.dat', destination: 'dist/b.dat'},
@@ -183,4 +145,34 @@ test("Fleet takes a latest download's first pin when its lock doesn't exist yet"
   assert.deepEqual(missingPins(list, lock => lock === 'release/a.lock'), [], 'a pin that exists is left to the hand-run take-up');
   assert.deepEqual(missingPins('', () => false), [], 'no release/dependencies.json');
   assert.deepEqual(missingPins('{', () => false), [], 'an unreadable list is the release check\'s to fail');
+});
+
+test('Suite upkeep reads only what each repository carries: a gone CI_SUITES_REF goes back to main, and a release takes its first pin', async () => {
+  const owned = (name, topics, more = {}) => ({full_name: name, owner: {login: 'romaine-life'}, topics, default_branch: 'main', ...more});
+  const repos = [
+    owned('romaine-life/piloted', ['ci-go']),
+    owned('romaine-life/pinned', ['ci-release', 'release-rust']),
+    owned('romaine-life/fresh', ['ci-release'], {empty: true}),
+    owned('romaine-life/off-ci', ['game']),
+  ];
+  const list = Buffer.from(JSON.stringify([{latest: 'https://artifacts.home.romaine.life/general/x/a-latest.7z', lock: 'release/a.lock', destination: 'dist/a.exe'}])).toString('base64');
+  const calls = [];
+  const get = async (url, {method = 'GET'} = {}) => {
+    const route = new URL(url).pathname.replace('/api/v1/repos/', '');
+    calls.push(`${method} ${route}`);
+    if (route === 'romaine-life/piloted/actions/variables/CI_SUITES_REF' && method === 'GET') return {data: 'gone-branch'};
+    if (route.startsWith('romaine-life/pinned/contents/release/dependencies.json')) return {content: list};
+    return null;
+  };
+  const lines = [];
+  assert.equal(await upkeep('plan', {repos, get, log: line => lines.push(line)}), 2);
+  assert.deepEqual(lines, ['romaine-life/piloted: CI_SUITES_REF gone-branch, a branch that no longer exists -> main',
+    'romaine-life/pinned: takes its first pin (release/a.lock)', '2 change(s) to make']);
+  assert.ok(calls.every(call => call.startsWith('GET ')), 'a plan changes nothing');
+  assert.ok(!calls.some(call => call.includes('off-ci')), 'a repository on no suite is asked nothing');
+  assert.ok(!calls.some(call => call.includes('fresh/contents')), 'an empty repository has no downloads to pin');
+  calls.length = 0;
+  assert.equal(await upkeep('apply', {repos, get, log: () => {}}), 2);
+  assert.ok(calls.includes('DELETE romaine-life/piloted/actions/variables/CI_SUITES_REF'));
+  assert.ok(calls.some(call => call.startsWith('POST romaine-life/pinned/actions/workflows/release%2Fdependencies.yml/')), 'the first pin is taken');
 });

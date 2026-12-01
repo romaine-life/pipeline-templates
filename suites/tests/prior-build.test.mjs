@@ -34,8 +34,8 @@ test('a release build depends on the pipeline-templates files it runs, not the r
     'suites/release/ci.yml':'jobs:\n  check-build:\n    steps:\n    - uses: ./_ci/actions/rust-toolchain\n    - run: node _ci/suites/release/build.mjs\n',
     'suites/release/build.mjs':"import {run} from '../lib.mjs';\nrun('x',[path.join(suites,kind,'build.mjs')]);\n",
     'suites/rust/build.mjs':"import {tool} from '../tools.mjs';\nconst data='rust/targets.json';\n",
-    'suites/rust/targets.json':'{}','suites/lib.mjs':"export const docs='README.md';const fleet='fleet.json';\n",'suites/tools.mjs':'',
-    'suites/go/build.mjs':'go','suites/tofu/plan.mjs':'tofu','suites/package-lock.json':'{}','README.md':'docs','fleet.json':'{}',
+    'suites/rust/targets.json':'{}','suites/lib.mjs':"export const docs='README.md';\n",'suites/tools.mjs':'',
+    'suites/go/build.mjs':'go','suites/tofu/plan.mjs':'tofu','suites/package-lock.json':'{}','README.md':'docs',
     'actions/rust-toolchain/action.yml':'rust','actions/rust-toolchain/tests/t.js':'test','actions/setup-go/action.yml':'go','actions/pins.txt':'pins',
   };
   const inputs=()=>suiteInputs(['rust'],{entries:Object.keys(files).map(file=>({path:file,oid:file})),read:oid=>files[oid]});

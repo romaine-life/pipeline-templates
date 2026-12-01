@@ -1,33 +1,20 @@
-import path from 'node:path';
-import {capture, readJSON, templates} from './lib.mjs';
+import {capture} from './lib.mjs';
 import {applierTopic, currentTopics, isSettingTopic, providerType, resolve, validTopic} from './topics.mjs';
 import {layout} from './layout.mjs';
 
-// A fleet entry, as fleet.json holds it for the Fleet workflow to set: its suites, which become
-// its ci- topics, and its setting topics (topics.mjs), what applies the repository where it runs
-// (nas, applier-<service>.<where>) among them. Nothing else reads the list: a repository's
-// settings are the topics it carries (config below). Everything else follows from the
-// repository (layout.mjs, conventions.mjs).
+// A repository's CI is the topics it carries on Forgejo: its suites, its ci- topics, and its
+// setting topics (topics.mjs), what applies the repository where it runs (nas,
+// applier-<service>.<where>) among them. infra-bootstrap's list sets them
+// (tofu/forgejo-repositories.tf, PIPT-78); nothing here reads it. Everything else follows from
+// the repository (layout.mjs, conventions.mjs).
 const fields = ['suites', 'topics'];
-export const suiteNames =['default', 'go', 'rust', 'cmake', 'dotnet', 'python', 'release', 'cluster-service', 'web-app', 'tofu', 'docs', 'powershell', 'android'];
+export const suiteNames = ['default', 'go', 'rust', 'cmake', 'dotnet', 'python', 'release', 'cluster-service', 'web-app', 'tofu', 'docs', 'powershell', 'android'];
 
 export function currentRepository() {
   if (process.env.CI_REPOSITORY) return process.env.CI_REPOSITORY;
   if (process.env.GITHUB_REPOSITORY) return process.env.GITHUB_REPOSITORY;
   const url = capture('git', ['remote', 'get-url', 'origin']).replace(/\.git$/, '');
   return url.split(/[/:]/).slice(-2).join('/');
-}
-
-// The list the Fleet workflow sets the topics from (fleet.mjs), until infra-bootstrap's
-// OpenTofu sets them (PIPT-78).
-export function fleet(file = path.join(templates, 'fleet.json')) {
-  const value = readJSON(file);
-  if (!value.repos || Array.isArray(value.repos) || typeof value.repos !== 'object') throw new Error('fleet.json needs a repos map');
-  for (const [repo, entry] of Object.entries(value.repos)) {
-    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(`fleet.json: not an owner/repo name: ${repo}`);
-    validate(entry, repo);
-  }
-  return value.repos;
 }
 
 // A repository's suites are its ci- topics, default aside: it always runs.
@@ -37,7 +24,7 @@ export const suitesOf = topics => [...new Set(topics.filter(topic => topic.start
 // A repository's settings are the topics it carries, read from Forgejo when it runs
 // (topics.mjs): its suites and the selections its setting topics make, with the names its own
 // name gives and what its files decide (layout.mjs). One with no ci- topic runs no suite, and
-// one that carries neither kind, as Fleet leaves a repository the list doesn't name, has no settings.
+// one that carries neither kind has no settings.
 export function config(repo = currentRepository(), topics = currentTopics(), checkout) {
   const entry = {suites: suitesOf(topics), topics: [...new Set(topics.filter(isSettingTopic))].sort()};
   if (!entry.suites.length && !entry.topics.length) return {suites: []};
@@ -45,9 +32,9 @@ export function config(repo = currentRepository(), topics = currentTopics(), che
   return layout(settings(resolve(entry, entry.topics, repo)), repo, checkout);
 }
 
-// A repository's suites and setting topics, as a fleet entry or as it carries them; the
-// settings its topics give it must hold too.
-export function validate(value, where = 'fleet entry') {
+// A repository's suites and setting topics, as it carries them; the settings its topics give
+// it must hold too, so a suite fails a combination that can't run.
+export function validate(value, where = 'repository') {
   if (!value || Array.isArray(value) || typeof value !== 'object') throw new Error(`${where} must be an object`);
   if (!Array.isArray(value.suites) || value.suites.some(s => !suiteNames.includes(s) || s === 'default') || new Set(value.suites).size !== value.suites.length) {
     throw new Error(`${where}: suites must name each suite once (default is always included)`);

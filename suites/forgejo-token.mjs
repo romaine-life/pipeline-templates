@@ -14,7 +14,7 @@ export const audiences = {
   // write:repository and write:issue, for the suites' release, deploy and dependency
   // workflows and a release part's build.yml, on main or master (push or dispatch).
   write: 'u:1:a9240048-3b8f-42a0-b7ce-e592cd75d441',
-  // write:repository, for pipeline-templates' fleet.yml and tofu-providers.yml.
+  // write:repository, for pipeline-templates' suite-upkeep.yml, tofu-providers.yml and home-sync.yml.
   'romaine-life/pipeline-templates': 'u:1:ea00c132-73be-459f-ab1f-f0c02dba494d',
 };
 

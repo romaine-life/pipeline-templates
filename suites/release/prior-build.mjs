@@ -26,8 +26,7 @@ const readTemplate=oid=>capture('git',['-C',templates,'cat-file','blob',oid]);
 // The pipeline-templates files a release build runs, so a change anywhere else there doesn't
 // build again: the check-build job, every file of the actions it uses, and each script the
 // build reaches from release/build.mjs and its toolchains' build.mjs, followed through every
-// string in them that names a file here, documents and workflows aside. fleet.json is left
-// out: no build reads it; the repository's topics are its settings, which the fingerprint holds.
+// string in them that names a file here, documents and workflows aside.
 export function suiteInputs(kinds,{entries=templateTree(),read=readTemplate}={}) {
   const byPath=new Map(entries.map(entry=>[entry.path,entry.oid]));
   const job=YAML.parse(read(byPath.get('suites/release/ci.yml'))).jobs['check-build'];
@@ -57,7 +56,7 @@ export function followed(steps,scripts,byPath,read,skip=[]) {
     files.add(file);
     for(const [,,literal] of read(byPath.get(file)).matchAll(/(['"`])([^'"`$\n]+)\1/g)) {
       const candidates=literal.startsWith('.') ? [path.posix.join(path.posix.dirname(file),literal)] : [`suites/${literal}`,literal];
-      for(const candidate of candidates.filter(candidate=>byPath.has(candidate) && candidate!=='fleet.json' && !/\.(md|ya?ml)$/.test(candidate) && !tested(candidate))) {
+      for(const candidate of candidates.filter(candidate=>byPath.has(candidate) && !/\.(md|ya?ml)$/.test(candidate) && !tested(candidate))) {
         if(/\.m?js$/.test(candidate))pending.push(candidate);else files.add(candidate);
       }
     }

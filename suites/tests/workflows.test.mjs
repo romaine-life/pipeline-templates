@@ -116,7 +116,7 @@ test('matrix display names and cache provenance identify only toolchain and targ
 // own identity (actions/forgejo-token, SES-267): nothing reads a stored token.
 const tokenWorkflows=()=>[
   ...fs.readdirSync(suites,{withFileTypes:true}).filter(d=>d.isDirectory()).flatMap(d=>fs.readdirSync(path.join(suites,d.name)).filter(f=>f.endsWith('.yml')).map(f=>path.join(suites,d.name,f))),
-  ...['fleet','tofu-providers','home-sync'].map(name=>path.join(suites,'..','.forgejo','workflows',`${name}.yml`)),
+  ...['suite-upkeep','tofu-providers','home-sync'].map(name=>path.join(suites,'..','.forgejo','workflows',`${name}.yml`)),
 ];
 const tokenOf=(job,step)=>{
   const refs=Object.values(step.env || {}).join(' ').match(/steps\.([\w-]+)\.outputs\.token/g) || [];

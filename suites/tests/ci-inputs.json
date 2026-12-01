@@ -30,8 +30,7 @@
     "actions/suite/**",
     "actions/release-version/**",
     "actions/prune-releases/**",
-    "suites/README.md",
-    "fleet.json"
+    "suites/README.md"
   ],
   "prune-releases": [
     "actions/prune-releases/**"
