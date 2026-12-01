@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {releaseVersion, prefixFrom, seriesFromTags} = require('../version.js');
+const {releaseVersion, nextTag, prefixFrom, seriesFromTags} = require('../version.js');
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
@@ -116,6 +116,21 @@ test('without a prefix the series is the newest tag\'s', async () => {
   assert.equal(seriesFromTags(['v1.25.37.0', 'v1.24.9.0', 'v1.26.0'], '.0'), 'v1.25');
   assert.equal(seriesFromTags(['v0.1.7', 'coach-v0.3.2'], '', 'coach'), 'coach-v0.3');
   assert.equal(seriesFromTags(['v0.1.10', 'v0.1.9', 'v0.2.0'], ''), 'v0.2');
+});
+
+// anvil decides a pull request's version from the tags it holds through the same numbering
+// (suites/decide.mjs --tags): the tag a release would reserve and a build's `next` alike.
+test('the next tag is what a release reserves and a build stamps', async () => {
+  const names = ['v1.4.5', 'v1.5.1', 'v1.5.0', 'v0.9.20', 'coach-v0.3.2'];
+  assert.equal(nextTag(names), 'v1.5.2');
+  assert.equal(nextTag(names, {series: 'v0.9'}), 'v0.9.21');
+  assert.equal(nextTag(names, {series: 'v2.0'}), 'v2.0.0');
+  assert.equal(nextTag(names, {component: 'coach'}), 'coach-v0.3.3');
+  assert.equal(nextTag(['v1.25.24.0', 'v1.25.9'], {series: 'v1.25', suffix: '.0'}), 'v1.25.25.0');
+  assert.equal(nextTag([]), 'v0.1.0');
+  const f = forgejo(names.map(name => tag(name)));
+  assert.equal((await run(f, {publish: false, pullRequest: '7'})).next, nextTag(names));
+  assert.equal((await run(f, {publish: true, sha: A})).version, nextTag(names));
 });
 
 test('a repo with no tags starts at v0.1.0', async () => {

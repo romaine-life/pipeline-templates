@@ -5,6 +5,10 @@ import path from 'node:path';
 import YAML from 'yaml';
 import {suites} from '../lib.mjs';
 import {nativeJob,workflowJobName} from '../fingerprints.mjs';
+// A PR check job reads the plan of a run anvil started, or a native run's scope job (MQ-12 expand).
+const either=name=>`\${{ github.event.plan.outputs.${name} || needs.scope.outputs.${name} }}`;
+const suiteRef='${{ github.event.plan.suites_sha || needs.scope.outputs.suite-sha }}';
+const hasLocal="(github.event.plan.outputs.has-local == 'true' || needs.scope.outputs.has-local == 'true')";
 test('host jobs never request services, and history is limited to diff consumers',()=>{
   for(const suite of fs.readdirSync(suites,{withFileTypes:true}).filter(d=>d.isDirectory() && !['tests','node_modules'].includes(d.name))){
     for(const file of fs.readdirSync(path.join(suites,suite.name)).filter(f=>f.endsWith('.yml'))){
@@ -15,7 +19,7 @@ test('host jobs never request services, and history is limited to diff consumers
         for(const step of job.steps || []){
           if(step.with?.['fetch-depth']===0)assert.ok(name==='scope',`${suite.name}/${name}: unnecessary history`);
           // A web app's tests get history only when its entry says they compare with the base.
-          if(typeof step.with?.['fetch-depth']==='string')assert.equal(`${suite.name}/${name}:${step.with['fetch-depth']}`,"web-app/check-test:${{ needs.scope.outputs.test-history == 'true' && '0' || '1' }}");
+          if(typeof step.with?.['fetch-depth']==='string')assert.equal(`${suite.name}/${name}:${step.with['fetch-depth']}`,"web-app/check-test:${{ (github.event.plan.outputs.test-history == 'true' || needs.scope.outputs.test-history == 'true') && '0' || '1' }}");
         }
       }
     }
@@ -29,13 +33,14 @@ test('platform checks are fixed jobs with independent conditions and complete co
     for(const [platform,runner] of [['linux','ubuntu-latest'],['windows','windows-latest']]) {
       const name=`check-test-${platform}`,job=workflow.jobs[name];
       assert.equal(job['runs-on'],runner);assert.equal(job.strategy,undefined);assert.equal(job.env,undefined);
-      assert.equal(job.if,`github.event_name == 'pull_request' && needs.scope.outputs.test-${platform} == 'true'`);
+      assert.equal(job.if,`github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.test-${platform} == 'true' || needs.scope.outputs.test-${platform} == 'true')`);
       assert.equal(workflow.jobs.scope.outputs[`test-${platform}`],`\${{ steps.scope.outputs.test-${platform} }}`);
       assert.ok(workflow.jobs['reused-checks'].needs.includes(name));
     }
   }
   const release=YAML.parse(fs.readFileSync(path.join(suites,'release/ci.yml'),'utf8'));
-  for(const name of ['build','check-build'])assert.equal(release.jobs[name].strategy.matrix,'${{ fromJSON(needs.scope.outputs.matrix) }}');
+  assert.equal(release.jobs.build.strategy.matrix,'${{ fromJSON(needs.scope.outputs.matrix) }}');
+  assert.equal(release.jobs['check-build'].strategy.matrix,'${{ fromJSON(github.event.plan.outputs.matrix || needs.scope.outputs.matrix) }}');
   assert.match(release.jobs.finalize.if,/always\(\)/);assert.match(release.jobs['reused-checks'].if,/always\(\)/);
 });
 
@@ -49,7 +54,7 @@ test('PR packaging signs and verifies assembled assets with the merge signer, wi
   assert.ok(assemble>=0 && assemble<sign && sign<smoke);
   const merge=workflow.jobs.finalize.steps.find(step=>step.run==='node _ci/suites/release/sign-linux.mjs');
   for(const key of ['AT_TERMINAL_PFX','AT_TERMINAL_PFX_PASSWORD'])assert.equal(steps[sign].env[key],merge.env[key]);
-  assert.equal(steps[sign].env.VERSION,'${{ needs.scope.outputs.check-version }}');
+  assert.equal(steps[sign].env.VERSION,either('check-version'));
   assert.equal(workflow.jobs['check-build'].steps.find(step=>step.run==='node _ci/suites/release/build.mjs').env.VERSION,steps[sign].env.VERSION);
   assert.equal(steps.some(step=>/\bpublish\b|protocol\.mjs/.test(step.run || '')),false);
   assert.equal(steps[sign].env.TOKEN,undefined);
@@ -68,7 +73,7 @@ test('checks use frozen scripts and the pass recorder waits for every native res
   for(const suite of fs.readdirSync(suites,{withFileTypes:true}).filter(dir=>dir.isDirectory() && fs.existsSync(path.join(suites,dir.name,'ci.yml')))) {
     const workflow=YAML.parse(fs.readFileSync(path.join(suites,suite.name,'ci.yml'),'utf8'));
     for(const [name,job] of Object.entries(workflow.jobs).filter(([name])=>name.startsWith('check-'))) {
-      assert.equal(job.steps.find(step=>step.with?.path==='_ci').with.ref,'${{ needs.scope.outputs.suite-sha }}');
+      assert.equal(job.steps.find(step=>step.with?.path==='_ci').with.ref,suiteRef);
       assert.ok(workflow.jobs['reused-checks'].needs.includes(name));
       assert.equal(job.steps.some(step=>step.id==='receipt'),false);
     }
@@ -103,7 +108,7 @@ test('matrix display names and cache provenance identify only toolchain and targ
   }
   // A web app's tests are a job per npm package, named for its folder.
   const web=YAML.parse(fs.readFileSync(path.join(suites,'web-app/ci.yml'),'utf8'));
-  assert.equal(web.jobs['check-test'].strategy.matrix,'${{ fromJSON(needs.scope.outputs.test-packages) }}');
+  assert.equal(web.jobs['check-test'].strategy.matrix,'${{ fromJSON(github.event.plan.outputs.test-packages || needs.scope.outputs.test-packages) }}');
   assert.equal(nativeJob('web-app.test','frontend'),'check-test (frontend)');
   assert.equal(workflowJobName(web,'check-test',{package:'.'}),'check-test (.)');
   assert.throws(()=>workflowJobName(web,'check-test'),/needs its matrix values/);
@@ -186,7 +191,8 @@ test('a started run reads pipeline-templates at one commit throughout',()=>{
           if(step.with?.repository!=='romaine-life/pipeline-templates')continue;
           if(index===0)assert.equal(step.with.ref,"${{ vars.CI_SUITES_REF || 'main' }}",`${where} ${name}`);
           // The first job (scope; go/group.yml's plan) names the commit every later job reads.
-          else assert.equal(step.with.ref,`\${{ needs.${jobs[0][0]}.outputs.suite-sha }}`,`${where} ${name}`);
+          // A PR check job's is the plan's in a run anvil started (MQ-12).
+          else assert.equal(step.with.ref,file==='ci.yml' && name.startsWith('check-') ? suiteRef : `\${{ needs.${jobs[0][0]}.outputs.suite-sha }}`,`${where} ${name}`);
         }
       }
     }
@@ -257,7 +263,7 @@ test("a PR's image check stamps the tag its merge would take and keeps the image
     assert.equal(jobs.scope.steps.find(step=>step.run===`node _ci/suites/cluster-service/prior-image.mjs attest ${kind}`).env.VERSION,'${{ steps.version.outputs.next }}');
     assert.equal(jobs.scope.outputs['check-version'],'${{ steps.version.outputs.next }}');
     const steps=jobs['check-image'].steps,check=steps.findIndex(step=>step.run===`node _ci/suites/${suite}/image.mjs check`),keep=steps.findIndex(step=>step.uses==='forgejo/upload-artifact@v4');
-    assert.equal(steps[check].env.VERSION,'${{ needs.scope.outputs.check-version }}');
+    assert.equal(steps[check].env.VERSION,either('check-version'));
     assert.ok(check>=0 && keep>check,suite);assert.equal(steps[keep].with.name,'check-image');assert.equal(steps[keep].with.path,'.ci-image/');
     assert.equal(jobs.publish.steps.find(step=>step.run===`node _ci/suites/${suite}/image.mjs publish`).env.TOKEN,'${{ secrets.GITHUB_TOKEN }}');
   }
@@ -279,7 +285,7 @@ test("a release's joined image is attested by its scope, kept by check-package a
   const attest=jobs.scope.steps.find(step=>step.run==='node _ci/suites/cluster-service/prior-image.mjs attest ${{ steps.scope.outputs.joined-image }}');
   assert.equal(attest.env.VERSION,'${{ steps.version.outputs.next }}');assert.match(attest.if,/joined-image != ''/);
   const steps=jobs['check-package'].steps,check=steps.findIndex(step=>step.run==='node _ci/suites/release/image.mjs check'),keep=steps.findIndex(step=>step.uses==='forgejo/upload-artifact@v4');
-  assert.equal(steps[check].env.VERSION,'${{ needs.scope.outputs.check-version }}');
+  assert.equal(steps[check].env.VERSION,either('check-version'));
   assert.ok(check>=0 && keep>check);assert.equal(steps[keep].with.name,'check-image');assert.equal(steps[keep].with.path,'.ci-image/');
   for(const job of ['finalize','module'])assert.equal(jobs[job].steps.find(step=>step.run==='node _ci/suites/release/image.mjs publish').env.TOKEN,'${{ secrets.GITHUB_TOKEN }}',job);
   // A module's joined image is checked, and kept, by the cluster-service suite.
@@ -296,8 +302,8 @@ test("a joined image beside an external part alone is versioned, checked, kept, 
   // check-package runs after check-build, or with it skipped, and only its image check runs without builds.
   const pkg=jobs['check-package'];
   assert.match(pkg.if,/^always\(\) && !cancelled\(\) && /);assert.match(pkg.if,/needs\.check-build\.result != 'failure'/);assert.match(pkg.if,/local-part == 'true'/);
-  for(const run of ['node _ci/suites/release/assemble.mjs','node _ci/suites/release/sign-linux.mjs','node _ci/suites/release/metadata.mjs'])assert.equal(pkg.steps.find(step=>step.run===run).if,"needs.scope.outputs.has-local == 'true'",run);
-  assert.equal(pkg.steps.find(step=>step.uses==='forgejo/download-artifact@v4').if,"needs.scope.outputs.has-local == 'true'");
+  for(const run of ['node _ci/suites/release/assemble.mjs','node _ci/suites/release/sign-linux.mjs','node _ci/suites/release/metadata.mjs'])assert.equal(pkg.steps.find(step=>step.run===run).if,hasLocal,run);
+  assert.equal(pkg.steps.find(step=>step.uses==='forgejo/download-artifact@v4').if,hasLocal);
   assert.equal(pkg.steps.find(step=>step.run==='node _ci/suites/release/image.mjs check').if,undefined);
   // The merge's finalize publishes the image and stages its image.txt as the release's own part.
   for(const run of ['node _ci/suites/release/image.mjs publish','node _ci/suites/release/protocol.mjs stage'])assert.match(jobs.finalize.steps.find(step=>step.run===run).if,/local-part == ''true''|local-part == 'true'/,run);
@@ -308,5 +314,150 @@ test('each release job that can leave the release status pending fails it when t
   for(const name of ['reserve','build','finalize']) {
     const last=release.jobs[name].steps.at(-1);
     assert.deepEqual(last,{run:'node _ci/suites/release/protocol.mjs abandon',if:'failure()',env:{TOKEN:'${{ secrets.GITHUB_TOKEN }}'}},name);
+  }
+});
+
+// An Actions expression as Forgejo's runner reads it (act's exprparser): && and || give an
+// operand, a missing property is null, and == between unlike types compares them as numbers,
+// so null == '' holds (both are 0). A condition with no status function runs after success()
+// on the runner and after always() on the server, as act's EvaluateIf does; a step's success()
+// is its job's so far (step).
+function evaluate(expression,context,{server=false,step=false}={}) {
+  const tokens=[],lexer=/\s*(?:(\|\||&&|==|!=|!|\(|\)|,)|('(?:[^']|'')*')|([A-Za-z_][\w-]*(?:\.[\w-]+)*)|(\d+))/y;
+  for(let m;lexer.lastIndex<expression.length && (m=lexer.exec(expression));)tokens.push(m[1] ?? m[2] ?? m[3] ?? m[4]);
+  assert.equal(lexer.lastIndex,expression.length,`can't read ${expression}`);
+  let at=0,status=false;
+  const truthy=value=>!(value===null || value===false || value===0 || value==='' || Number.isNaN(value));
+  const number=value=>value===null ? 0 : typeof value==='boolean' ? Number(value) : typeof value==='number' ? value : typeof value==='string' ? (value==='' ? 0 : /^-?\d+(\.\d+)?$/.test(value) ? Number(value) : NaN) : NaN;
+  const equal=(a,b)=>typeof a===typeof b && (a===null)===(b===null) ? (typeof a==='string' ? a.toLowerCase()===b.toLowerCase() : a===b) : number(a)===number(b);
+  const needs=Object.values(context.needs || {});
+  const calls={
+    always:()=>true,cancelled:()=>context.cancelled===true,
+    success:()=>context.cancelled!==true && (step || needs.every(need=>need.result==='success')),failure:()=>!step && needs.some(need=>need.result==='failure'),
+    format:(text,...args)=>text.replace(/\{(\d+)\}/g,(_,index)=>String(args[index] ?? '')),
+    contains:(text,part)=>String(text ?? '').toLowerCase().includes(String(part).toLowerCase()),
+  };
+  const lookup=name=>name.split('.').reduce((value,key)=>value!==null && typeof value==='object' && key in value ? value[key] : null,context);
+  const primary=()=>{
+    const token=tokens[at++];
+    if(token==='('){const value=or();assert.equal(tokens[at++],')');return value;}
+    if(token==='!')return !truthy(primary());
+    if(token.startsWith("'"))return token.slice(1,-1).replaceAll("''","'");
+    if(/^\d/.test(token))return Number(token);
+    if(token in {null:1,true:1,false:1})return JSON.parse(token);
+    if(tokens[at]==='(') {
+      at++;const args=[];
+      while(tokens[at]!==')'){args.push(or());if(tokens[at]===',')at++;}
+      at++;
+      if(['always','cancelled','success','failure'].includes(token))status=true;
+      assert.ok(calls[token],`no function ${token}`);return calls[token](...args);
+    }
+    return lookup(token);
+  };
+  const compare=()=>{let left=primary();while(['==','!='].includes(tokens[at])){const op=tokens[at++],right=primary();left=equal(left,right)===(op==='==');}return left;};
+  const and=()=>{let left=compare();while(tokens[at]==='&&'){at++;const right=compare();left=truthy(left) ? right : left;}return left;};
+  const or=()=>{let left=and();while(tokens[at]==='||'){at++;const right=and();left=truthy(left) ? left : right;}return left;};
+  const value=or();
+  return truthy(value) && (status || (server ? true : calls.success()));
+}
+// The condition a native run read before MQ-12: each either term its scope side alone, and the
+// status guard a job without always() had in its implicit success().
+const nativeOnly=expression=>expression
+  .replace(/\(github\.event\.plan\.outputs\.([\w-]+) (==|!=) ('[^']*') \|\| needs\.scope\.outputs\.\1 \2 \3\)/g,'needs.scope.outputs.$1 $2 $3')
+  .replace(/\(github\.event\.plan\.outputs\.([\w-]+) \|\| needs\.scope\.outputs\.\1\) (==|!=) ''/g,"needs.scope.outputs.$1 $2 ''")
+  .replace("github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && ","github.event_name == 'pull_request' && ")
+  .replace("(github.event.plan || needs.scope.result == 'success')","needs.scope.result == 'success'");
+// A job runs when the server's reading and the runner's both hold.
+const runs=(expression,context)=>evaluate(expression,context,{server:true}) && evaluate(expression,context);
+// Every combination of the outputs a condition reads: each value it compares with, another, and none.
+function outputCases(expression) {
+  const domains={};
+  for(const [,name,value] of expression.matchAll(/outputs\.([\w-]+)(?: \|\| needs\.scope\.outputs\.[\w-]+\))? [!=]= '([^']*)'/g))(domains[name]??=new Set(['','other'])).add(value);
+  let cases=[{}];
+  for(const [name,values] of Object.entries(domains))cases=cases.flatMap(partial=>[...values].map(value=>({...partial,[name]:value})));
+  return cases;
+}
+const prChecks=function*(){
+  for(const suite of fs.readdirSync(suites,{withFileTypes:true}).filter(d=>d.isDirectory() && fs.existsSync(path.join(suites,d.name,'ci.yml')))) {
+    const workflow=YAML.parse(fs.readFileSync(path.join(suites,suite.name,'ci.yml'),'utf8'));
+    for(const [name,job] of Object.entries(workflow.jobs).filter(([name])=>name.startsWith('check-')))yield {suite:suite.name,name,job,workflow};
+  }
+};
+
+// During MQ-12's expand a suite's PR check jobs run in two kinds of pull_request run: the native
+// one a push starts, whose scope job decides, and the one anvil starts through Forgejo's
+// suite-runs route with only the jobs it names and its plan as github.event.plan, where scope is
+// skipped. Each job and each of its steps must read the same outputs the same way in both, and a
+// native run exactly as it did before.
+test('every PR check job and step runs in a native run as before, and in a started run as its plan says',()=>{
+  let compared=0;
+  for(const {suite,name,job,workflow} of prChecks()) {
+    const where=`${suite}/${name}`;
+    // A job after a skipped scope is still decided by its condition: it has a status function,
+    // and stands in for the implicit success() with scope's own result, or the plan in its place.
+    assert.match(job.if,/!cancelled\(\) && (?:.* && )?\(github\.event\.plan \|\| needs\.scope\.result == 'success'\) && /,where);
+    // Every read of a scope output reads the plan's first.
+    const text=JSON.stringify(job);
+    for(const read of text.matchAll(/needs\.scope\.outputs\.([\w-]+)/g)) {
+      const before=text.slice(0,read.index),output=read[1];
+      assert.ok(output in workflow.jobs.scope.outputs,`${where} reads ${output}, which scope doesn't give`);
+      assert.ok(before.endsWith(output==='suite-sha' ? 'github.event.plan.suites_sha || ' : `github.event.plan.outputs.${output} || `) || new RegExp(`github\\.event\\.plan\\.outputs\\.${output} [!=]= '[^']*' \\|\\| $`).test(before),`${where} reads scope's ${output} without the plan's`);
+    }
+    const needs=[job.needs].flat().filter(Boolean);
+    const conditions=[['job',job.if],...job.steps.filter(step=>/outputs\./.test(String(step.if ?? ''))).map(step=>[step.run || step.uses,step.if])];
+    for(const [what,expression] of conditions) {
+      const before=nativeOnly(expression),read=what==='job' ? runs : (condition,context)=>evaluate(condition,context,{step:true});
+      for(const outputs of outputCases(expression))for(const other of needs.includes('check-build') ? ['success','skipped','failure'] : [null]) {
+        const others=other ? {'check-build':{result:other,outputs:{}}} : {};
+        const event={pull_request:{number:1}};
+        const native={github:{event_name:'pull_request',event},needs:{scope:{result:'success',outputs},...others}};
+        const started={github:{event_name:'pull_request',event:{...event,plan:{suites_sha:'a'.repeat(40),outputs}}},needs:{scope:{result:'skipped',outputs:{}},...others}};
+        const label=`${where} ${what} ${JSON.stringify(outputs)} ${other ?? ''}`;
+        assert.equal(read(expression,native),read(before,native),`${label}: a native run reads it as before`);
+        assert.equal(read(expression,started),read(before,native),`${label}: a started run reads its plan as a native run reads scope`);
+        compared++;
+      }
+      if(what!=='job')continue;
+      // A native run whose scope failed starts no check, even when scope set the outputs before
+      // a later step of it failed (an attest step); nor does a cancelled run of either kind.
+      let held=0;
+      for(const outputs of [{},...outputCases(expression)])for(const other of needs.includes('check-build') ? ['success','skipped'] : [null]) {
+        const others=other ? {'check-build':{result:other,outputs:{}}} : {};
+        held+=read(before,{github:{event_name:'pull_request',event:{}},needs:{scope:{result:'success',outputs},...others}});
+        const failed={github:{event_name:'pull_request',event:{}},needs:{scope:{result:'failure',outputs},...others}};
+        assert.equal(runs(expression,failed),false,`${where} after a failed scope with ${JSON.stringify(outputs)}`);
+        assert.equal(runs(expression,failed),runs(before,failed),`${where} after a failed scope, as before`);
+        assert.equal(runs(expression,{cancelled:true,github:{event_name:'pull_request',event:{}},needs:{scope:{result:'success',outputs},...others}}),false,`${where} cancelled`);
+        assert.equal(runs(expression,{cancelled:true,github:{event_name:'pull_request',event:{plan:{outputs}}},needs:{scope:{result:'skipped',outputs:{}},...others}}),false,`${where} cancelled, started`);
+      }
+      // Among those, outputs that would start it had scope succeeded.
+      assert.ok(held>0,`${where}: no outputs start it`);
+    }
+    // The suites are read at the plan's commit in a started run, and at scope's in a native one.
+    const ref=`(${job.steps.find(step=>step.with?.path==='_ci').with.ref.replace(/^\$\{\{\s*|\s*\}\}$/g,'')})`;
+    assert.equal(evaluate(`${ref} == 'b'`,{github:{event:{plan:{suites_sha:'b',outputs:{}}}},needs:{scope:{result:'skipped',outputs:{}}}},{server:true}),true,where);
+    assert.equal(evaluate(`${ref} == 'c'`,{github:{event:{}},needs:{scope:{result:'success',outputs:{'suite-sha':'c'}}}},{server:true}),true,where);
+  }
+  assert.ok(compared>200,`${compared} comparisons`);
+});
+
+// The jobs a started run replaces, scope and the reuse recorder, are skipped there, and a native
+// run's are as they were.
+test("a started run's scope and reused-checks are skipped, and a native run's read as before",()=>{
+  for(const suite of fs.readdirSync(suites,{withFileTypes:true}).filter(d=>d.isDirectory() && fs.existsSync(path.join(suites,d.name,'ci.yml')))) {
+    const jobs=YAML.parse(fs.readFileSync(path.join(suites,suite.name,'ci.yml'),'utf8')).jobs;
+    for(const name of ['scope','reused-checks']) {
+      const expression=jobs[name].if,where=`${suite.name}/${name}`;
+      const before=expression.replace(/ && !github\.event\.plan$/,'').replace(/^\((.*)\)$/,'$1');
+      assert.notEqual(before,expression,where);
+      const repository={default_branch:'main'};
+      for(const github of [{event_name:'pull_request',ref:'refs/pull/1/head',event:{repository}},{event_name:'push',ref:'refs/heads/main',event:{repository}},{event_name:'push',ref:'refs/heads/topic',event:{repository}}])
+        for(const fingerprints of ['{}','{"a":1}']) {
+          const native={github,needs:{scope:{result:'success',outputs:{fingerprints}}}};
+          assert.equal(runs(expression,native),runs(before,native),`${where} ${github.event_name} ${github.ref}`);
+          const started={github:{...github,event_name:'pull_request',event:{repository,plan:{outputs:{}}}},needs:{scope:{result:'skipped',outputs:{}}}};
+          assert.equal(runs(expression,started),false,`${where} in a started run`);
+        }
+    }
   }
 });

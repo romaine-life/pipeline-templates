@@ -29,16 +29,20 @@ test('decide names every suite the topics give, each check with its fingerprint,
   const repo = fixture(goFiles, {'main.go': 'package main\n\nfunc main() { println() }\n'});
   try {
     const decided = await decide({dir: repo.dir, base: repo.base, head: repo.head, repository: 'test/decide', topics});
-    assert.equal(decided.version, 1);
+    assert.equal(decided.version, 2);
+    assert.equal(decided.suitesSHA, suiteCommit());
+    assert.equal(decided.pr, null);
+    assert.deepEqual(decided.attest, {release: null, 'cluster-image': null, 'web-image': null});
     assert.deepEqual(Object.keys(decided.suites), ['default', 'go']);
     for (const [suite, {workflow, outputs, checks}] of Object.entries(decided.suites)) {
       assert.equal(workflow, `${suite}/ci.yml`);
       for (const [name, value] of Object.entries(outputs)) assert.equal(typeof value, 'string', `${suite} ${name}`);
       assert.equal(outputs['suite-sha'], suiteCommit());
-      // Pass reuse is the CI jobs' (reuse.mjs): decide names no fingerprints output and no reuse.
+      // The reuse lookup's outputs are the native scope job's alone (reuse.mjs): decide takes passes.
       assert.equal('fingerprints' in outputs || 'reuse' in outputs, false);
       for (const [key, check] of Object.entries(checks)) {
-        assert.deepEqual(Object.keys(check).sort(), ['cacheKey', 'changed', 'check', 'fingerprint', 'key', 'producer', 'variant']);
+        assert.deepEqual(Object.keys(check).sort(), ['cacheKey', 'changed', 'check', 'fingerprint', 'key', 'producer', 'reused', 'variant']);
+        assert.equal(check.reused, false);
         assert.equal(key, `${check.check}/${check.variant}`);
         assert.equal(check.key, key);
         assert.match(check.fingerprint, /^[0-9a-f]{64}$/);
@@ -55,6 +59,9 @@ test('decide names every suite the topics give, each check with its fingerprint,
     });
     const go = decided.suites.go.outputs;
     assert.deepEqual([go.format, go.test, go['test-linux'], go['test-windows'], go['service-test']], ['true', 'true', 'true', 'true', 'false']);
+    // The check jobs the suite's run starts: each whose condition the outputs meet.
+    assert.deepEqual(decided.suites.go.jobs, {'check-format': true, 'check-test-linux': true, 'check-test-windows': true, 'check-services': false});
+    assert.deepEqual(decided.suites.default.jobs, {'check-fetches': false, 'check-rules': true, 'check-logs': true});
     assert.deepEqual(decided.suites.go.checks['go.test/windows-latest'].producer, {workflow: 'go/ci.yml', job: 'check-test-windows', context: 'Suite go / check-test-windows (pull_request)'});
   } finally { repo.remove(); }
 });
@@ -126,7 +133,7 @@ test('decide refuses a checkout without head checked out, and arguments that nam
     await assert.rejects(decide({dir: repo.dir, base: repo.base, head: repo.head, repository: 'decide', topics}), /owner\/name/);
     await assert.rejects(decide({dir: repo.dir, base: repo.base, head: repo.head, repository: 'test/decide', topics: 'ci-go'}), /list of Forgejo topics/);
     // One refused call leaves the next to run.
-    assert.equal((await decide({dir: repo.dir, base: repo.base, head: repo.head, repository: 'test/decide', topics})).version, 1);
+    assert.equal((await decide({dir: repo.dir, base: repo.base, head: repo.head, repository: 'test/decide', topics})).version, 2);
     assert.throws(() => parseArguments(['--dir', repo.dir, '--base', repo.base]), /--head is required/);
     assert.throws(() => parseArguments(['--dir', repo.dir, '--dir', repo.dir]), /usage/);
     assert.deepEqual(parseArguments(['--dir', '.', '--base', 'b', '--head', 'h', '--repo', 'o/n', '--topics', 'ci-go, go-test-windows,']).topics, ['ci-go', 'go-test-windows']);
@@ -144,4 +151,96 @@ test('the command prints the decision as JSON on stdout alone', async () => {
     assert.notEqual(refused.status, 0);
     assert.equal(refused.stdout, '');
   } finally { repo.remove(); }
+});
+
+// A recorded pass of a check's exact inputs (anvil's ledger, MQ-12) is reused: the check reads as
+// passed, so its output is false and its job isn't started, and the pass it reuses is named.
+test('a changed check whose fingerprint has a recorded pass is reused, and its job is not started', async () => {
+  const repo = fixture(goFiles, {'main.go': 'package main\n\nfunc main() { println() }\n'});
+  try {
+    const first = await decide({dir: repo.dir, base: repo.base, head: repo.head, repository: 'test/decide', topics});
+    const format = first.suites.go.checks['go.format/ubuntu-latest'], fetches = first.suites.default.checks['default.fetches/ubuntu-latest'];
+    const pass = {sha: 'a'.repeat(40), url: 'https://forgejo.test/o/r/actions/runs/4/jobs/0', covered: []};
+    const passes = {[format.fingerprint]: pass, [fetches.fingerprint]: {...pass, sha: 'b'.repeat(40)}};
+    const decided = await decide({dir: repo.dir, base: repo.base, head: repo.head, repository: 'test/decide', topics, passes, pr: 12});
+    assert.equal(decided.pr, 12);
+    assert.deepEqual(decided.suites.go.checks['go.format/ubuntu-latest'], {...format, reused: true, pass});
+    assert.equal(decided.suites.go.outputs.format, 'false');
+    assert.equal(decided.suites.go.jobs['check-format'], false);
+    // The tests' inputs have no pass: they still run.
+    assert.equal(decided.suites.go.checks['go.test/ubuntu-latest'].reused, false);
+    assert.equal(decided.suites.go.jobs['check-test-linux'], true);
+    // A pass never makes a check run, nor counts for one the change didn't touch.
+    assert.equal(decided.suites.default.checks['default.fetches/ubuntu-latest'].reused, false);
+    assert.equal('pass' in decided.suites.default.checks['default.fetches/ubuntu-latest'], false);
+    await assert.rejects(decide({dir: repo.dir, base: repo.base, head: repo.head, repository: 'test/decide', topics, passes: {[format.fingerprint]: {url: 'x'}}}), /passes must map/);
+    await assert.rejects(decide({dir: repo.dir, base: repo.base, head: repo.head, repository: 'test/decide', topics, pr: 'twelve'}), /pull request number/);
+  } finally { repo.remove(); }
+});
+
+// What a suite's scope job logs as its attestation today (prior-build.mjs attest, prior-image.mjs
+// attest), run in the checkout as the job runs it.
+function scopeAttests(dir, script, args, topics, version) {
+  const env = {...process.env, CI_TOPICS: JSON.stringify(topics), CI_REPOSITORY: 'test/decide', GITHUB_REPOSITORY: 'test/decide', VERSION: version};
+  const result = spawnSync(process.execPath, [path.join(suites, script), 'attest', ...args], {cwd: dir, env, encoding: 'utf8'});
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.split('\n').filter(line => / \{/.test(line)).map(line => JSON.parse(line.slice(line.indexOf(' ') + 1)).fingerprint);
+}
+const releaseFiles = {
+  'Cargo.toml': '[package]\nname = "probe"\nversion = "0.1.0"\nedition = "2021"\n', 'src/main.rs': 'fn main() {}\n',
+  'Dockerfile': 'FROM scratch\nCOPY src/ /src/\n', 'README.md': '# Probe\n',
+};
+const tags = [{name: 'v0.3.4', sha: 'a'.repeat(40)}, {name: 'v0.3.10', sha: 'b'.repeat(40)}, {name: 'v0.2.99', sha: 'c'.repeat(40)}];
+
+// With the repository's tags, decide numbers the version a PR's builds stamp as the release
+// would (actions/release-version), and attests those builds as their scope job does today, so a
+// merge finds the PR's build by the same fingerprint (release/prior-build.mjs).
+test("the tags give a PR's build its version, and attest is the fingerprint the scope job attests", async () => {
+  const repo = fixture(releaseFiles, {'src/main.rs': 'fn main() { println!(); }\n'});
+  try {
+    const release = ['ci-release', 'release-rust'];
+    const decided = await decide({dir: repo.dir, base: repo.base, head: repo.head, repository: 'test/decide', topics: release, tags});
+    const outputs = decided.suites.release.outputs;
+    assert.equal(outputs['check-version'], 'v0.3.11');
+    assert.deepEqual([outputs.build, outputs['has-local'], outputs['local-part']], ['true', 'true', 'true']);
+    assert.deepEqual(JSON.parse(outputs.matrix).include.map(part => part.id), ['rust-x86_64-unknown-linux-gnu']);
+    assert.deepEqual(decided.suites.release.jobs, {'check-build': true, 'check-package': true, 'check-manifest': false});
+    assert.deepEqual(decided.attest, {release: {version: 'v0.3.11', fingerprint: scopeAttests(repo.dir, 'release/prior-build.mjs', [], release, 'v0.3.11')[0]}, 'cluster-image': null, 'web-image': null});
+
+    const cluster = ['ci-cluster-service', 'cluster-image'];
+    const image = await decide({dir: repo.dir, base: repo.base, head: repo.head, repository: 'test/decide', topics: cluster, tags});
+    assert.equal(image.suites['cluster-service'].outputs['check-version'], 'v0.3.11');
+    assert.equal(image.suites['cluster-service'].jobs['check-image'], true);
+    const [fingerprint] = scopeAttests(repo.dir, 'cluster-service/prior-image.mjs', ['cluster'], cluster, 'v0.3.11');
+    assert.deepEqual(image.attest, {release: null, 'cluster-image': {version: 'v0.3.11', fingerprint, fingerprints: [fingerprint]}, 'web-image': null});
+
+    // Without tags nothing is numbered, so nothing is attested; a change the builds don't read
+    // stamps nothing.
+    const untagged = await decide({dir: repo.dir, base: repo.base, head: repo.head, repository: 'test/decide', topics: release});
+    assert.equal(untagged.suites.release.outputs['check-version'], '');
+    assert.deepEqual(untagged.attest, {release: null, 'cluster-image': null, 'web-image': null});
+    const docs = fixture(releaseFiles, {'README.md': '# Probe\n\nMore.\n'});
+    try {
+      const unchanged = await decide({dir: docs.dir, base: docs.base, head: docs.head, repository: 'test/decide', topics: release, tags});
+      assert.equal(unchanged.suites.release.outputs['check-version'], '');
+      assert.equal(unchanged.attest.release, null);
+      assert.deepEqual(unchanged.suites.release.jobs, {'check-build': false, 'check-package': false, 'check-manifest': false});
+    } finally { docs.remove(); }
+  } finally { repo.remove(); }
+});
+
+test('the command reads passes and tags from files and the pull request by number', async () => {
+  const repo = fixture(releaseFiles, {'src/main.rs': 'fn main() { println!(); }\n'});
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'decide-files-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'tags.json'), JSON.stringify(tags));
+    fs.writeFileSync(path.join(dir, 'passes.json'), '{}');
+    const args = ['--dir', repo.dir, '--base', repo.base, '--head', repo.head, '--repo', 'test/decide', '--topics', 'ci-release,release-rust'];
+    const change = parseArguments([...args, '--tags', path.join(dir, 'tags.json'), '--passes', path.join(dir, 'passes.json'), '--pr', '7']);
+    assert.deepEqual([change.tags, change.passes, change.pr], [tags, {}, 7]);
+    assert.throws(() => parseArguments([...args, '--pr', '7a']), /pull request number/);
+    const result = spawnSync(process.execPath, [path.join(suites, 'decide.mjs'), ...args, '--tags', path.join(dir, 'tags.json'), '--passes', path.join(dir, 'passes.json'), '--pr', '7'], {encoding: 'utf8', cwd: os.tmpdir()});
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), await decide(change));
+  } finally { repo.remove(); fs.rmSync(dir, {recursive: true, force: true}); }
 });

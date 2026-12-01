@@ -10,12 +10,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {unzipSync} from 'fflate';
-import {api,capture,hash,request,safePath,templates} from '../lib.mjs';
+import {api,capture,hash,request,safePath} from '../lib.mjs';
 import {canonical,tree} from '../fingerprints.mjs';
 import {matches} from '../input-patterns.mjs';
 import {imageInputs} from '../dependencies.mjs';
 import {clusterImages} from '../layout.mjs';
-import {attested,followed,pullRuns,templateTree,zipReadable} from '../release/prior-build.mjs';
+import {followed,proven,pullRuns,readTemplate,templateTree,zipReadable} from '../release/prior-build.mjs';
 import {waitingFetch} from '../../actions/waiting-fetch.js';
 
 const marker='CI_IMAGE_V1 ';
@@ -32,7 +32,7 @@ export const stampsCommit=text=>/^\s*ARG\s+SOURCE_SHA\b/m.test(text || '');
 // The pipeline-templates files the image's build runs: image.mjs and what it reaches (lib.mjs,
 // config.mjs and theirs), this file, the sign-in and a published release's reading aside,
 // which carry the image and don't make it.
-export function imageSuiteInputs({entries=templateTree(),read=oid=>capture('git',['-C',templates,'cat-file','blob',oid])}={}) {
+export function imageSuiteInputs({entries=templateTree(),read=readTemplate}={}) {
   const byPath=new Map(entries.map(entry=>[entry.path,entry.oid]));
   return followed([],['suites/cluster-service/image.mjs'],byPath,read,['suites/cluster-service/prior-image.mjs','suites/cluster-service/registry.mjs','suites/cluster-service/published.mjs']);
 }
@@ -69,18 +69,18 @@ export function attest(section,version,{log=console.log}={}) {
 // by the release suite's check-package, with the assembled release beside it.
 export const joinedCheck=release=>release?.module ? {workflow:'cluster-service/ci.yml',job:'check-image'} : {workflow:'release/ci.yml',job:'check-package'};
 
-// The newest run of the merged PR's suite workflow, at any of its commits, whose scope
-// attested this fingerprint, whose image check (job) succeeded, and whose image is still kept
-// for an hour or more.
+// The newest run of the merged PR's suite workflow, at any of its commits, whose scope (or, for a
+// run merge-queue started, its status) attested this fingerprint, whose image check (job)
+// succeeded, and whose image is still kept for an hour or more.
 export async function findPriorImage({sha=process.env.GITHUB_SHA,workflow,job:check='check-image',fingerprint,get=request,url=api(),now=Date.now(),probe=zipReadable,log=console.log}) {
   const found=await pullRuns(sha,workflow,get,url,log);
   if(!found)return null;
   const {pull,runs}=found;
   for(const run of runs) {
     const jobs=await get(`${url}/actions/runs/${run.id}/jobs`),scope=jobs.find(job=>job.name==='scope');
-    if(!scope || jobs.find(job=>job.name===check)?.status!=='success')continue;
+    if(jobs.find(job=>job.name===check)?.status!=='success')continue;
     const image=(await get(`${url}/actions/runs/${run.id}/artifacts`)).find(item=>item.name===artifact && !item.expired && Date.parse(item.expires_at)>now+3600e3);
-    if(!image || !await attested(run,scope,fingerprint,get,url,marker))continue;
+    if(!image || !await proven(run,scope,fingerprint,get,url,marker))continue;
     if(!await probe(`${url}/actions/artifacts/${image.id}/zip`))throw new Error(`run ${run.id}'s image can't be downloaded with the job's token`);
     log(`Pull request #${pull.number}'s run ${run.html_url || run.id} built this image from these exact inputs as this release; publishing its image instead of building it`);
     return {run:run.id,artifact:image,pull:pull.number};

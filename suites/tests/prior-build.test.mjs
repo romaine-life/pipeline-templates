@@ -4,8 +4,24 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {zipSync} from 'fflate';
-import {run} from '../lib.mjs';
-import {buildFingerprint,download,findPrior,suiteInputs} from '../release/prior-build.mjs';
+import {capture,run} from '../lib.mjs';
+import {buildFingerprint,download,findPrior,packageTree,readTemplate,suiteInputs} from '../release/prior-build.mjs';
+
+// A released package has no checkout (anvil's decide.mjs, MQ-12): its files are hashed as git
+// hashes a blob, so a fingerprint names the same files it names in a checkout.
+test("a released package's files carry the blob IDs git gives them, and read by them",()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'package-tree-'));
+  try {
+    const files={'package.json':'{"gitHead":"x"}\n','suites/lib.mjs':'export const x = 1;\n','suites/empty.txt':'','actions/pins.txt':'a\r\nb\n','suites/node_modules/yaml/index.js':'skip'};
+    for(const [file,text] of Object.entries(files)){fs.mkdirSync(path.dirname(path.join(dir,file)),{recursive:true});fs.writeFileSync(path.join(dir,file),text);}
+    const entries=packageTree(dir);
+    assert.deepEqual(entries.map(entry=>entry.path),['actions/pins.txt','package.json','suites/empty.txt','suites/lib.mjs']);
+    for(const entry of entries) {
+      assert.equal(entry.oid,capture('git',['hash-object','--no-filters',path.join(dir,entry.path)]),entry.path);
+      assert.equal(readTemplate(entry.oid),files[entry.path],entry.path);
+    }
+  } finally {fs.rmSync(dir,{recursive:true,force:true});}
+});
 
 test('a build fingerprint follows what the binary is built from and the version it stamps, not tests or docs',()=>{
   const cwd=process.cwd(),dir=fs.mkdtempSync(path.join(os.tmpdir(),'prior-build-'));
@@ -44,7 +60,7 @@ test('a release build depends on the pipeline-templates files it runs, not the r
 });
 
 // A Forgejo that merged PR 25, whose head 'h2' had release runs 10 (older) and 11.
-function forgejo({jobs={},artifacts={},logs={},pull={number:25,merged:true}}={}) {
+function forgejo({jobs={},artifacts={},logs={},statuses={},pull={number:25,merged:true}}={}) {
   const url='https://forgejo.test/api/v1/repos/o/r',calls=[];
   const get=async(address,{allow404,text}={})=>{
     calls.push(address);const route=address.slice(url.length);
@@ -59,6 +75,7 @@ function forgejo({jobs={},artifacts={},logs={},pull={number:25,merged:true}}={})
     let m=route.match(/^\/actions\/runs\/(\d+)\/jobs$/);if(m)return jobs[m[1]] || [];
     m=route.match(/^\/actions\/runs\/(\d+)\/artifacts$/);if(m)return artifacts[m[1]] || [];
     m=route.match(/^\/actions\/jobs\/(\d+)\/logs/);if(m){assert.ok(text);return logs[m[1]] || '';}
+    m=route.match(/^\/statuses\/(\w+)\?limit=100&page=(\d+)$/);if(m)return m[2]==='1' ? statuses[m[1]] || [] : [];
     throw new Error(`unexpected ${address}`);
   };
   return {url,get,calls};
@@ -85,6 +102,29 @@ test('a merge builds when no run matches: another version or inputs, a failed pa
   assert.equal(await find(forgejo({jobs:{11:builds(11)},artifacts:{11:kept(11)},logs:{1100:proof('h2','f')}}),{parts:[...parts,'rust-x86_64-unknown-linux-gnu']}),null);
   assert.equal(await find(forgejo({pull:null})),null);
   assert.equal(await find(forgejo({pull:{number:25,merged:false}})),null);
+});
+
+// A run merge-queue started has no scope job: merge-queue attests its build as a commit status
+// on the run's head (MQ-12), which only its own statuses prove.
+const status=(over={},proof={fingerprint:'f',version:'v0.1.4',run:10})=>({id:1,context:'anvil / release build',status:'success',creator:{login:'merge-queue'},description:'CI_BUILD_V1 '+JSON.stringify(proof),...over});
+const started=run=>builds(run).filter(job=>job.name!=='scope');
+test("a merge takes the build of a run merge-queue started, attested by merge-queue's status",async()=>{
+  const find=f=>findPrior({sha:'m',fingerprint:'f',parts,get:f.get,url:f.url,now,probe:async()=>true,log:quiet});
+  const prior=await find(forgejo({jobs:{10:started(10),11:started(11)},artifacts:{10:kept(10),11:kept(11)},statuses:{h2:[status()]}}));
+  assert.equal(prior.run,10);assert.equal(prior.artifacts[0].id,10000);
+  // The status names the run it attests: run 11's own isn't run 10's.
+  assert.equal((await find(forgejo({jobs:{10:started(10),11:started(11)},artifacts:{10:kept(10),11:kept(11)},statuses:{h2:[status({},{fingerprint:'f',version:'v0.1.4',run:11})]}}))).run,11);
+  const refused=async(statuses,why)=>assert.equal(await find(forgejo({jobs:{10:started(10)},artifacts:{10:kept(10)},statuses:{h2:statuses}})),null,why);
+  await refused([status({creator:{login:'nelson'}})],'a status anyone else wrote');
+  await refused([status({creator:null})],"a job's own status");
+  await refused([status({status:'pending'})],'a status that is not success');
+  await refused([status({context:'anvil / image build'})],"the image's context");
+  await refused([status({description:'CI_IMAGE_V1 '+JSON.stringify({fingerprint:'f',run:10})})],"an image's proof");
+  await refused([status({},{fingerprint:'other',version:'v0.1.4',run:10})],'another fingerprint');
+  await refused([status({},{fingerprint:'f',version:'v0.1.4',run:12})],'another run');
+  await refused([status({description:'CI_BUILD_V1 {'})],'a description that is not its proof');
+  // A scope's log still proves a native run, with merge-queue's status beside it or not.
+  assert.equal((await find(forgejo({jobs:{11:builds(11)},artifacts:{11:kept(11)},logs:{1100:proof('h2','f')}}))).run,11);
 });
 
 test('a merge refuses a build its token can\'t download, so the release builds instead',async()=>{

@@ -611,23 +611,55 @@ private port come from Forgejo.
 
 `suites/decide.mjs` decides, for a checkout with a change's head checked out, its base and the
 repository's topics, what every suite the topics name (and `default`) would decide on the
-pull request: each suite's scope outputs, and each check it runs with its fingerprint, the key
-a pass of it is recorded under, the job and commit status that produce it, and whether the
-change touched its inputs. It reads no network and needs no token: the topics are given, not
-read from Forgejo, and it looks for no earlier pass, so a check whose inputs changed is
-`changed`, and its output `true`, whether or not the same inputs passed before (the scope
-job's `reused-checks` still decides that in CI, `reuse.mjs`).
+pull request: each suite's scope job outputs, the check jobs its run starts (`jobs`, from each
+`check-*` job's condition, `plan-jobs.mjs`), and each check it runs with its fingerprint, the
+key a pass of it is recorded under, the job and commit status that produce it, whether the
+change touched its inputs, and whether a recorded pass of the same inputs is reused. It reads no
+network and needs no token: the topics, the recorded passes (`--passes`) and the repository's
+tags (`--tags`) are given, not read from Forgejo. A changed check whose fingerprint has a pass is
+`reused`, and its output reads as passed (`false`), so its job isn't started. With the tags, a
+suite whose scope stamps the tag its merge would take gets it as `check-version`, numbered as
+`actions/release-version` numbers it (`nextTag`), and `attest` names the fingerprints that
+suite's scope job would attest for its release build and images; without them both are empty.
 
 ```sh
-node suites/decide.mjs --dir <checkout> --base <sha> --head <sha> --repo <owner/name> --topics ci-go,go-test-windows
+node suites/decide.mjs --dir <checkout> --base <sha> --head <sha> --repo <owner/name> --topics ci-go,go-test-windows \
+  [--passes <file>] [--tags <file>] [--pr <number>]
 ```
 
+`--passes` holds `{"<fingerprint>":{"sha","url","covered":[...]}}`, `--tags` `[{"name","sha"}]`.
+
 ```json
-{"version":1,"suites":{"go":{"workflow":"go/ci.yml","outputs":{"format":"true","test-windows":"true","suite-sha":"...",...},
+{"version":2,"suitesSHA":"<sha>","pr":12,
+  "attest":{"release":{"version":"v0.3.11","fingerprint":"<sha256>"},"cluster-image":null,
+    "web-image":{"version":"v0.3.11","fingerprint":"<sha256>","fingerprints":["<sha256>"]}},
+  "suites":{"go":{"workflow":"go/ci.yml","outputs":{"format":"true","test-windows":"true","suite-sha":"...",...},
+  "jobs":{"check-format":true,"check-test-linux":false,"check-test-windows":true,"check-services":false},
   "checks":{"go.test/windows-latest":{"check":"go.test","variant":"windows-latest","key":"go.test/windows-latest",
   "fingerprint":"<sha256>","cacheKey":"ci-pass-v1-go-test-windows-latest-<sha256>",
-  "producer":{"workflow":"go/ci.yml","job":"check-test-windows","context":"Suite go / check-test-windows (pull_request)"},"changed":true}}}}}
+  "producer":{"workflow":"go/ci.yml","job":"check-test-windows","context":"Suite go / check-test-windows (pull_request)"},
+  "changed":true,"reused":false}}}}}
 ```
+
+### Runs anvil starts (MQ-12)
+
+anvil is to start a suite's pull_request run itself, through our Forgejo's suite-runs route
+(nelsong6/forgejo patch 0015), with only the check jobs decide names and its decision as
+`github.event.plan`: `{"suites_sha", "outputs"}`. Until every repository's runs start that
+way, each suite's PR check jobs read either run: a term of a job's condition is
+`(github.event.plan.outputs.X == 'v' || needs.scope.outputs.X == 'v')`, a value
+`github.event.plan.outputs.X || needs.scope.outputs.X`, and the suites are checked out at
+`github.event.plan.suites_sha || needs.scope.outputs.suite-sha`. A comparison with an empty value
+reads `(github.event.plan.outputs.X || needs.scope.outputs.X) == ''`: Actions reads a missing
+plan, or a skipped scope's output, as null, which equals `''`, so either side alone would hold in
+the other run. Each check job carries `!cancelled()`, so it is decided by its condition after a
+scope job the started run skips, and `(github.event.plan || needs.scope.result == 'success')` in
+place of the implicit `success()` that drops, so a native run whose scope failed after setting
+its outputs starts nothing (`scope` and `reused-checks` carry `!github.event.plan`). A
+native run reads each job as before. A started run has no scope log, so merge-queue attests its
+builds as a commit status on its head, `anvil / release build` or `anvil / image build`, success,
+described `CI_BUILD_V1 {"fingerprint","version","run"}` (`CI_IMAGE_V1`, with every image's in
+`fingerprints`), which a merge takes only from merge-queue (`release/prior-build.mjs`).
 
 Each suite's scope job decides through the same code (`inputs.mjs`, `suiteScope`), with the
 passes it found, and `pull-request check` runs the checks it decides (below). The suites read

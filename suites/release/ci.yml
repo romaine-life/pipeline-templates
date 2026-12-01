@@ -43,7 +43,7 @@ env:
 jobs:
   scope:
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' || (github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    if: (github.event_name == 'pull_request' || (github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) && !github.event.plan
     steps:
     - uses: actions/checkout@v4
       with:
@@ -504,11 +504,11 @@ jobs:
     enable-openid-connect: true
     name: check-build (${{ matrix.toolchain }}, ${{ matrix.target || matrix.runner }})
     needs: scope
-    if: github.event_name == 'pull_request' && needs.scope.outputs.build == 'true' && needs.scope.outputs.has-local == 'true'
+    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.build == 'true' || needs.scope.outputs.build == 'true') && (github.event.plan.outputs.has-local == 'true' || needs.scope.outputs.has-local == 'true')
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.scope.outputs.matrix) }}
+      matrix: ${{ fromJSON(github.event.plan.outputs.matrix || needs.scope.outputs.matrix) }}
     defaults:
       run:
         shell: ${{ matrix.runner == 'windows-latest' && 'pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = ''Stop''; . ([scriptblock]::Create([IO.File]::ReadAllText(''{0}''))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"' || 'bash' }}
@@ -520,7 +520,7 @@ jobs:
     - uses: actions/checkout@v4
       with:
         repository: romaine-life/pipeline-templates
-        ref: ${{ needs.scope.outputs.suite-sha }}
+        ref: ${{ github.event.plan.suites_sha || needs.scope.outputs.suite-sha }}
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
@@ -536,17 +536,17 @@ jobs:
       if: matrix.toolchain == 'rust'
     - uses: ./_ci/actions/setup-node
       with:
-        node-version: ${{ needs.scope.outputs.node }}
+        node-version: ${{ github.event.plan.outputs.node || needs.scope.outputs.node }}
       if: matrix.toolchain == 'npm'
     - uses: ./_ci/actions/setup-dotnet
       with:
-        dotnet-version: ${{ needs.scope.outputs.dotnet }}
+        dotnet-version: ${{ github.event.plan.outputs.dotnet || needs.scope.outputs.dotnet }}
       if: matrix.toolchain == 'dotnet'
     - uses: ./_ci/actions/setup-uv
       if: matrix.toolchain == 'python'
     - uses: ./_ci/actions/setup-python
       with:
-        python-version: ${{ needs.scope.outputs.python }}
+        python-version: ${{ github.event.plan.outputs.python || needs.scope.outputs.python }}
       if: matrix.toolchain == 'python'
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token
@@ -554,7 +554,7 @@ jobs:
         access: read
     - run: node _ci/suites/release/build.mjs
       env:
-        VERSION: ${{ needs.scope.outputs.check-version }}
+        VERSION: ${{ github.event.plan.outputs.check-version || needs.scope.outputs.check-version }}
         RELEASE_TOOLCHAIN: ${{ matrix.toolchain }}
         RELEASE_PART: ${{ matrix.id }}
         RELEASE_TARGET: ${{ matrix.target }}
@@ -575,8 +575,7 @@ jobs:
     - check-build
     # After the release's own builds, or with none to wait for: a joined image beside an external
     # part alone (check-build skipped).
-    if: always() && !cancelled() && github.event_name == 'pull_request' && needs.scope.result == 'success' && needs.scope.outputs.build == 'true' && needs.scope.outputs.local-part
-      == 'true' && needs.check-build.result != 'failure'
+    if: always() && !cancelled() && github.event_name == 'pull_request' && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.build == 'true' || needs.scope.outputs.build == 'true') && (github.event.plan.outputs.local-part == 'true' || needs.scope.outputs.local-part == 'true') && needs.check-build.result != 'failure'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
@@ -586,27 +585,27 @@ jobs:
     - uses: actions/checkout@v4
       with:
         repository: romaine-life/pipeline-templates
-        ref: ${{ needs.scope.outputs.suite-sha }}
+        ref: ${{ github.event.plan.suites_sha || needs.scope.outputs.suite-sha }}
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
     - run: node _ci/suites/services.mjs start
-      if: needs.scope.outputs.has-services == 'true' && needs.scope.outputs.joined-image != ''
+      if: (github.event.plan.outputs.has-services == 'true' || needs.scope.outputs.has-services == 'true') && (github.event.plan.outputs.joined-image || needs.scope.outputs.joined-image) != ''
     - uses: forgejo/download-artifact@v4
-      if: needs.scope.outputs.has-local == 'true'
+      if: (github.event.plan.outputs.has-local == 'true' || needs.scope.outputs.has-local == 'true')
       with:
         pattern: check-release-*
         path: parts
     - run: node _ci/suites/release/assemble.mjs
-      if: needs.scope.outputs.has-local == 'true'
+      if: (github.event.plan.outputs.has-local == 'true' || needs.scope.outputs.has-local == 'true')
     - run: node _ci/suites/release/sign-linux.mjs
-      if: needs.scope.outputs.has-local == 'true'
+      if: (github.event.plan.outputs.has-local == 'true' || needs.scope.outputs.has-local == 'true')
       env:
         AT_TERMINAL_PFX: ${{ secrets.AT_TERMINAL_PFX }}
         AT_TERMINAL_PFX_PASSWORD: ${{ secrets.AT_TERMINAL_PFX_PASSWORD }}
-        VERSION: ${{ needs.scope.outputs.check-version }}
+        VERSION: ${{ github.event.plan.outputs.check-version || needs.scope.outputs.check-version }}
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token
       with:
@@ -614,7 +613,7 @@ jobs:
     - run: node _ci/suites/release/image.mjs check
       env:
         PRIVATE_GO_TOKEN: ${{ steps.forgejo-read.outputs.token }}
-        VERSION: ${{ needs.scope.outputs.check-version }}
+        VERSION: ${{ github.event.plan.outputs.check-version || needs.scope.outputs.check-version }}
     # The joined image the check built, for its merge to publish.
     - uses: forgejo/upload-artifact@v4
       with:
@@ -627,16 +626,16 @@ jobs:
       if: always()
       run: node _ci/suites/services.mjs stop
     - run: node _ci/suites/release/metadata.mjs
-      if: needs.scope.outputs.has-local == 'true'
+      if: (github.event.plan.outputs.has-local == 'true' || needs.scope.outputs.has-local == 'true')
       env:
-        VERSION: ${{ needs.scope.outputs.check-version }}
+        VERSION: ${{ github.event.plan.outputs.check-version || needs.scope.outputs.check-version }}
 
   # The app's manifest, read by at-update's own parser as an install reads it (PIPT-72): one
   # at-update refuses fails here with at-update's error, before a release ships it.
   check-manifest:
     enable-openid-connect: true
     needs: scope
-    if: github.event_name == 'pull_request' && needs.scope.outputs.manifest == 'true'
+    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.manifest == 'true' || needs.scope.outputs.manifest == 'true')
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
@@ -646,7 +645,7 @@ jobs:
     - uses: actions/checkout@v4
       with:
         repository: romaine-life/pipeline-templates
-        ref: ${{ needs.scope.outputs.suite-sha }}
+        ref: ${{ github.event.plan.suites_sha || needs.scope.outputs.suite-sha }}
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
@@ -707,7 +706,7 @@ jobs:
     - check-build
     - check-package
     - check-manifest
-    if: always() && github.event_name == 'pull_request' && needs.scope.result == 'success' && needs.scope.outputs.fingerprints != '{}'
+    if: always() && github.event_name == 'pull_request' && needs.scope.result == 'success' && needs.scope.outputs.fingerprints != '{}' && !github.event.plan
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4

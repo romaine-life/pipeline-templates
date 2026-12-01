@@ -34,7 +34,7 @@ jobs:
       env:
         BASE: ${{ github.event.pull_request.base.sha }}
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && !github.event.plan
     outputs:
       fingerprints: ${{ steps.scope.outputs.fingerprints }}
       suite-sha: ${{ steps.scope.outputs.suite-sha }}
@@ -69,7 +69,7 @@ jobs:
     - uses: actions/checkout@v4
       with:
         repository: romaine-life/pipeline-templates
-        ref: ${{ needs.scope.outputs.suite-sha }}
+        ref: ${{ github.event.plan.suites_sha || needs.scope.outputs.suite-sha }}
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
@@ -82,7 +82,7 @@ jobs:
         components: clippy, rustfmt
     - run: node _ci/suites/rust/format.mjs
     needs: scope
-    if: github.event_name == 'pull_request' && needs.scope.outputs.format == 'true'
+    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.format == 'true' || needs.scope.outputs.format == 'true')
   check-test-linux:
     enable-openid-connect: true
     runs-on: ubuntu-latest
@@ -93,7 +93,7 @@ jobs:
     - uses: actions/checkout@v4
       with:
         repository: romaine-life/pipeline-templates
-        ref: ${{ needs.scope.outputs.suite-sha }}
+        ref: ${{ github.event.plan.suites_sha || needs.scope.outputs.suite-sha }}
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
@@ -113,7 +113,7 @@ jobs:
       env:
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
     needs: scope
-    if: github.event_name == 'pull_request' && needs.scope.outputs.test-linux == 'true'
+    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.test-linux == 'true' || needs.scope.outputs.test-linux == 'true')
   check-test-windows:
     enable-openid-connect: true
     runs-on: windows-latest
@@ -124,7 +124,7 @@ jobs:
     - uses: actions/checkout@v4
       with:
         repository: romaine-life/pipeline-templates
-        ref: ${{ needs.scope.outputs.suite-sha }}
+        ref: ${{ github.event.plan.suites_sha || needs.scope.outputs.suite-sha }}
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
@@ -144,7 +144,7 @@ jobs:
       env:
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
     needs: scope
-    if: github.event_name == 'pull_request' && needs.scope.outputs.test-windows == 'true'
+    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.test-windows == 'true' || needs.scope.outputs.test-windows == 'true')
     defaults:
       run:
         shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
@@ -158,14 +158,14 @@ jobs:
     - uses: actions/checkout@v4
       with:
         repository: romaine-life/pipeline-templates
-        ref: ${{ needs.scope.outputs.suite-sha }}
+        ref: ${{ github.event.plan.suites_sha || needs.scope.outputs.suite-sha }}
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
     - run: node _ci/suites/services.mjs start
-      if: needs.scope.outputs.has-services == 'true'
+      if: (github.event.plan.outputs.has-services == 'true' || needs.scope.outputs.has-services == 'true')
     - uses: ./_ci/actions/home-cache
     - uses: ./_ci/actions/rust-toolchain
       with:
@@ -183,7 +183,7 @@ jobs:
       if: always()
       run: node _ci/suites/services.mjs stop
     needs: scope
-    if: github.event_name == 'pull_request' && needs.scope.outputs.service-test == 'true' && needs.scope.outputs.has-services == 'true'
+    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.service-test == 'true' || needs.scope.outputs.service-test == 'true') && (github.event.plan.outputs.has-services == 'true' || needs.scope.outputs.has-services == 'true')
   check-typos:
     runs-on: ubuntu-latest
     steps:
@@ -193,7 +193,7 @@ jobs:
     - uses: actions/checkout@v4
       with:
         repository: romaine-life/pipeline-templates
-        ref: ${{ needs.scope.outputs.suite-sha }}
+        ref: ${{ github.event.plan.suites_sha || needs.scope.outputs.suite-sha }}
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
@@ -206,7 +206,7 @@ jobs:
         components: clippy, rustfmt
     - run: node _ci/suites/rust/lint.mjs typos
     needs: scope
-    if: github.event_name == 'pull_request' && needs.scope.outputs.typos == 'true'
+    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.typos == 'true' || needs.scope.outputs.typos == 'true')
   check-machete:
     runs-on: ubuntu-latest
     steps:
@@ -216,7 +216,7 @@ jobs:
     - uses: actions/checkout@v4
       with:
         repository: romaine-life/pipeline-templates
-        ref: ${{ needs.scope.outputs.suite-sha }}
+        ref: ${{ github.event.plan.suites_sha || needs.scope.outputs.suite-sha }}
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
@@ -229,7 +229,7 @@ jobs:
         components: clippy, rustfmt
     - run: node _ci/suites/rust/lint.mjs machete
     needs: scope
-    if: github.event_name == 'pull_request' && needs.scope.outputs.machete == 'true'
+    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.machete == 'true' || needs.scope.outputs.machete == 'true')
   check-audit:
     runs-on: ubuntu-latest
     steps:
@@ -239,7 +239,7 @@ jobs:
     - uses: actions/checkout@v4
       with:
         repository: romaine-life/pipeline-templates
-        ref: ${{ needs.scope.outputs.suite-sha }}
+        ref: ${{ github.event.plan.suites_sha || needs.scope.outputs.suite-sha }}
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
@@ -252,7 +252,7 @@ jobs:
         components: clippy, rustfmt
     - run: node _ci/suites/rust/lint.mjs audit
     needs: scope
-    if: github.event_name == 'pull_request' && needs.scope.outputs.audit == 'true'
+    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.audit == 'true' || needs.scope.outputs.audit == 'true')
 
   reused-checks:
     needs:
@@ -264,7 +264,7 @@ jobs:
     - check-typos
     - check-machete
     - check-audit
-    if: always() && github.event_name == 'pull_request' && needs.scope.result == 'success' && needs.scope.outputs.fingerprints != '{}'
+    if: always() && github.event_name == 'pull_request' && needs.scope.result == 'success' && needs.scope.outputs.fingerprints != '{}' && !github.event.plan
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4

@@ -52,6 +52,33 @@ function seriesFromTags(names, suffix = '', component = '') {
   return `${lead}v${best ? `${best[0]}.${best[1]}` : '0.1'}`;
 }
 
+// The series a build numbers in: the prefix it is given (with its component), else the newest
+// tag's (seriesFromTags).
+function seriesOf(names, {series = '', component = '', suffix = ''} = {}) {
+  if (!series) return seriesFromTags(names, suffix, component);
+  return component ? `${component}-${series}` : series;
+}
+
+// Every tag in a series, by number, newest first, and the commit each is on.
+function numberedIn(tags, series, suffix = '') {
+  const pattern = new RegExp(`^${escape(series)}\\.(0|[1-9][0-9]*)${escape(suffix)}$`);
+  const found = [];
+  for (const tag of tags) {
+    const m = tag.name.match(pattern);
+    if (m) found.push({name: tag.name, number: Number(m[1]), sha: tag.commit && tag.commit.sha});
+  }
+  return found.sort((a, b) => b.number - a.number);
+}
+
+// The tag a release takes next, from the repository's tag names: one past the series' highest
+// number, or .0 in a series with none. A release reserves it, a pull request's build stamps it,
+// and anvil decides it from the tags it holds (suites/decide.mjs --tags), all through this.
+function nextTag(names, {series = '', component = '', suffix = ''} = {}) {
+  const resolved = seriesOf(names, {series, component, suffix});
+  const tags = numberedIn(names.map(name => ({name})), resolved, suffix);
+  return `${resolved}.${tags.length ? tags[0].number + 1 : 0}${suffix}`;
+}
+
 async function releaseVersion({api, token, series, component = '', suffix = '', publish, sha, pullRequest, run, fetch = waitingFetch, log = console.log}) {
   if (!token) throw new Error('missing token');
   const headers = {Authorization: `token ${token}`, 'Content-Type': 'application/json'};
@@ -76,21 +103,11 @@ async function releaseVersion({api, token, series, component = '', suffix = '', 
     return found;
   };
   if (!series) {
-    series = seriesFromTags((await all()).map(tag => tag.name), suffix, component);
+    series = seriesOf((await all()).map(tag => tag.name), {component, suffix});
     log(`Series ${series}, from the newest tag`);
-  } else if (component) series = `${component}-${series}`;
+  } else series = seriesOf([], {series, component});
 
-  // Every tag in the series, by number, and the commit each is on.
-  const pattern = new RegExp(`^${escape(series)}\\.(0|[1-9][0-9]*)${escape(suffix)}$`);
-  const numbered = async () => {
-    const found = [];
-    for (const tag of await all()) {
-      const m = tag.name.match(pattern);
-      if (m) found.push({name: tag.name, number: Number(m[1]), sha: tag.commit && tag.commit.sha});
-    }
-    return found.sort((a, b) => b.number - a.number);
-  };
-  const next = tags => (tags.length ? tags[0].number + 1 : 0);
+  const numbered = async () => numberedIn(await all(), series, suffix);
 
   if (publish) {
     if (!/^[0-9a-f]{40}$/.test(sha || '')) throw new Error(`sha ${sha} is not a commit`);
@@ -101,7 +118,7 @@ async function releaseVersion({api, token, series, component = '', suffix = '', 
         log(`${sha} is already ${mine.name}`);
         return {version: mine.name, tag: mine.name, reserved: false, next: mine.name};
       }
-      const name = `${series}.${next(tags)}${suffix}`;
+      const name = nextTag(tags.map(tag => tag.name), {series, suffix});
       const response = await call('POST', '/tags', {tag_name: name, target: sha});
       if (response.ok) {
         log(`Reserved ${name} on ${sha}`);
@@ -116,13 +133,13 @@ async function releaseVersion({api, token, series, component = '', suffix = '', 
 
   if (!/^[0-9]+$/.test(String(run || ''))) throw new Error(`run number ${run} is not a number`);
   const from = /^[0-9]+$/.test(String(pullRequest || '')) ? `pr${pullRequest}.${run}` : `run${run}`;
-  const release = `${series}.${next(await numbered())}${suffix}`;
+  const release = nextTag((await all()).map(tag => tag.name), {series, suffix});
   const version = `${release}-${from}`;
   log(`Build ${version}, not released`);
   return {version, tag: '', reserved: false, next: release};
 }
 
-module.exports = {releaseVersion, prefixFrom, seriesFromTags};
+module.exports = {releaseVersion, nextTag, prefixFrom, seriesFromTags};
 
 if (require.main === module) {
   const input = name => (process.env[`INPUT_${name.toUpperCase()}`] || '').trim();

@@ -14,6 +14,8 @@ import {currentTopics, localToken, readTopics} from './topics.mjs';
 import {changed} from './inputs.mjs';
 import {decide} from './decide.mjs';
 import {runOwn} from './own-workflows.mjs';
+import {condition, planJobs} from './plan-jobs.mjs';
+export {condition} from './plan-jobs.mjs';
 import {readToken, usesPackages} from './packages.mjs';
 import {forgejoGitDependency} from './rust/environment.mjs';
 
@@ -30,20 +32,6 @@ export const ciOnly = {
 // A test job runs on its own platform: Linux tests aren't run on Windows, nor the reverse.
 const pinned = new Set(['test-linux', 'test-windows', 'service-test', 'parse-legacy']);
 
-export function condition(expression) {
-  const terms = [];
-  for (const part of String(expression).split('&&').map(s => s.trim())) {
-    if (part === "github.event_name == 'pull_request'") continue;
-    // A job that runs after the jobs it needs unless one failed, a skipped one included (a joined
-    // image's check-package, whose release may build nothing of its own): which jobs ran is CI's.
-    if (['always()', '!cancelled()', "needs.scope.result == 'success'"].includes(part) || /^needs\.[\w-]+\.result != 'failure'$/.test(part)) continue;
-    const term = part.match(/^needs\.scope\.outputs\.([\w-]+) == '([^']*)'$/);
-    if (!term) throw new Error(`pull-request check can't read the job condition: ${part}`);
-    terms.push({name: term[1], value: term[2]});
-  }
-  return terms;
-}
-
 export function command(step) {
   const parts = step.run.trim().split(/\s+/);
   const node = parts[0] === 'node';
@@ -56,14 +44,16 @@ export function command(step) {
   return {file: /^powershell\b/.test(step.shell || '') ? 'powershell' : 'pwsh', args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', file, ...args]};
 }
 
-// The jobs of a check job's matrix, when a scope output gives it (web-app's check-test, one per
-// npm package): each one's values, which its steps' `${{ matrix.<key> }}` env reads.
+// The jobs of a check job's matrix, when an output gives it (web-app's check-test, one per npm
+// package): each one's values, which its steps' `${{ matrix.<key> }}` env reads. The output is
+// the scope job's or the plan's, or either (MQ-12 expand).
 export function matrixJobs(job, outputs) {
   if (job.strategy?.matrix === undefined) return [null];
-  const from = String(job.strategy.matrix).match(/^\$\{\{\s*fromJSON\(needs\.scope\.outputs\.([\w-]+)\)\s*\}\}$/);
+  const sides = String(job.strategy.matrix).match(/^\$\{\{\s*fromJSON\((.*)\)\s*\}\}$/)?.[1].split('||').map(side => side.trim().match(/^(?:needs\.scope|github\.event\.plan)\.outputs\.([\w-]+)$/)?.[1]);
+  const from = sides?.every(name => name && name === sides[0]) ? sides : null;
   if (!from) throw new Error(`pull-request check can't read the job matrix: ${job.strategy.matrix}`);
-  const {include, ...axes} = JSON.parse(outputs[from[1]] || '{}');
-  if (include && Object.keys(axes).length) throw new Error(`pull-request check can't read a matrix with both axes and include: ${outputs[from[1]]}`);
+  const {include, ...axes} = JSON.parse(outputs[from[0]] || '{}');
+  if (include && Object.keys(axes).length) throw new Error(`pull-request check can't read a matrix with both axes and include: ${outputs[from[0]]}`);
   if (include) return include;
   let jobs = [{}];
   for (const [key, values] of Object.entries(axes)) jobs = jobs.flatMap(partial => values.map(value => ({...partial, [key]: value})));
@@ -74,14 +64,15 @@ const matrixEnv = (step, values) => Object.fromEntries(Object.entries(step.env |
   return name && values ? [[key, String(values[name] ?? '')]] : [];
 }));
 
-// The suite's check jobs this change starts, each with its commands or why a PC skips it.
-export function plan(suite, outputs, cfg, platform = process.platform) {
+// The suite's check jobs this change starts (decide.mjs's jobs, from plan-jobs.mjs), each with
+// its commands or why a PC skips it.
+export function plan(suite, outputs, cfg, platform = process.platform, started) {
   const workflow = YAML.parse(fs.readFileSync(path.join(suites, suite, 'ci.yml'), 'utf8'));
+  started ??= planJobs(suite, outputs, workflow);
   const jobs = [];
   for (const [id, job] of Object.entries(workflow.jobs)) {
-    if (!id.startsWith('check-')) continue;
+    if (!id.startsWith('check-') || !started[id]) continue;
     const terms = condition(job.if);
-    if (!terms.every(t => (outputs[t.name] ?? '') === t.value)) continue;
     const on = job['runs-on'] === 'windows-latest' ? 'win32' : 'linux';
     const services = job.steps.some(s => /suites\/services\.mjs start/.test(s.run || ''));
     if (ciOnly[`${suite}/${id}`]) { jobs.push({name: `${suite}/${id}`, skip: ciOnly[`${suite}/${id}`]}); continue; }
@@ -116,7 +107,8 @@ export async function check({platform = process.platform, branch, from} = {}) {
   // A repository Forgejo doesn't have carries none, so runs only the default suite.
   const repository = currentRepository();
   if (process.env.CI_TOPICS === undefined) process.env.CI_TOPICS = JSON.stringify(await readTopics(repository, {token: localToken(), missing: []}));
-  // Every suite's outputs, as its scope job would set them were no pass recorded (decide.mjs).
+  // Every suite's outputs and the check jobs it starts, as its pull request's run would were no
+  // pass recorded (decide.mjs).
   const root = capture('git', ['rev-parse', '--show-toplevel']);
   const decided = await decide({dir: root, base: from, head: capture('git', ['rev-parse', 'HEAD']), repository, topics: currentTopics()});
   // npm packages from Forgejo, read with the token OpenBao signs for this PC, as CI reads
@@ -128,8 +120,8 @@ export async function check({platform = process.platform, branch, from} = {}) {
   const cfg = config();
   const failed = [], skipped = [];
   let ran = 0;
-  for (const [suite, {outputs}] of Object.entries(decided.suites)) {
-    for (const job of plan(suite, outputs, cfg, platform)) {
+  for (const [suite, {outputs, jobs}] of Object.entries(decided.suites)) {
+    for (const job of plan(suite, outputs, cfg, platform, jobs)) {
       if (job.skip) { skipped.push(`${job.name}: ${job.skip}`); continue; }
       console.log(`\n== ${job.name}`);
       ran++;

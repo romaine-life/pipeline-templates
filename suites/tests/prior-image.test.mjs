@@ -50,7 +50,7 @@ test("the image's build is its image.mjs and what that reaches, not the files th
 });
 
 // A Forgejo that merged PR 25, whose head 'h2' had web-app runs 10 (older) and 11.
-function forgejo({jobs={},artifacts={},logs={},pull={number:25,merged:true}}={}) {
+function forgejo({jobs={},artifacts={},logs={},statuses={},pull={number:25,merged:true}}={}) {
   const url='https://forgejo.test/api/v1/repos/o/r';
   const get=async(address,{text}={})=>{
     const route=address.slice(url.length);
@@ -63,6 +63,7 @@ function forgejo({jobs={},artifacts={},logs={},pull={number:25,merged:true}}={})
     let m=route.match(/^\/actions\/runs\/(\d+)\/jobs$/);if(m)return jobs[m[1]] || [];
     m=route.match(/^\/actions\/runs\/(\d+)\/artifacts$/);if(m)return artifacts[m[1]] || [];
     m=route.match(/^\/actions\/jobs\/(\d+)\/logs/);if(m){assert.ok(text);return logs[m[1]] || '';}
+    m=route.match(/^\/statuses\/(\w+)\?limit=100&page=(\d+)$/);if(m)return m[2]==='1' ? statuses[m[1]] || [] : [];
     throw new Error(`unexpected ${address}`);
   };
   return {url,get};
@@ -89,6 +90,20 @@ test('a merge builds its image when no run matches: other inputs or version, a f
   assert.equal(await find(one({logs:{1000:proof('h1','f')}})),null,'a proof for another head');
   assert.equal(await find(forgejo({pull:{}})),null);
   await assert.rejects(find(one(),{probe:async()=>false}),/can't be downloaded/);
+});
+
+// A run merge-queue started has no scope job: merge-queue attests the image its check builds as
+// a commit status on the run's head (MQ-12), naming every image the run builds.
+test("a merge takes the image of a run merge-queue started, attested by merge-queue's status",async()=>{
+  const status=(over={},proof={fingerprint:'g',fingerprints:['g','f'],version:'v0.1.4',run:10})=>({id:1,context:'anvil / image build',status:'success',creator:{login:'merge-queue'},description:'CI_IMAGE_V1 '+JSON.stringify(proof),...over});
+  const started=(statuses,over={})=>forgejo({jobs:{10:[{id:1001,name:'check-image',status:'success'}]},artifacts:{10:kept(10)},statuses:{h2:statuses},...over});
+  assert.equal((await find(started([status()]))).run,10,"one of the run's images");
+  assert.equal((await find(started([status({},{fingerprint:'f',version:'v0.1.4',run:10})]))).run,10,'its one image');
+  assert.equal(await find(started([status({creator:{login:'nelson'}})])),null,'a status anyone else wrote');
+  assert.equal(await find(started([status({context:'anvil / release build',description:'CI_BUILD_V1 '+JSON.stringify({fingerprint:'f',run:10})})])),null,"the release build's");
+  assert.equal(await find(started([status({},{fingerprints:['g'],run:10})])),null,'another image');
+  assert.equal(await find(started([status({},{fingerprint:'f',run:9})])),null,'another run');
+  assert.equal(await find(started([status()],{jobs:{10:[{id:1001,name:'check-image',status:'failure'}]}})),null,'a failed check');
 });
 
 test("a joined image's merge takes the release run whose check-package kept it",async()=>{

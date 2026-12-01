@@ -34,7 +34,7 @@ jobs:
       env:
         BASE: ${{ github.event.pull_request.base.sha }}
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && !github.event.plan
     outputs:
       fingerprints: ${{ steps.scope.outputs.fingerprints }}
       suite-sha: ${{ steps.scope.outputs.suite-sha }}
@@ -67,7 +67,7 @@ jobs:
     - uses: actions/checkout@v4
       with:
         repository: romaine-life/pipeline-templates
-        ref: ${{ needs.scope.outputs.suite-sha }}
+        ref: ${{ github.event.plan.suites_sha || needs.scope.outputs.suite-sha }}
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
@@ -77,10 +77,10 @@ jobs:
     - uses: ./_ci/actions/setup-uv
     - uses: ./_ci/actions/setup-python
       with:
-        python-version: ${{ needs.scope.outputs.python }}
+        python-version: ${{ github.event.plan.outputs.python || needs.scope.outputs.python }}
     - run: node _ci/suites/python/test.mjs
     needs: scope
-    if: github.event_name == 'pull_request' && needs.scope.outputs.test-linux == 'true'
+    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.test-linux == 'true' || needs.scope.outputs.test-linux == 'true')
   check-test-windows:
     runs-on: windows-latest
     steps:
@@ -90,7 +90,7 @@ jobs:
     - uses: actions/checkout@v4
       with:
         repository: romaine-life/pipeline-templates
-        ref: ${{ needs.scope.outputs.suite-sha }}
+        ref: ${{ github.event.plan.suites_sha || needs.scope.outputs.suite-sha }}
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
@@ -100,10 +100,10 @@ jobs:
     - uses: ./_ci/actions/setup-uv
     - uses: ./_ci/actions/setup-python
       with:
-        python-version: ${{ needs.scope.outputs.python }}
+        python-version: ${{ github.event.plan.outputs.python || needs.scope.outputs.python }}
     - run: node _ci/suites/python/test.mjs
     needs: scope
-    if: github.event_name == 'pull_request' && needs.scope.outputs.test-windows == 'true'
+    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.test-windows == 'true' || needs.scope.outputs.test-windows == 'true')
     defaults:
       run:
         shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
@@ -112,7 +112,7 @@ jobs:
     - scope
     - check-test-linux
     - check-test-windows
-    if: always() && github.event_name == 'pull_request' && needs.scope.result == 'success' && needs.scope.outputs.fingerprints != '{}'
+    if: always() && github.event_name == 'pull_request' && needs.scope.result == 'success' && needs.scope.outputs.fingerprints != '{}' && !github.event.plan
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4

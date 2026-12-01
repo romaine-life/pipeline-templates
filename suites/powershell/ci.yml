@@ -34,7 +34,7 @@ jobs:
       env:
         BASE: ${{ github.event.pull_request.base.sha }}
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && !github.event.plan
     outputs:
       fingerprints: ${{ steps.scope.outputs.fingerprints }}
       suite-sha: ${{ steps.scope.outputs.suite-sha }}
@@ -64,7 +64,7 @@ jobs:
     - uses: actions/checkout@v4
       with:
         repository: romaine-life/pipeline-templates
-        ref: ${{ needs.scope.outputs.suite-sha }}
+        ref: ${{ github.event.plan.suites_sha || needs.scope.outputs.suite-sha }}
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
@@ -72,7 +72,7 @@ jobs:
         token: ${{ github.token }}
     - run: node _ci/suites/powershell/parse.mjs
     needs: scope
-    if: github.event_name == 'pull_request' && needs.scope.outputs.parse == 'true'
+    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.parse == 'true' || needs.scope.outputs.parse == 'true')
   check-files:
     runs-on: ubuntu-latest
     steps:
@@ -82,7 +82,7 @@ jobs:
     - uses: actions/checkout@v4
       with:
         repository: romaine-life/pipeline-templates
-        ref: ${{ needs.scope.outputs.suite-sha }}
+        ref: ${{ github.event.plan.suites_sha || needs.scope.outputs.suite-sha }}
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
@@ -90,7 +90,7 @@ jobs:
         token: ${{ github.token }}
     - run: node _ci/suites/powershell/files.mjs
     needs: scope
-    if: github.event_name == 'pull_request' && needs.scope.outputs.files == 'true'
+    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.files == 'true' || needs.scope.outputs.files == 'true')
   check-parse-legacy:
     runs-on: windows-latest
     steps:
@@ -100,7 +100,7 @@ jobs:
     - uses: actions/checkout@v4
       with:
         repository: romaine-life/pipeline-templates
-        ref: ${{ needs.scope.outputs.suite-sha }}
+        ref: ${{ github.event.plan.suites_sha || needs.scope.outputs.suite-sha }}
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
@@ -109,7 +109,7 @@ jobs:
     - run: ./_ci/suites/powershell/parse.ps1
       shell: powershell -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
     needs: scope
-    if: github.event_name == 'pull_request' && needs.scope.outputs.parse-legacy == 'true' && needs.scope.outputs.windows-powershell == 'true'
+    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.parse-legacy == 'true' || needs.scope.outputs.parse-legacy == 'true') && (github.event.plan.outputs.windows-powershell == 'true' || needs.scope.outputs.windows-powershell == 'true')
     defaults:
       run:
         shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}')));
@@ -121,7 +121,7 @@ jobs:
     - check-parse
     - check-files
     - check-parse-legacy
-    if: always() && github.event_name == 'pull_request' && needs.scope.result == 'success' && needs.scope.outputs.fingerprints != '{}'
+    if: always() && github.event_name == 'pull_request' && needs.scope.result == 'success' && needs.scope.outputs.fingerprints != '{}' && !github.event.plan
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4

@@ -7,6 +7,7 @@
 // packages them as a release would and attests the part's fingerprint in that job's log, and
 // the workflow keeps them as the run's artifact; the merge, finding them, publishes them
 // rather than dispatching build.yml.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -21,7 +22,6 @@ import {waitingFetch} from '../../actions/waiting-fetch.js';
 
 const marker='CI_BUILD_V1 ';
 export const artifactName=id=>`check-release-${id}`;
-const readTemplate=oid=>capture('git',['-C',templates,'cat-file','blob',oid]);
 
 // The pipeline-templates files a release build runs, so a change anywhere else there doesn't
 // build again: the check-build job, every file of the actions it uses, and each script the
@@ -63,11 +63,34 @@ export function followed(steps,scripts,byPath,read,skip=[]) {
   }
   return [...files].sort().map(file=>({path:file,oid:byPath.get(file)}));
 }
+// The pipeline-templates files these scripts are, each with its git blob ID: HEAD's tree in a
+// checkout of this repository, as a suite run has; in a released package (decide.mjs in anvil,
+// MQ-12), which has no checkout, its files as git hashes them, so a fingerprint names the same
+// files either way. What the package leaves out (tests) no build reads.
+const published=()=>{const file=path.join(templates,'package.json');return fs.existsSync(file) && JSON.parse(fs.readFileSync(file,'utf8')).gitHead!==undefined;};
+const packaged=new Map();
+export const blobID=bytes=>crypto.createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
 export function templateTree() {
-  return capture('git',['-C',templates,'ls-tree','-r','--full-tree','HEAD']).split('\n').filter(Boolean).map(line=>{
+  if(!published())return capture('git',['-C',templates,'ls-tree','-r','--full-tree','HEAD']).split('\n').filter(Boolean).map(line=>{
     const [meta,file]=line.split('\t');return {path:file,oid:meta.split(' ')[2]};
   });
+  return packageTree(templates);
 }
+export function packageTree(root) {
+  const entries=[];
+  const walk=dir=>{
+    for(const entry of fs.readdirSync(path.join(root,dir),{withFileTypes:true})) {
+      const file=dir ? `${dir}/${entry.name}` : entry.name;
+      if(entry.isDirectory()){if(!['node_modules','.git'].includes(entry.name))walk(file);continue;}
+      if(!entry.isFile())continue;
+      const oid=blobID(fs.readFileSync(path.join(root,file)));
+      packaged.set(oid,path.join(root,file));entries.push({path:file,oid});
+    }
+  };
+  walk('');
+  return entries.sort((a,b)=>a.path<b.path ? -1 : a.path>b.path ? 1 : 0);
+}
+export const readTemplate=oid=>packaged.has(oid) ? fs.readFileSync(packaged.get(oid),'utf8') : capture('git',['-C',templates,'cat-file','blob',oid]);
 
 // What a release build reads: the files a merge's release reads (release.build, tests and
 // documentation aside), the version it stamps, the suite files that build it, the repository's
@@ -109,6 +132,33 @@ export async function attested(run,job,fingerprint,get,url,mark=marker) {
   return false;
 }
 
+// merge-queue's attestation of a run it started (MQ-12): a commit status on the run's head,
+// `anvil / release build` (or `anvil / image build`), success, whose description is the marker
+// and {fingerprint, version, run}; an image's may list every image the run builds as
+// fingerprints. Only merge-queue's own statuses count: anyone who can write a status could write
+// one, while the scope log the PR's code can't reach is the other proof (attested).
+export const statusContexts={[marker]:'anvil / release build','CI_IMAGE_V1 ':'anvil / image build'};
+export async function statusAttested(run,fingerprint,get,url,mark=marker) {
+  const context=statusContexts[mark],seen=new Set();
+  for(let page=1;;page++) {
+    const statuses=await get(`${url}/statuses/${run.commit_sha}?limit=100&page=${page}`);
+    for(const status of statuses) {
+      if(status.context!==context || status.status!=='success' || status.creator?.login!=='merge-queue' || !String(status.description || '').startsWith(mark))continue;
+      let proof;
+      try {proof=JSON.parse(status.description.slice(mark.length));} catch {continue;}
+      if(proof.run===run.id && (proof.fingerprint===fingerprint || Array.isArray(proof.fingerprints) && proof.fingerprints.includes(fingerprint)))return true;
+    }
+    const fresh=statuses.filter(status=>!seen.has(status.id));
+    for(const status of fresh)seen.add(status.id);
+    if(statuses.length<100 || !fresh.length)return false;
+  }
+}
+// A run's proof of a fingerprint: its scope's log, or merge-queue's status for a run it started,
+// which has no scope job.
+export async function proven(run,scope,fingerprint,get,url,mark=marker) {
+  return Boolean(scope && await attested(run,scope,fingerprint,get,url,mark)) || await statusAttested(run,fingerprint,get,url,mark);
+}
+
 // The merged PR's runs of a workflow, at any of its commits, newest first.
 export async function pullRuns(sha,workflow,get,url,log) {
   const pull=await get(`${url}/commits/${sha}/pull`,{allow404:true});
@@ -129,7 +179,8 @@ export async function pullRuns(sha,workflow,get,url,log) {
 }
 const keptFor=(artifacts,id,now)=>artifacts.find(artifact=>artifact.name===artifactName(id) && !artifact.expired && Date.parse(artifact.expires_at)>now+3600e3);
 
-// The newest run of the merged PR's release suite, at any of its commits, whose scope attested this fingerprint, whose
+// The newest run of the merged PR's release suite, at any of its commits, whose scope (or, for a
+// run merge-queue started, its status) attested this fingerprint, whose
 // every build part succeeded, and whose files are all still kept for an hour or more.
 export async function findPrior({sha=process.env.GITHUB_SHA,fingerprint,parts,get=request,url=api(),now=Date.now(),probe=zipReadable,log=console.log}) {
   const found=await pullRuns(sha,'release/ci.yml',get,url,log);
@@ -138,11 +189,11 @@ export async function findPrior({sha=process.env.GITHUB_SHA,fingerprint,parts,ge
   for(const run of runs) {
     const jobs=await get(`${url}/actions/runs/${run.id}/jobs`),scope=jobs.find(job=>job.name==='scope');
     const builds=jobs.filter(job=>job.name.startsWith('check-build ('));
-    if(!scope || builds.length!==parts.length || builds.some(job=>job.status!=='success'))continue;
+    if(builds.length!==parts.length || builds.some(job=>job.status!=='success'))continue;
     const artifacts=await get(`${url}/actions/runs/${run.id}/artifacts`);
     const kept=parts.map(id=>keptFor(artifacts,id,now));
     if(kept.some(artifact=>!artifact))continue;
-    if(!await attested(run,scope,fingerprint,get,url))continue;
+    if(!await proven(run,scope,fingerprint,get,url))continue;
     // The finalize job downloads with the same kind of token: proven here, while building is still the fallback.
     if(!await probe(`${url}/actions/artifacts/${kept[0].id}/zip`))throw new Error(`run ${run.id}'s files can't be downloaded with the job's token`);
     log(`Pull request #${pull.number}'s run ${run.html_url || run.id} built these exact inputs as this release; publishing its files`);
