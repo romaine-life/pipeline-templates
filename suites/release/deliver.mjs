@@ -25,8 +25,10 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {requirePublish} from '../lib.mjs';
-import {syncMirrors} from '../release.mjs';
-import {draftState, missingParts} from './protocol.mjs';
+// release.mjs and protocol.mjs are loaded only by the batch's own steps (draftReadiness,
+// publishBatch): they import packages, and home-sync.yml's pcs job imports this file (through
+// home-sync.mjs, for machines) from a _ci checkout with no node_modules
+// (tests/home-sync-imports.test.mjs).
 import {waitingFetch} from '../../actions/waiting-fetch.js';
 
 // machine/state.json's sshUser and wakeMac in shell-config-profile-home, the one inventory
@@ -302,6 +304,7 @@ export async function draftReadiness({api, tag, token, fetch = waitingFetch}) {
   if (!response.ok) throw new Error(`release lookup: HTTP ${response.status}`);
   const release = await response.json();
   if (!release.draft) return {ready: true};
+  const {draftState, missingParts} = await import('./protocol.mjs');
   const value = draftState(release.body);
   if (!value) throw new Error("its draft holds no release plan, so it can't be told complete");
   if (value.plan.tag !== tag) throw new Error(`its draft's plan is ${value.plan.tag}'s`);
@@ -316,7 +319,7 @@ export async function draftReadiness({api, tag, token, fetch = waitingFetch}) {
 // {repository, tag, published, incomplete?, errors}; a release published whose prune or mirror
 // sync failed is still delivered, and still counts as failed.
 export async function publishBatch({releases, server, token, fetch = waitingFetch, log = console.log,
-  prune = pruneReleases, sync = options => syncMirrors(options)}) {
+  prune = pruneReleases, sync = async options => (await import('../release.mjs')).syncMirrors(options)}) {
   const outcomes = [];
   for (const {repository, tag} of releases) {
     const api = `${server}/api/v1/repos/${repository}`, say = line => log(`${repository}: ${line}`);
