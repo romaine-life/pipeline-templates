@@ -180,7 +180,7 @@
         "rust"
       ],
       "topics": [
-        "release-generated",
+        "release-external",
         "rust-test-windows"
       ]
     },
