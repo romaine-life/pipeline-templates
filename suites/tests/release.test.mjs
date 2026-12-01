@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {stage, sourceRelease, publish, releaseScope, dispatch, syncMirrors} from '../release.mjs';
 import {run, capture} from '../lib.mjs';
-import {fleetEntry, currentEntry} from './fleet-entry.mjs';
+import {carriedTopics, currentEntry} from './repo-topics.mjs';
 
 test('drafts recover interrupted uploads and published assets are immutable', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),'release-'));
@@ -60,12 +60,13 @@ test('source release, publication, pruning, dispatch and successful-input gating
   let release=null,mirrors=[];const calls=[];
   try {
     process.chdir(dir);
-    const fleetFile=fleetEntry(({version:1,docs:{release:true}}),'test/source');
+    carriedTopics(({version:1,docs:{release:true}}),'test/source');
     // The repository's own released.yml runs once the release is out.
     fs.mkdirSync('.forgejo/workflows',{recursive:true});fs.writeFileSync('.forgejo/workflows/released.yml','on: workflow_dispatch\n');
-    // A fleet repository whose go.mod requires this one's module gets its take-up too.
-    const listed=JSON.parse(fs.readFileSync(fleetFile,'utf8'));listed.repos['romaine-life/consumer']={suites:['go']};
-    fs.writeFileSync(fleetFile,JSON.stringify(listed));
+    // A live repository with the go suite whose go.mod requires this one's module gets its
+    // take-up too; an archived one doesn't, and Forgejo's search finds both.
+    const owned=[{full_name:'romaine-life/consumer',owner:{login:'romaine-life'},topics:['ci-go'],default_branch:'master'},
+      {full_name:'romaine-life/retired',owner:{login:'romaine-life'},topics:['ci-go'],default_branch:'main',archived:true}];
     fs.writeFileSync('README.md','# Source\n');
     fs.writeFileSync('go.mod','module github.com/romaine-life/source\n');
     run('git',['init','-b','main']);run('git',['add','.']);
@@ -75,7 +76,7 @@ test('source release, publication, pruning, dispatch and successful-input gating
       VERSION:'v0.1.1',TOKEN:'repo-token',DISPATCH_TOKEN:'dispatch-token',GITHUB_OUTPUT:path.join(dir,'outputs')});
     globalThis.fetch=async (url,options={}) => {
       const u=String(url),method=options.method || 'GET';calls.push([method,u]);
-      assert.equal(options.headers.Authorization,u.includes('/romaine-life/consumer') || u.includes('/push_mirrors') || u.endsWith('/test/source') || u.includes('/test/source/actions/') ? 'token dispatch-token' : 'token repo-token');
+      assert.equal(options.headers.Authorization,u.includes('/romaine-life/consumer') || u.includes('/repos/search') || u.includes('/push_mirrors') || u.endsWith('/test/source') || u.includes('/test/source/actions/') ? 'token dispatch-token' : 'token repo-token');
       let body={};
       if (u.endsWith('/releases/tags/v0.1.1') && !release) return new Response('{}',{status:404});
       if (u.endsWith('/releases') && method==='POST') release={...JSON.parse(options.body),id:1,assets:[]};
@@ -84,6 +85,7 @@ test('source release, publication, pruning, dispatch and successful-input gating
       if (u.includes('/releases?')) body=[release];
       else if (u.includes('/releases')) body=release;
       else if (u.endsWith('/push_mirrors')) body=mirrors;
+      else if (u.includes('/repos/search?')) body={data:owned};
       else if (u.endsWith('/romaine-life/consumer') || u.endsWith('/test/source')) body={default_branch:'master'};
       else if (u.endsWith('/romaine-life/consumer/raw/go.mod?ref=master')) return new Response('module x\n\nrequire github.com/romaine-life/source v0.1.0\n');
       else if (u.endsWith('/dispatches')) {
@@ -144,7 +146,7 @@ test("a merge that changed only comments since the release cuts none", async () 
   const cwd=process.cwd(),dir=fs.mkdtempSync(path.join(os.tmpdir(),'release-comments-')),oldEnv={...process.env},originalFetch=globalThis.fetch;
   try {
     process.chdir(dir);
-    fleetEntry(({version:1,release:{toolchains:['rust']}}),'test/comments');
+    carriedTopics(({version:1,release:{toolchains:['rust']}}),'test/comments');
     const commit=()=>{run('git',['add','-A']);run('git',['-c','user.name=test','-c','user.email=test@example.invalid','commit','-qm','x']);};
     fs.mkdirSync('src');fs.writeFileSync('src/main.rs','/// How it ended.\nfn main() {}\n');fs.writeFileSync('README.md','# One\n');
     run('git',['init','-q','-b','main']);commit();run('git',['tag','v0.1.0']);

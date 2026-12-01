@@ -59,9 +59,8 @@ test('pull-request check runs the docs suite on the commits since the default br
   fs.writeFileSync(path.join(repo, 'README.md'), '# Probe\n');
   git('add', '.'); git('commit', '-qm', 'base');
   const from = git('rev-parse', 'HEAD');
-  const fleet = path.join(root, 'fleet.json');
-  fs.writeFileSync(fleet, JSON.stringify({repos: {'test/check': {suites: ['docs']}}}));
-  const env = {...process.env, CI_FLEET: fleet, CI_TOPICS: '[]', CI_REPOSITORY: 'test/check'};
+  // The repository's suites are the ci- topics it carries.
+  const env = {...process.env, CI_TOPICS: '["ci-docs"]', CI_REPOSITORY: 'test/check'};
   for (const name of ['GITHUB_ACTIONS', 'GITHUB_EVENT_NAME', 'GITHUB_REPOSITORY', 'GITHUB_OUTPUT', 'BASE']) delete env[name];
   const script = `import {check} from ${JSON.stringify(new URL('../check.mjs', import.meta.url).href)}; await check({from: ${JSON.stringify(from)}, platform: 'linux'});`;
   const runCheck = () => spawnSync(process.execPath, ['--input-type=module', '-e', script], {cwd: repo, env, encoding: 'utf8'});

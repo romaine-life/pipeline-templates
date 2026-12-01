@@ -11,7 +11,7 @@ import {dependencies} from '../release/dependencies.mjs';
 import {extract,member,fileVersion} from '../release/archive.mjs';
 import {fileURLToPath} from 'node:url';
 import {pinnedSeries,takeUpSnapshots} from '../release/snapshots.mjs';
-import {fleetEntry} from './fleet-entry.mjs';
+import {carriedTopics} from './repo-topics.mjs';
 
 const latest='https://artifacts.home.romaine.life/general/mgba/mGBA-build-latest-win64.7z';
 const pattern='(\\d+\\.\\d+)-(\\d+)-[0-9a-f]{7,}';
@@ -97,7 +97,7 @@ test('the take-up copies a new newest file to its snapshot and pins it; a curren
   assert.deepEqual(result.moved,[],'the pin is current');assert.equal(puts.length,1);
 
   // The release reads the pinned copy, checks the version it names, and packs the files.
-  process.env.GITHUB_REPOSITORY='romaine-life/mgba';fleetEntry({suites:['release']},'romaine-life/mgba');
+  process.env.GITHUB_REPOSITORY='romaine-life/mgba';carriedTopics({suites:['release']},'romaine-life/mgba');
   fs.writeFileSync('release/dependencies.json',JSON.stringify(local));
   await dependencies('files');
   assert.deepEqual(fs.readdirSync('dist').sort(),['mGBA-LICENSE.txt','mGBA.exe']);

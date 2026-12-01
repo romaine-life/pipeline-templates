@@ -26,7 +26,7 @@ const readTemplate=oid=>capture('git',['-C',templates,'cat-file','blob',oid]);
 // build again: the check-build job, every file of the actions it uses, and each script the
 // build reaches from release/build.mjs and its toolchains' build.mjs, followed through every
 // string in them that names a file here, documents and workflows aside. fleet.json is left
-// out: the repository's own entry is its settings, which the fingerprint holds.
+// out: no build reads it; the repository's topics are its settings, which the fingerprint holds.
 export function suiteInputs(kinds,{entries=templateTree(),read=readTemplate}={}) {
   const byPath=new Map(entries.map(entry=>[entry.path,entry.oid]));
   const job=YAML.parse(read(byPath.get('suites/release/ci.yml'))).jobs['check-build'];

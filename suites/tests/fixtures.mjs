@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {run, suites, templates, kept} from '../lib.mjs';
-import {fleetEntry, currentEntry} from './fleet-entry.mjs';
+import {carriedTopics, currentEntry} from './repo-topics.mjs';
 const root = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(),'suite-fixtures-'));
 const previous = process.cwd();
 const write = (file,text) => { fs.mkdirSync(path.dirname(file),{recursive:true}); fs.writeFileSync(file,text); };
@@ -27,7 +27,7 @@ builds:
     ldflags: '-s -w -X main.version={{ .Env.VERSION }}{{ if eq .Os "windows" }} -H windowsgui{{ end }}'
 `;
   write('.goreleaser.yaml',goReleaser);
-  fleetEntry(({version:1,release:{toolchains:['go','rust','npm','python','dotnet','cmake','powershell']}}));
+  carriedTopics(({version:1,release:{toolchains:['go','rust','npm','python','dotnet','cmake','powershell']}}));
   write('README.md','# Fixture\n');
   write('go.mod','module example.com/fixture\n\ngo 1.26.2\n');
   write('cmd/fixture/main.go','package main\n\nimport "fmt"\n\nvar version string\n\nfunc main() { fmt.Println(version) }\n');
@@ -61,7 +61,7 @@ builds:
   process.env.RELEASE_TOOLCHAIN='go';
   for (const name of ['go/format.mjs','go/test.mjs','release/build.mjs','rust/format.mjs','rust/test.mjs','rust/build.mjs','web-app/test.mjs','docs/validate.mjs','powershell/files.mjs','powershell/parse.mjs','tofu/plan.mjs','tofu/apply.mjs','cmake/test.mjs','cmake/build.mjs','dotnet/test.mjs','dotnet/build.mjs','python/test.mjs','python/build.mjs','web-app/build.mjs','powershell/build.mjs']) {script(name);if(name==='release/build.mjs')stage('go');}
   const triple=process.platform==='win32'?'x86_64-pc-windows-msvc':'x86_64-unknown-linux-gnu';
-  const cfg=currentEntry();cfg.release.rustTargets=[{target:triple}];fleetEntry((cfg));
+  const cfg=currentEntry();cfg.release.rustTargets=[{target:triple}];carriedTopics((cfg));
   process.env.RELEASE_TOOLCHAIN='rust';process.env.RELEASE_PART=`rust-${triple}`;process.env.RELEASE_TARGET=triple;
   script('release/build.mjs');
   if(!fs.existsSync(`dist/${process.platform==='win32'?'rust_fixture-windows-amd64.dll':'librust_fixture-linux-amd64.so'}`))throw new Error('Rust cdylib was not staged');
@@ -106,7 +106,7 @@ builds:
     write('k8s/kustomization.yaml','resources:\n- pod.yaml\n');
     // The renders follow k8s/: a kustomization, then a chart with a values- case beside it.
     run('git',['add','k8s']);
-    fleetEntry(({version:1,suites:['cluster-service']}));
+    carriedTopics(({version:1,suites:['cluster-service']}));
     script('cluster-service/manifests.mjs');
     run('git',['rm','-qf','k8s/kustomization.yaml']);
     write('k8s/Chart.yaml','apiVersion: v2\nname: fixture\nversion: 0.1.0\n');
@@ -128,7 +128,7 @@ builds:
       cfg.release={toolchains:['go'],image:'cluster'};
       // A cluster image is a cluster service's, selected by its cluster-image topic, and named
       // for the repository.
-      fleetEntry((cfg));
+      carriedTopics((cfg));
       script('release/image.mjs',['check']);
     }
   }

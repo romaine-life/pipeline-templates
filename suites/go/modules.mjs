@@ -1,11 +1,12 @@
 // Go modules among our repositories (PIPT-34). A repository whose root go.mod names a module
-// under one of our prefixes (go/environment.mjs; served from Forgejo) releases it with each release; each fleet repository with
-// the go suite whose go.mod requires it then gets a take-up (go/dependencies.yml), which takes
+// under one of our prefixes (go/environment.mjs; served from Forgejo) releases it with each release; each live repository with
+// the go suite (its ci-go topic) whose go.mod requires it then gets a take-up (go/dependencies.yml), which takes
 // the newest version of every such module its go.mod requires. Nothing lists who uses what:
 // go.mod says it.
 import fs from 'node:fs';
 import {post, request} from '../lib.mjs';
-import {currentRepository, fleet, heldModules} from '../config.mjs';
+import {currentRepository} from '../config.mjs';
+import {currentTopics, ownedRepositories} from '../topics.mjs';
 import {ours, prefixes} from './environment.mjs';
 export {ours, prefixes};
 
@@ -45,28 +46,21 @@ export function ownRequires(text) {
   return [...new Set(requires.filter(path => ours(path) && path !== module))].sort();
 }
 
-// Whether a fleet repository is no-take-up: its requirements move only by hand, so no take-up
-// is dispatched to it and one dispatched anyway (strip-owner's) changes nothing (AHT-257).
-export const noTakeUp = (repository, repos = fleet()) => Boolean(repos[repository]?.topics?.includes('no-take-up'));
+// Whether a repository is no-take-up, by the topics it carries: its requirements move only by
+// hand, so no take-up is dispatched to it and one dispatched anyway (strip-owner's) changes
+// nothing (AHT-257).
+export const noTakeUp = (topics = currentTopics()) => topics.includes('no-take-up');
 
-// What a take-up takes: the modules of ours a go.mod requires, held ones aside
-// (fleet.json's heldModules, config.mjs). Neither the release's dispatch nor the take-up job,
-// whoever dispatched it, strip-owner included, takes a held module.
-export function takenUp(text, held = heldModules()) {
-  return ownRequires(text).filter(module => !held.has(module));
-}
-
-// The fleet repositories with the go suite whose root go.mod requires a module; none for a
-// held module.
-export async function consumers(module, {token, repos = fleet(), base = server(), self = currentRepository(), held = heldModules()} = {}) {
-  if (held.has(module)) return [];
+// The live repositories with the go suite whose root go.mod requires a module, found by their
+// topics on Forgejo.
+export async function consumers(module, {token, base = server(), self = currentRepository(), repos} = {}) {
+  repos ??= await ownedRepositories({token, base});
   const found = [];
-  for (const [repository, entry] of Object.entries(repos)) {
-    if (repository === self || !entry.suites?.includes('go') || noTakeUp(repository, repos)) continue;
-    const repo = await request(`${base}/api/v1/repos/${repository}`, {token, allow404: true});
-    if (!repo || repo.empty || repo.archived) continue;
-    const text = await request(`${base}/api/v1/repos/${repository}/raw/go.mod?ref=${encodeURIComponent(repo.default_branch)}`, {token, allow404: true, text: true});
-    if (text && parseGoMod(text).requires.includes(module)) found.push({repository, workflow: 'go/dependencies.yml', branch: repo.default_branch});
+  for (const repo of repos) {
+    const topics = repo.topics || [];
+    if (repo.full_name === self || repo.empty || !topics.includes('ci-go') || noTakeUp(topics)) continue;
+    const text = await request(`${base}/api/v1/repos/${repo.full_name}/raw/go.mod?ref=${encodeURIComponent(repo.default_branch)}`, {token, allow404: true, text: true});
+    if (text && parseGoMod(text).requires.includes(module)) found.push({repository: repo.full_name, workflow: 'go/dependencies.yml', branch: repo.default_branch});
   }
   return found;
 }

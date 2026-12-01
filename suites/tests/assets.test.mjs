@@ -10,7 +10,7 @@ import {validateDependencyOwnership} from '../release/selection.mjs';
 import {metadataFiles} from '../release/metadata.mjs';
 import {releasePlan} from '../release/plan.mjs';
 import {hash,run,suites} from '../lib.mjs';
-import {fleetEntry} from './fleet-entry.mjs';
+import {carriedTopics} from './repo-topics.mjs';
 
 async function fixture(fn) {
   const cwd=process.cwd(),env={...process.env},fetch=globalThis.fetch,root=fs.mkdtempSync(path.join(os.tmpdir(),'asset-contract-'));
@@ -21,7 +21,7 @@ const write=(file,data='payload')=>{fs.mkdirSync(path.dirname(file),{recursive:t
 test('a Windows-only dependency is staged once and both Rust target parts assemble without duplicate names',()=>fixture(async()=>{
   const linux='x86_64-unknown-linux-gnu',windows='x86_64-pc-windows-msvc',bytes=Buffer.from('pinned DLL');
   const cfg={version:1,release:{toolchains:['rust'],rustTargets:[{target:linux},{target:windows}],dependencies:[{toolchain:'rust',targets:[windows],url:'https://artifacts.home.romaine.life/fzt.dll',sha256:hash(bytes),destination:'dist/fzt.dll'}]}};
-  const {dependencies:downloads,...release}=cfg.release;fs.mkdirSync('release',{recursive:true});fs.writeFileSync('release/dependencies.json',JSON.stringify(downloads));fleetEntry({...cfg,suites:['release'],release});let fetched=0;globalThis.fetch=async()=>{fetched++;return new Response(bytes);};
+  const {dependencies:downloads,...release}=cfg.release;fs.mkdirSync('release',{recursive:true});fs.writeFileSync('release/dependencies.json',JSON.stringify(downloads));carriedTopics({...cfg,suites:['release'],release});let fetched=0;globalThis.fetch=async()=>{fetched++;return new Response(bytes);};
   for(const target of [linux,windows]) {
     process.env.RELEASE_TARGET=target;process.env.RELEASE_PART=`rust-${target}`;
     await dependencies('rust');write(`dist/spotify_player-${target}${target===windows?'.exe':''}`);

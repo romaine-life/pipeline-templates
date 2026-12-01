@@ -1,4 +1,4 @@
-// Settings fleet.json no longer holds (PIPT-33): what every repository shares, and what a
+// Settings no topic selects (PIPT-33): what every repository shares, and what a
 // repository's own files already say, read the way their tools read them.
 import fs from 'node:fs';
 import path from 'node:path';

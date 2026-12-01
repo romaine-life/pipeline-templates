@@ -8,7 +8,7 @@ import {spawn} from 'node:child_process';
 import {run,suites} from '../lib.mjs';
 import {testPlatforms} from '../inputs.mjs';
 import {releasePlan} from '../release/plan.mjs';
-import {fleetEntry, currentEntry} from './fleet-entry.mjs';
+import {carriedTopics, currentEntry} from './repo-topics.mjs';
 import {serviceImages} from '../conventions.mjs';
 
 test('fixed platform selectors handle none, one and all reused, undeclared platforms and service-only Linux',()=>{
@@ -32,7 +32,7 @@ async function prScope(change,{suite='go',settings={version:1,go:{platforms:['ub
   const server=http.createServer((request,response)=>{assert.match(request.url,/^\/_apis\/artifactcache\/cache\?/);response.writeHead(204).end();});
   try {
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-    fleetEntry(settings,'test/scope');
+    carriedTopics(settings,'test/scope');
     const git=args=>run('git',args,{cwd:root,stdio:['ignore','pipe','inherit'],encoding:'utf8'});
     const commit=()=>{git(['add','.']);git(['-c','user.name=fixture','-c','user.email=fixture@example.invalid','commit','-qm','fixture']);};
     setup(root);

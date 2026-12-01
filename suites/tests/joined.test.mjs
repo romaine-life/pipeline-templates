@@ -8,7 +8,7 @@ import {deployJoined} from '../release/deploy.mjs';
 import {localBuilds,releasePlan} from '../release/plan.mjs';
 import {imageBuild} from '../release.mjs';
 import {completeExternal} from '../release/complete-external.mjs';
-import {fleetEntry, currentEntry} from './fleet-entry.mjs';
+import {carriedTopics, currentEntry} from './repo-topics.mjs';
 import {resolve} from '../topics.mjs';
 
 test('joined release places Go and npm on Linux and only MSVC Rust on Windows',()=>{
@@ -32,7 +32,7 @@ test('durable draft joins out-of-order callbacks, validates bytes and recovers w
   try {
     process.chdir(root);fs.writeFileSync('.goreleaser.yaml','{version: 2, builds: [{id: app, main: ., targets: [linux_amd64_v1]}]}');
     Object.assign(process.env,{VERSION:'v0.1.1',SOURCE_SHA:'a'.repeat(40),GITHUB_SHA:'a'.repeat(40),GITHUB_EVENT_NAME:'push',GITHUB_REF:'refs/heads/main',DEFAULT_BRANCH:'main',GITHUB_SERVER_URL:'https://forgejo.romaine.life',GITHUB_REPOSITORY:'test/app',TOKEN:'test-token',DISPATCH_TOKEN:'test-token',GITHUB_OUTPUT:path.join(root,'outputs')});
-    fleetEntry(({version:1,release:{toolchains:['go','rust','npm'],external:[{id:'build',workflow:'build.yml'}]}}));
+    carriedTopics(({version:1,release:{toolchains:['go','rust','npm'],external:[{id:'build',workflow:'build.yml'}]}}));
     globalThis.fetch=async(url,options={})=>{
       const u=String(url),method=options.method || 'GET';let result={};
       if(u.includes('/attachments/')){assert.equal(options.headers.Authorization,'token download-token');assert.equal(rel.draft,false,'draft bytes must never use the web route');return new Response(data.get(Number(u.split('/').at(-1))));}
@@ -76,7 +76,7 @@ test('durable draft joins out-of-order callbacks, validates bytes and recovers w
     await materializeAsset('app.exe','downloaded.exe');assert.equal(fs.readFileSync('downloaded.exe','utf8'),'signed Windows binary');
     // A release built only by the repository's build.yml publishes whatever files it uploaded.
     rel=null;data.clear();id=0;
-    fleetEntry(({version:1,release:{toolchains:[],external:[{id:'build',workflow:'build.yml'}]}}));
+    carriedTopics(({version:1,release:{toolchains:[],external:[{id:'build',workflow:'build.yml'}]}}));
     await reserve();await dispatchExternal();assert.equal(await finalize(),false);
     fs.writeFileSync('app.cer','certificate');
     completionReceipt=await stagePart('build',['macos.tar.gz','app.cer'],{deferReceipt:true});assert.equal(await finalize('build','success',completionReceipt),true);
@@ -85,13 +85,13 @@ test('durable draft joins out-of-order callbacks, validates bytes and recovers w
     // With a joined image beside it, the release stages the image's image.txt as its own part,
     // and is complete once both are in (nelsong6/forgejo-runner's Linux and Windows runners).
     rel=null;data.clear();id=0;
-    fleetEntry(({version:1,suites:['cluster-service'],release:{image:'cluster',external:[{id:'build',workflow:'build.yml'}]}}));
+    carriedTopics(({version:1,suites:['cluster-service'],release:{image:'cluster',external:[{id:'build',workflow:'build.yml'}]}}));
     await reserve();await dispatchExternal();assert.equal(await finalize(),false);
     fs.writeFileSync('image.txt',`forgejo.romaine.life/test/app:v0.1.1@sha256:${'b'.repeat(64)}`);
     await stagePart('local',['image.txt']);assert.equal(await finalize(),false,'the external part is still building');
     completionReceipt=await stagePart('build',['macos.tar.gz'],{deferReceipt:true});assert.equal(await finalize('build','success',completionReceipt),true);
     assert.deepEqual(rel.assets.map(a=>a.name).filter(n=>n!=='SHA256SUMS').sort(),['image.txt','macos.tar.gz']);
-    fleetEntry(({version:1,release:{toolchains:[],external:[{id:'build',workflow:'build.yml'}]}}));
+    carriedTopics(({version:1,release:{toolchains:[],external:[{id:'build',workflow:'build.yml'}]}}));
     // A part the merged PR's build.yml run already built isn't dispatched: finalize stages that
     // run's files itself and the release completes in the same run, with no callback.
     rel=null;data.clear();id=0;
@@ -101,7 +101,7 @@ test('durable draft joins out-of-order callbacks, validates bytes and recovers w
     await stagePart('build',['macos.tar.gz','app.cer'],{reused:true});assert.equal(await finalize(),true);
     assert.deepEqual(rel.assets.map(a=>a.name).filter(n=>n!=='SHA256SUMS').sort(),['app.cer','macos.tar.gz']);
     await dispatchExternal();assert.equal(dispatches,before,'a part whose files are staged is never dispatched');
-    fleetEntry(({version:1,release:{image:'web'},web:{image:true}}));
+    carriedTopics(({version:1,release:{image:'web'},web:{image:true}}));
     const calls=[];
     await deployJoined(async(...args)=>calls.push(args),(...args)=>calls.push(args));
     assert.deepEqual(calls[0],['image.txt','.ci-image-pin']);assert.ok(calls[1][1][0].replaceAll('\\','/').endsWith('cluster-service/pin.mjs'));assert.equal(calls[1][1][1],'web');

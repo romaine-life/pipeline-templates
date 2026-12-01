@@ -1,16 +1,16 @@
 // Aligns every owned repository to fleet.json: its ci- topics name exactly its suites, its
 // setting topics (topics.mjs) exactly the entry's topics, and its default branch, once it
 // has a commit, requires each suite's pull-request statuses. A repository the list doesn't
-// name carries neither. Any other topic (one set by hand) is left as it is. `plan` prints what would change and
-// proves the token may write by writing one repository's settings back unchanged; `apply`
-// changes them.
+// name carries neither, and one it names that has since been archived is left as it is: the
+// list only sets the topics, and what acts on a repository reads them (PIPT-78). Any other
+// topic (one set by hand) is left as it is. `plan` prints what would change and proves the
+// token may write by writing one repository's settings back unchanged; `apply` changes them.
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {request} from './lib.mjs';
 import {fleet} from './config.mjs';
-import {isSettingTopic} from './topics.mjs';
+import {isSettingTopic, ownedRepositories} from './topics.mjs';
 
-const owners = ['romaine-life', 'nelsong6'];
 const server = () => (process.env.GITHUB_SERVER_URL || 'https://forgejo.romaine.life').replace(/\/$/, '');
 const api = p => `${server()}/api/v1${p}`;
 const send = (method, p, body) => request(api(p), {method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
@@ -46,21 +46,22 @@ export function missingPins(text, exists) {
 const read = async (repo, file) => request(api(`/repos/${repo.full_name}/contents/${encodeURIComponent(file).replace(/%2F/g, '/')}?ref=${encodeURIComponent(repo.default_branch)}`), {allow404: true});
 const suitesRepository = 'romaine-life/pipeline-templates';
 
-async function repositories() {
-  const found = [];
-  for (let page = 1; ; page++) {
-    const {data} = await request(api(`/repos/search?limit=50&page=${page}`));
-    found.push(...data.filter(r => !r.archived && !r.mirror && owners.includes(r.owner.login)));
-    if (data.length < 50) break;
+// The list's names against the owners' repositories: a live one is aligned, an archived one
+// skipped with a line saying so, and any other name is a mistake. It returns the live ones.
+export function listed(names, found, log = console.log) {
+  const archived = new Set(found.filter(r => r.archived).map(r => r.full_name));
+  const live = found.filter(r => !r.archived);
+  const known = new Set(live.map(r => r.full_name));
+  for (const name of names) {
+    if (archived.has(name)) log(`${name}: archived, so left as it is (fleet.json still names it)`);
+    else if (!known.has(name)) throw new Error(`fleet.json names ${name}, which is not a live repository`);
   }
-  return found;
+  return live;
 }
 
 export async function align(mode, repos = fleet()) {
   if (!['plan', 'apply'].includes(mode)) throw new Error('fleet.mjs plan|apply');
-  const all = await repositories();
-  const known = new Set(all.map(r => r.full_name));
-  for (const name of Object.keys(repos)) if (!known.has(name)) throw new Error(`fleet.json names ${name}, which is not a live repository`);
+  const all = listed(Object.keys(repos), await ownedRepositories({base: server(), archived: true}));
   let changes = 0;
   for (const repo of all) {
     const suites = repos[repo.full_name]?.suites;

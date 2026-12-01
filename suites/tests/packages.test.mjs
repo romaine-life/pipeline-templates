@@ -53,13 +53,16 @@ test('a repository reads packages when an .npmrc signs in for them, and takes on
   assert.deepEqual(forgejoDependencies('missing', 'https://f.example'), []);
 }));
 
-test("a package's take-up goes to each fleet repository whose package.json uses it, by the suite it carries", async () => {
-  const repos = {
-    'romaine-life/landing-page': {suites: ['web-app', 'tofu']},
-    'romaine-life/fzt-desktop': {suites: ['release', 'rust']},
-    'romaine-life/lights': {suites: ['go']},
-    'romaine-life/gone': {suites: ['web-app']},
-  };
+test("a package's take-up goes to each live repository on the suites whose package.json uses it, by the suite it carries", async () => {
+  const owned = (name, topics, more = {}) => ({full_name: name, owner: {login: 'romaine-life'}, topics, default_branch: 'main', ...more});
+  const repos = [
+    owned('romaine-life/landing-page', ['ci-tofu', 'ci-web-app']),
+    owned('romaine-life/fzt-desktop', ['ci-release', 'ci-rust', 'app']),
+    owned('romaine-life/lights', ['ci-go']),
+    owned('romaine-life/gone', ['ci-web-app'], {archived: true}),
+    owned('romaine-life/held', ['ci-web-app', 'no-take-up']),
+    owned('romaine-life/off-ci', ['game']),
+  ];
   const trees = {
     'romaine-life/landing-page': ['backend/package.json', 'string-box/package.json', 'node_modules/x/package.json'],
     'romaine-life/fzt-desktop': ['package.json'],
@@ -73,22 +76,22 @@ test("a package's take-up goes to each fleet repository whose package.json uses 
   const saved = globalThis.fetch;
   globalThis.fetch = async url => {
     const {pathname} = new URL(url);
+    if (pathname === '/api/v1/repos/search') return Response.json({data: repos});
     const repo = pathname.match(/^\/api\/v1\/repos\/([^/]+\/[^/]+)/)[1];
-    if (repo === 'romaine-life/gone') return new Response('', {status: 404});
-    if (pathname.endsWith(repo)) return new Response(JSON.stringify({default_branch: 'main'}));
+    assert.ok(['romaine-life/landing-page', 'romaine-life/fzt-desktop', 'romaine-life/lights'].includes(repo), `${repo} is asked nothing`);
     if (pathname.includes('/git/trees/')) return new Response(JSON.stringify({tree: trees[repo].map(p => ({path: p, type: 'blob'})), truncated: false}));
     const file = decodeURIComponent(pathname.split('/raw/')[1]);
     return new Response(JSON.stringify(manifests[`${repo}/${file}`]));
   };
   try {
-    assert.deepEqual(await consumers('@romaine-life/fzt-browser', {token: 't', repos, base: 'https://f.example'}), [
+    assert.deepEqual(await consumers('@romaine-life/fzt-browser', {token: 't', base: 'https://f.example'}), [
       {repository: 'romaine-life/landing-page', workflow: 'web-app/dependencies.yml', branch: 'main'},
       {repository: 'romaine-life/fzt-desktop', workflow: 'release/dependencies.yml', branch: 'main'},
     ]);
     manifests['romaine-life/lights/README.md'] = null;
     trees['romaine-life/lights'] = ['web/package.json'];
     manifests['romaine-life/lights/web/package.json'] = {dependencies: {'@romaine-life/fzt-browser': '0.1.1'}};
-    await assert.rejects(consumers('@romaine-life/fzt-browser', {token: 't', repos, base: 'https://f.example'}), /neither the web-app nor the release suite/);
+    await assert.rejects(consumers('@romaine-life/fzt-browser', {token: 't', base: 'https://f.example'}), /neither the web-app nor the release suite/);
   } finally { globalThis.fetch = saved; }
 });
 

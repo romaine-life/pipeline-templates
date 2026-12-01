@@ -15,7 +15,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {capture, post, request, requirePublish, run, tracked} from './lib.mjs';
-import {currentRepository, fleet} from './config.mjs';
+import {currentRepository, suitesOf} from './config.mjs';
+import {ownedRepositories} from './topics.mjs';
 import {proposeDependencies, pushEnv} from './deps-pr.mjs';
 
 const server = () => process.env.GITHUB_SERVER_URL || 'https://forgejo.romaine.life';
@@ -105,15 +106,16 @@ export async function publishPackage({tag = process.env.VERSION, repository = cu
 
 const dependsOn = (manifest, name) => [manifest.dependencies, manifest.devDependencies, manifest.optionalDependencies].some(set => set && name in set);
 
-// The repositories whose package.json files (outside node_modules) use a package, each with
-// the take-up workflow its suites carry.
-export async function consumers(name, {token, repos = fleet(), base = server()} = {}) {
+// The live repositories on the suites (with a ci- topic) whose package.json files (outside
+// node_modules) use a package, each with the take-up workflow its suites carry, found by their
+// topics on Forgejo.
+export async function consumers(name, {token, base = server(), repos} = {}) {
+  repos ??= await ownedRepositories({token, base});
   const found = [];
-  for (const [repository, entry] of Object.entries(repos)) {
-    if (entry.topics?.includes('no-take-up')) continue;
-    const workflow = entry.suites?.includes('web-app') ? 'web-app/dependencies.yml' : entry.suites?.includes('release') ? 'release/dependencies.yml' : null;
-    const repo = await request(`${base}/api/v1/repos/${repository}`, {token, allow404: true});
-    if (!repo || repo.empty || repo.archived) continue;
+  for (const repo of repos) {
+    const topics = repo.topics || [], suites = suitesOf(topics), repository = repo.full_name;
+    if (!suites.length || topics.includes('no-take-up') || repo.empty) continue;
+    const workflow = suites.includes('web-app') ? 'web-app/dependencies.yml' : suites.includes('release') ? 'release/dependencies.yml' : null;
     const files = [];
     for (let page = 1; ; page++) {
       const tree = await request(`${base}/api/v1/repos/${repository}/git/trees/${encodeURIComponent(repo.default_branch)}?recursive=true&per_page=10000&page=${page}`, {token});

@@ -124,7 +124,7 @@ export const goExempt = (repo, file = goExemptionsFile) => readJSON(file).exempt
 export function goViolations(topics, files, read, exempt = false) {
   if (!files.includes('go.mod')) return [];
   const bad = [];
-  if (!topics.includes('ci-go') && !exempt) bad.push('go.mod: a Go repository takes the go suite (fleet.json)');
+  if (!topics.includes('ci-go') && !exempt) bad.push('go.mod: a Go repository takes the go suite (its ci-go topic)');
   if (topics.includes('ci-release') && !topics.includes('release-go') && !topics.includes('release-module')) {
     const programs = [...new Set(files.filter(f => /^cmd\/[^/]+\/[^/]+\.go$/.test(f) && !f.endsWith('_test.go')).map(f => f.split('/').slice(0, 2).join('/')))];
     if (files.some(f => /^[^/]+\.go$/.test(f) && !f.endsWith('_test.go') && /^package main\b/m.test(read(f) || ''))) programs.unshift('.');

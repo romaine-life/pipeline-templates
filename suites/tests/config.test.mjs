@@ -3,21 +3,22 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {config, fleet, validate} from '../config.mjs';
-import {currentTopics, resolve, settingTopics, validTopic} from '../topics.mjs';
+import {config, fleet, suitesOf, validate} from '../config.mjs';
+import {currentTopics, isSettingTopic, resolve, settingTopics, validTopic} from '../topics.mjs';
 import {checkVariants} from '../fingerprints.mjs';
 import {serviceImages} from '../conventions.mjs';
 import {rustTargets} from '../layout.mjs';
-import {checksFor, emptyRule, missingPins, topicsFor} from '../fleet.mjs';
+import {checksFor, emptyRule, listed, missingPins, topicsFor} from '../fleet.mjs';
 
 test('unknown settings and unsafe paths fail visibly', () => {
   for (const bad of [{}, {suites: ['nope']}, {suites: ['default']}, {suites: ['go', 'go']}, {suites: [], go: {command: 'whatever'}},
     {suites: [], inputs: {'go.test': ['assets/**']}}, {suites: [], go: {platforms: ['windows-latest']}}, {suites: [], release: {app: true}},
     {suites: ['release'], release: {prefix: 'v0.1'}}, {suites: ['tofu'], tofu: {version: '1.9.0'}}, {suites: ['docs'], docs: {required: ['INDEX.md']}}, {suites: ['web-app'], web: {node: '22'}},
     {suites: ['cluster-service'], cluster: {image: 'forgejo.romaine.life/o/app'}}, {suites: ['web-app'], web: {pinFile: 'k8s/values.yaml'}},
-    {suites: ['web-app'], topics: ['web-static', 'web-image']}, {suites: ['python'], nas: false}, {suites: ['python'], nas: 'yes'},
-    {suites: ['go'], applier: true}, {suites: ['go'], applier: 'avatars'}, {suites: ['go'], applier: 'Avatars/Home'},
-    {suites: ['python'], applier: 'homesvc/nas'}, {suites: ['python'], nas: true, applier: 'avatars/home'}]) {
+    {suites: ['web-app'], topics: ['web-static', 'web-image']}, {suites: ['python'], nas: true}, {suites: ['go'], applier: 'avatars/home'},
+    {suites: ['go'], topics: ['applier-avatars']}, {suites: ['go'], topics: ['applier-Avatars.home']}, {suites: ['go'], topics: ['applier-avatars/home']},
+    {suites: ['python'], topics: ['applier-homesvc.nas']}, {suites: ['python'], topics: ['applier-avatars.home', 'nas']},
+    {suites: ['go'], topics: ['applier-avatars.home', 'applier-other.home']}]) {
     assert.throws(() => validate(bad), JSON.stringify(bad));
   }
   assert.deepEqual(validate({suites: ['go'], topics: ['go-test-windows', 'go-test-linux']}).suites, ['go']);
@@ -26,9 +27,12 @@ test('unknown settings and unsafe paths fail visibly', () => {
   assert.deepEqual(validate({suites: ['go', 'release'], topics: ['release-go', 'app']}, 'romaine-life/probe').topics, ['release-go', 'app']);
   assert.throws(() => validate({suites: ['go', 'release'], topics: ['release-go', 'home-sync']}, 'romaine-life/probe'), /topics must name each setting topic once/);
   // nas: homesvc on the NAS applies the repo's merged default branch (AHT-177).
-  assert.equal(validate({suites: ['python'], nas: true}).nas, true);
-  // applier: another service applies the repo and reports so as that source (AVATARS-6).
-  assert.equal(validate({suites: ['go', 'release'], topics: ['release-module'], applier: 'avatars/home'}).applier, 'avatars/home');
+  assert.deepEqual(validate({suites: ['python'], topics: ['nas']}).topics, ['nas']);
+  // applier-<service>.<where>: another service applies the repo and reports so as that source (AVATARS-6).
+  assert.deepEqual(validate({suites: ['go', 'release'], topics: ['applier-avatars.home', 'release-module']}).topics, ['applier-avatars.home', 'release-module']);
+  // Fleet owns them as it does the suites' settings, of which they select none.
+  assert.ok(isSettingTopic('nas') && isSettingTopic('applier-avatars.home') && !isSettingTopic('applier-avatars'));
+  assert.deepEqual(resolve({suites: ['go']}, ['nas', 'applier-avatars.home', 'go-race']), {suites: ['go'], go: {race: ['./...']}, topics: ['go-race']});
 });
 
 test('setting topics are Forgejo topics, never a suite, and the list holds only them', () => {
@@ -78,21 +82,25 @@ test('topics select the settings the suites read', () => {
   assert.deepEqual(resolve({suites: ['web-app']}, ['web-static'], 'o/site').web, {staticApp: 'site-app', resourceGroup: 'site-rg'});
 });
 
-test('a repository reads its own entry from the fleet list with its live topics, and one it leaves out has no suites', () => {
+test('a repository runs the suites and settings its own topics name, and one with none runs no suite', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-'));
   const file = path.join(dir, 'fleet.json');
   const saved = process.env.CI_TOPICS;
   try {
-    fs.writeFileSync(file, JSON.stringify({repos: {'o/one': {suites: ['go'], topics: ['go-test-windows']}}}));
-    const repos = fleet(file);
-    // The topics the repository carries when it runs decide, not the list's.
-    assert.deepEqual(config('o/one', repos, ['go-test-windows']).go.platforms, ['windows-latest']);
-    assert.equal(config('o/one', repos, []).go, undefined);
+    // Its ci- topics are its suites; default always runs, and a topic naming no suite is none.
+    assert.deepEqual(suitesOf(['game', 'ci-release', 'ci-go', 'ci-default', 'ci-nope', 'go-race']), ['go', 'release']);
+    assert.deepEqual(config('o/one', ['ci-go', 'go-test-windows', 'game']).go.platforms, ['windows-latest']);
+    assert.deepEqual(config('o/one', ['ci-go']).suites, ['go']);
+    assert.equal(config('o/one', ['ci-go']).go, undefined);
     delete process.env.CI_TOPICS;
-    assert.throws(() => config('o/one', repos), /topics weren't read/);
-    process.env.CI_TOPICS = '["go-test-windows","go-test-linux"]';
-    assert.deepEqual(config('o/one', repos).go.platforms, ['ubuntu-latest', 'windows-latest']);
-    assert.deepEqual(config('o/other', repos), {suites: []});
+    assert.throws(() => config('o/one'), /topics weren't read/);
+    process.env.CI_TOPICS = '["ci-go","go-test-windows","go-test-linux"]';
+    assert.deepEqual(config('o/one').go.platforms, ['ubuntu-latest', 'windows-latest']);
+    // As Fleet leaves a repository the list doesn't name: no ci- or setting topic.
+    assert.deepEqual(config('o/other', ['game']), {suites: []});
+    // What a repository carries holds as a fleet entry must.
+    assert.throws(() => config('o/one', ['ci-web-app', 'web-static', 'web-image']), /not both/);
+    assert.throws(() => config('o/one', ['ci-python', 'nas', 'applier-avatars.home']), /carries nas/);
     assert.throws(() => currentTopics('{"go-race":true}'), /JSON list/);
     fs.writeFileSync(file, JSON.stringify({repos: {'not a name': {suites: []}}}));
     assert.throws(() => fleet(file), /owner\/repo/);
@@ -102,7 +110,17 @@ test('a repository reads its own entry from the fleet list with its live topics,
   }
 });
 
+test('Fleet aligns the live repositories the list names, skips an archived one, and fails on any other name', () => {
+  const found = [{full_name: 'o/live'}, {full_name: 'o/unlisted'}, {full_name: 'o/retired', archived: true}];
+  const lines = [];
+  assert.deepEqual(listed(['o/live', 'o/retired'], found, line => lines.push(line)).map(r => r.full_name), ['o/live', 'o/unlisted']);
+  assert.deepEqual(lines, ['o/retired: archived, so left as it is (fleet.json still names it)']);
+  assert.throws(() => listed(['o/typo'], found, () => {}), /fleet\.json names o\/typo, which is not a live repository/);
+});
+
 test('Fleet owns ci- and setting topics, and leaves any other topic as it is', () => {
+  // nas and applier- topics are Fleet's too.
+  assert.deepEqual(topicsFor(['nas', 'applier-x.home', 'game'], ['python'], ['applier-avatars.home']), ['applier-avatars.home', 'ci-python', 'game']);
   assert.deepEqual(topicsFor(['game', 'ci-old', 'go-race', 'rust-audit'], ['go'], ['go-race', 'windows-powershell']), ['ci-go', 'game', 'go-race', 'windows-powershell']);
   assert.deepEqual(topicsFor(['game', 'ci-go', 'go-race'], []), ['game']);
   // app is a setting topic: Fleet puts it on, and takes it off a repository whose entry drops it.

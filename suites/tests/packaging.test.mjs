@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {capture,run,suites} from '../lib.mjs';
 import {spawnSync} from 'node:child_process';
-import {fleetEntry, currentEntry} from './fleet-entry.mjs';
+import {carriedTopics, currentEntry} from './repo-topics.mjs';
 
 const cfg={version:1,web:{packages:['frontend']},release:{toolchains:['go','rust','npm','cmake','dotnet','python'],rustTargets:[{target:'x86_64-pc-windows-msvc'}]}};
 test('packaging changes are the release inputs a source-only test would miss',()=>{
@@ -22,7 +22,7 @@ test('packaging changes are the release inputs a source-only test would miss',()
 test('a PR builds its release whenever its merge would release, and not for docs alone (PIPT-70)',()=>{
   const cwd=process.cwd(),env={...process.env},dir=fs.mkdtempSync(path.join(os.tmpdir(),'packaging-scope-'));
   try {
-    process.chdir(dir);fleetEntry(({version:1,release:{toolchains:['rust']}}));
+    process.chdir(dir);carriedTopics(({version:1,release:{toolchains:['rust']}}));
     fs.writeFileSync('Cargo.toml','[package]\nname="app"\nversion="1.0.0"\n[features]\ndefault=[]\n');
     fs.mkdirSync('src');fs.writeFileSync('src/main.rs','fn main() {}');
     run('git',['init','-b','main']);

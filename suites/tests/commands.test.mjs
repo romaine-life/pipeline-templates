@@ -7,7 +7,7 @@ import {spawnSync} from 'node:child_process';
 import crypto from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {suites} from '../lib.mjs';
-import {fleetEntry, currentEntry} from './fleet-entry.mjs';
+import {carriedTopics, currentEntry} from './repo-topics.mjs';
 
 // A .goreleaser.yaml with one build per [id, main, targets, buildmode, ldflags], each stamping
 // VERSION into a buildinfo package's variable unless its ldflags say otherwise.
@@ -30,7 +30,7 @@ function probe(script, args = [], env = {}, cfg = {}, files = {}, inspect = () =
   const root = fs.mkdtempSync(path.join(os.tmpdir(),'suite-command-'));
   try {
     for (const [file, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(root,file)),{recursive:true}); fs.writeFileSync(path.join(root,file),text); }
-    fleetEntry(({version:1,...cfg}),env.GITHUB_REPOSITORY || 'test/probe');
+    carriedTopics(({version:1,...cfg}),env.GITHUB_REPOSITORY || 'test/probe');
     fs.writeFileSync(path.join(root,'README.md'),'# A document\n');
     fs.writeFileSync(path.join(root,'config.json'),'{}');
     fs.writeFileSync(path.join(root,'main.go'),'package main\r\n');

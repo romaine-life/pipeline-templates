@@ -1,6 +1,7 @@
 name: Fleet
 
-# Every repository's suites and setting topics live in fleet.json. A pull request that
+# fleet.json decides the topics each repository carries: its suites (ci- topics) and setting
+# topics, which everything that acts on it reads from Forgejo (PIPT-78). A pull request that
 # changes the list or how it is applied shows the changes it would make; its merge makes
 # them.
 on:

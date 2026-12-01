@@ -9,32 +9,48 @@ after a run starts reaches it (PIPT-69). No suite calls a workflow or names an a
 `@main`, which Forgejo would read from main when the job starts. A repository keeps no CI files of its own except a
 job no suite covers.
 
+## A repository's topics
+
+A repository's CI is its Forgejo topics: its `ci-<suite>` topics are the suites it takes, and
+its setting topics (below) what they do; everything else follows from the repository. What
+acts on a repository reads its own topics from Forgejo, never a list (PIPT-78): a suite reads
+the running repository's, and a take-up finds the repositories it goes to by theirs among the
+owners' live repositories (Forgejo's search, archived ones and mirrors aside). A repository
+with no `ci-` topic runs no suite, and an archived one none at all.
+
 ## The fleet list
 
-`fleet.json` at this repository's root names every repository on the suites, the suites
-it takes, and its setting topics; everything else follows from the repository. It
-is the only place a repository's CI is configured: changing the fleet, or any repository in
-it, is one PR here. The `Fleet` workflow aligns every owned repository to it: on a PR it
-prints what the merge would change, and the merge changes it.
+`fleet.json` at this repository's root decides which topics each repository carries: the
+suites it takes and its setting topics. Nothing else reads it. The `Fleet` workflow aligns
+every owned repository to it: on a PR it prints what the merge would change, and the merge
+changes it. The list moves to infra-bootstrap's OpenTofu, which will set the same topics
+(PIPT-78).
 
 - A listed repository's `ci-` topics become exactly `ci-<suite>` for each suite listed,
   and its setting topics exactly the entry's `topics`.
 - Its default branch requires each suite's pull-request statuses, `Suite <suite> / *
   (pull_request)`, `default` included.
 - A repository the list doesn't name carries no `ci-` or setting topics.
+- A repository the list names that has since been archived is skipped, with a line saying so.
 - Any other topic, one set by hand, is left as it is.
 - A `CI_SUITES_REF` naming a pipeline-templates branch that no longer exists is removed, so
   the repository's suites come from `main` again.
 - A release download that keeps only its newest file (`latest`) and has no lock yet gets its
   first pin: Fleet starts the repository's `release/dependencies.yml`.
 
-An entry is `{"suites": [...], "topics": [...]}`. `config.mjs` validates it; an unknown field
-or topic fails. An entry also names what applies the repository where it runs, when something
-other than a release does, and strip-owner waits for that before a merge is
-delivered: `"nas": true` is homesvc on the NAS applying each merge to its default branch there
-(strip-owner, which reads the flag, AHT-177), and `"applier": "<service>/<where>"` is any other
-service, by the source it reports as on ntfy's `activity` topic: avatar-pack's is
-`avatars/home`, home's avatars service loading each of its releases (AVATARS-6).
+An entry is `{"suites": [...], "topics": [...]}`. `config.mjs` validates it, and what a
+repository carries the same way when a suite reads it; an unknown field or topic fails.
+
+### What applies a repository
+
+Two kinds of setting topic name what applies the repository where it runs, when something
+other than a release does; the suites read neither, and strip-owner waits for it before a merge
+is delivered. `nas` is homesvc on the NAS applying each merge to its default branch there
+(AHT-177), and `applier-<service>.<where>` is any other service, by the source
+`<service>/<where>` it reports as on ntfy's `activity` topic: avatar-pack's is
+`applier-avatars.home`, home's avatars service loading each of its releases (AVATARS-6). A
+repository carries at most one of them, and one homesvc applies carries `nas`, which homesvc
+reads, never `applier-homesvc.nas`.
 
 ### Setting topics
 
@@ -58,7 +74,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 | `web-static` | The web app deploys to its Static Web App |
 | `web-history` | The tests compare with the base branch, so the test job gets full history (`origin/<base>`) |
 | `release-source` | A documentation repository cuts a source release |
-| `release-module` | A Go library, or a data repository its services load (avatar-pack): a merge that changes the code takes the next tag and publishes it with its source, building nothing; each fleet repository whose `go.mod` requires it gets a take-up (`go/dependencies.yml`). A module `fleet.json`'s `heldModules` names (none now; at-home-tools and agent-tools were, while their shared packages moved to repositories of their own, PIPT-71) is taken up nowhere, whoever dispatches the take-up; strip-owner reads the same list |
+| `release-module` | A Go library, or a data repository its services load (avatar-pack): a merge that changes the code takes the next tag and publishes it with its source, building nothing; each live repository with the go suite (`ci-go`) whose `go.mod` requires it gets a take-up (`go/dependencies.yml`), unless it is `no-take-up` |
 | `release-go`, `release-rust`, `release-npm`, `release-python`, `release-dotnet`, `release-cmake`, `release-powershell` | The toolchains a release builds |
 | `rust-build-windows-amd64`, `rust-build-windows-arm64`, `rust-build-linux-amd64`, `rust-build-linux-arm64`, `rust-build-gba` | The Rust release targets (`gba` is a Game Boy Advance ROM); with none, Linux x86_64 |
 | `version-from-manifest` | The version series comes from the root manifest's version, or a fork's `VERSION` file; for a release that builds nothing, from its pinned download's ([What a release downloads](#what-a-release-downloads)) |
@@ -70,7 +86,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 
 ### What the repository's name and files decide
 
-A cluster service or web app is configured by its name and layout, not the list (PIPT-30):
+A cluster service or web app is configured by its name and layout, not a topic (PIPT-30):
 
 - Its image is `forgejo.romaine.life/<owner>/<repo>` (`cluster-image`, signing in to the
   registry with the publish job's own short-lived token, which nelson's Forgejo integration
@@ -139,7 +155,7 @@ certificate in `<program>.zip.signature.json`, which home-sync checks. A .NET
 release publishes each project that is neither a test project nor referenced by another. A
 consumer that wants other names (home-sync) renames on install.
 
-A few other things come from the repository rather than the list (`suites/conventions.mjs`): its
+A few other things come from the repository rather than its topics (`suites/conventions.mjs`): its
 Rust toolchain is its `rust-toolchain.toml` (channel and components), as rustup reads it, else
 the pinned stable; its Node major is its `.nvmrc` or `.node-version`, else 24; its Python is
 its `.python-version`, else 3.12, and its Python projects are the root's `pyproject.toml`,
@@ -334,7 +350,7 @@ refused after their releases published, which must fail with its error, and thei
 A repository whose root `package.json` names a package in its owner's scope
 (`@romaine-life/<name>`, not `private`) publishes it to Forgejo's npm registry with each
 release, at the release's version: the files its `files` lists, from the release's commit,
-with the release's assets in `dist/` (`suites/packages.mjs`). Then each fleet repository whose
+with the release's assets in `dist/` (`suites/packages.mjs`). Then each live repository on the suites whose
 `package.json` uses it gets a take-up PR (`web-app/dependencies.yml`, or
 `release/dependencies.yml` for one without the web-app suite), which takes the newest version
 of every package it gets from Forgejo, pinned exactly.

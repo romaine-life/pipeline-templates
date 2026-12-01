@@ -1,8 +1,8 @@
-// A repository's CI selections are its Forgejo topics (PIPT-12): the Fleet workflow applies
-// them from fleet.json, and a suite reads them from Forgejo's API when it runs, never from the
-// pull request's checkout, so a change can't alter its own gate. The suite action reads them
+// A repository's CI is its Forgejo topics (PIPT-12): its `ci-` topics are its suites, which
+// the Forgejo patch runs, and its setting topics select what they do. A suite reads them from
+// Forgejo's API when it runs, never from the pull request's checkout, so a change can't alter
+// its own gate, and never from the list that sets them (PIPT-78). The suite action reads them
 // once per job into CI_TOPICS; pull-request check reads them the same way before it runs the checks.
-// Topics starting `ci-` are the Forgejo patch's suites, not settings.
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -21,7 +21,7 @@ export const rustBuilds = {
 const lints = ['typos', 'machete', 'audit'];
 export const serviceNames = Object.keys(serviceImages);
 
-// Every topic the suites read, and so every topic Fleet owns besides `ci-`.
+// Every topic the suites read: with nas and the applier- topics below, every topic Fleet owns besides `ci-`.
 export const settingTopics = [
   ...testTools.flatMap(tool => [`${tool}-test-linux`, `${tool}-test-windows`]),
   'go-race', ...lints.map(lint => `rust-${lint}`), 'windows-powershell',
@@ -33,17 +33,26 @@ export const settingTopics = [
   'release-external', 'release-tofu-provider', 'no-take-up',
 ];
 const known = new Set(settingTopics);
-export const isSettingTopic = topic => known.has(topic);
+// What applies a repository where it runs, which strip-owner waits for before a merge is
+// delivered (agent-tools): `nas` is homesvc on the NAS applying the merged default branch there
+// (romaine-life/homesvc, AHT-177); `applier-<service>.<where>` is another service that applies
+// it and reports so on ntfy's activity topic as the source <service>/<where> (avatar-pack's is
+// applier-avatars.home, home's avatars service loading each of its releases, AVATARS-6). homesvc
+// reads nas itself, so a repository it applies says nas, never applier-homesvc.nas. The suites
+// read neither; they are setting topics so that the list sets them.
+export const applierTopic = /^applier-([a-z0-9][a-z0-9-]*)\.([a-z0-9][a-z0-9-]*)$/;
+export const isApplyTopic = topic => topic === 'nas' || applierTopic.test(topic);
+export const isSettingTopic = topic => known.has(topic) || isApplyTopic(topic);
 // What Forgejo accepts as a topic.
 export const validTopic = topic => typeof topic === 'string' && /^[a-z0-9][-.a-z0-9]*$/.test(topic) && topic.length <= 35;
 
-// The settings the suites read, from a fleet entry and the topics the repository carries:
+// The settings the suites read, from a repository's suites and the topics it carries:
 // a topic turns its setting on; without it the setting is off (tests run on Linux only).
 // What an image, its registry sign-in and a Static Web App are called follows from the
 // repository's name (PIPT-30).
 export function resolve(entry, topics, repo = 'owner/repo') {
   const name = repo.split('/')[1];
-  const on = new Set(topics.filter(isSettingTopic));
+  const on = new Set(topics.filter(topic => known.has(topic)));
   const cfg = structuredClone(entry);
   delete cfg.topics;
   const section = name => (cfg[name] ??= {});
@@ -105,10 +114,28 @@ export function currentTopics(value = process.env.CI_TOPICS) {
 }
 
 const server = () => (process.env.GITHUB_SERVER_URL || 'https://forgejo.romaine.life').replace(/\/$/, '');
-export async function readTopics(repo, {token = process.env.TOKEN, get = request} = {}) {
-  const {topics} = await get(`${server()}/api/v1/repos/${repo}/topics?limit=50`, {token});
-  if (!Array.isArray(topics)) throw new Error(`${repo}: Forgejo returned no topic list`);
-  return topics;
+// missing: what a repository Forgejo doesn't have carries (pull-request check in one); without
+// it, that is an error.
+export async function readTopics(repo, {token = process.env.TOKEN, get = request, missing} = {}) {
+  const value = await get(`${server()}/api/v1/repos/${repo}/topics?limit=50`, {token, allow404: missing !== undefined});
+  if (value === null && missing !== undefined) return missing;
+  if (!Array.isArray(value?.topics)) throw new Error(`${repo}: Forgejo returned no topic list`);
+  return value.topics;
+}
+
+// The owners' live repositories, as Forgejo's search returns them, each with its topics:
+// archived ones and mirrors aside. What acts on every repository (Fleet, take-ups) finds them
+// here and chooses by their topics, never by a list.
+export const owners = ['romaine-life', 'nelsong6'];
+export async function ownedRepositories({token = process.env.TOKEN, base = server(), get = request, archived = false} = {}) {
+  const found = [];
+  for (let page = 1; ; page++) {
+    const {data} = await get(`${base}/api/v1/repos/search?limit=50&page=${page}`, {token});
+    if (!Array.isArray(data)) throw new Error('Forgejo returned no repository list');
+    found.push(...data.filter(r => (archived || !r.archived) && !r.mirror && owners.includes(r.owner?.login)));
+    if (data.length < 50) break;
+  }
+  return found;
 }
 
 // A PC's sign-in to Forgejo, as the pr tools find it (agent-tools/forgejo): FORGEJO_TOKEN,

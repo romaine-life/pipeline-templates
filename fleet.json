@@ -1,5 +1,4 @@
 {
-  "heldModules": [],
   "repos": {
     "nelsong6/artifact-keeper": {
       "suites": [
@@ -24,9 +23,9 @@
         "release"
       ],
       "topics": [
+        "applier-avatars.home",
         "release-module"
-      ],
-      "applier": "avatars/home"
+      ]
     },
     "nelsong6/avatars": {
       "suites": [
@@ -99,7 +98,9 @@
       "suites": [
         "cluster-service"
       ],
-      "nas": true
+      "topics": [
+        "nas"
+      ]
     },
     "nelsong6/journal-biking": {
       "suites": [
@@ -187,7 +188,9 @@
       "suites": [
         "python"
       ],
-      "nas": true
+      "topics": [
+        "nas"
+      ]
     },
     "nelsong6/ntfy": {
       "suites": [
@@ -215,7 +218,9 @@
       "suites": [
         "python"
       ],
-      "nas": true
+      "topics": [
+        "nas"
+      ]
     },
     "nelsong6/phone-helper": {
       "suites": [
