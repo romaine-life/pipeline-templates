@@ -68,5 +68,10 @@
     "suites/tests/fixtures/manifests/**",
     "actions/forgejo-token/**",
     "actions/suite/**"
+  ],
+  "artifact-upload": [
+    "suites/artifacts.mjs",
+    "suites/lib.mjs",
+    "suites/tests/artifact-live.mjs"
   ]
 }

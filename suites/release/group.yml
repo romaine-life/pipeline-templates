@@ -1,0 +1,167 @@
+name: Suite release group
+# A landing's release builds, made while its library change is still a pull request (MQ-11, anvil
+# stage 6b): anvil (merge-queue) dispatches this on the library pull request's head branch, next to
+# go/group.yml, with the plan it made of the landing, and the release run of each planned commit
+# it later pushes publishes these files (release/group.mjs, release/prior-build.mjs findAnvil).
+'on':
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: The library pull request's number
+        type: string
+        required: true
+      plan:
+        description: 'The landing''s plan: {"id","digest"}, read from anvil at /prebuild/<id>.json and checked against digest, its SHA-256'
+        type: string
+        required: true
+# A newer plan for the same pull request replaces the run still going.
+concurrency:
+  group: suite-release-group-${{ github.repository }}-${{ inputs.pr }}
+  cancel-in-progress: true
+env:
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+  GOMAXPROCS: '4'
+  CARGO_BUILD_JOBS: '4'
+jobs:
+  # Runs no repository's code: it reads the plan, makes each planned commit again and checks it is
+  # the plan's, and attests each member's build fingerprint at its planned tag (CI_PREBUILT_V1).
+  plan:
+    enable-openid-connect: true
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ vars.CI_SUITES_REF || 'main' }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/release/group.mjs plan
+      id: plan
+      env:
+        PLAN: ${{ inputs.plan }}
+        PR: ${{ inputs.pr }}
+        TOKEN: ${{ steps.forgejo-read.outputs.token }}
+    outputs:
+      suite-sha: ${{ steps.plan.outputs.suite-sha }}
+      linux-builds: ${{ steps.plan.outputs.linux-builds }}
+      linux-go: ${{ steps.plan.outputs.linux-go }}
+      linux-rust: ${{ steps.plan.outputs.linux-rust }}
+      linux-rust-targets: ${{ steps.plan.outputs.linux-rust-targets }}
+      linux-dotnet: ${{ steps.plan.outputs.linux-dotnet }}
+      windows-builds: ${{ steps.plan.outputs.windows-builds }}
+      windows-go: ${{ steps.plan.outputs.windows-go }}
+      windows-rust: ${{ steps.plan.outputs.windows-rust }}
+      windows-rust-targets: ${{ steps.plan.outputs.windows-rust-targets }}
+      windows-dotnet: ${{ steps.plan.outputs.windows-dotnet }}
+  # Every member's Linux parts, one after another through the release suite's build.mjs, each
+  # app's files kept as prebuilt-<owner>.<name>-<part> the moment it is built.
+  build-linux:
+    needs: plan
+    if: needs.plan.outputs.linux-builds != '[]' && needs.plan.outputs.linux-builds != ''
+    enable-openid-connect: true
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ needs.plan.outputs.suite-sha }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+    - uses: ./_ci/actions/home-cache
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/release/group.mjs prepare linux
+      env:
+        PLAN: ${{ inputs.plan }}
+        BUILDS: ${{ needs.plan.outputs.linux-builds }}
+        TOKEN: ${{ steps.forgejo-read.outputs.token }}
+    - uses: ./_ci/actions/setup-go
+      if: needs.plan.outputs.linux-go != ''
+      with:
+        go-version-file: ${{ needs.plan.outputs.linux-go }}
+    - uses: ./_ci/actions/rust-toolchain
+      if: needs.plan.outputs.linux-rust != ''
+      with:
+        toolchain: project
+        directory: ${{ github.workspace }}/${{ needs.plan.outputs.linux-rust }}
+        targets: ${{ needs.plan.outputs.linux-rust-targets }}
+    - uses: ./_ci/actions/setup-dotnet
+      if: needs.plan.outputs.linux-dotnet == 'true'
+      with:
+        dotnet-version: '9.0'
+    - id: forgejo-build
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/release/group.mjs build linux
+      env:
+        PLAN: ${{ inputs.plan }}
+        BUILDS: ${{ needs.plan.outputs.linux-builds }}
+        TOKEN: ${{ steps.forgejo-build.outputs.token }}
+  # The same for the Windows parts (the Go DLLs, a Rust or .NET part on Windows).
+  build-windows:
+    needs: plan
+    if: needs.plan.outputs.windows-builds != '[]' && needs.plan.outputs.windows-builds != ''
+    enable-openid-connect: true
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ needs.plan.outputs.suite-sha }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+    - uses: ./_ci/actions/home-cache
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/release/group.mjs prepare windows
+      env:
+        PLAN: ${{ inputs.plan }}
+        BUILDS: ${{ needs.plan.outputs.windows-builds }}
+        TOKEN: ${{ steps.forgejo-read.outputs.token }}
+    - uses: ./_ci/actions/setup-go
+      if: needs.plan.outputs.windows-go != ''
+      with:
+        go-version-file: ${{ needs.plan.outputs.windows-go }}
+    - uses: ./_ci/actions/rust-toolchain
+      if: needs.plan.outputs.windows-rust != ''
+      with:
+        toolchain: project
+        directory: ${{ github.workspace }}/${{ needs.plan.outputs.windows-rust }}
+        targets: ${{ needs.plan.outputs.windows-rust-targets }}
+    - uses: ./_ci/actions/setup-dotnet
+      if: needs.plan.outputs.windows-dotnet == 'true'
+      with:
+        dotnet-version: '9.0'
+    - id: forgejo-build
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/release/group.mjs build windows
+      env:
+        PLAN: ${{ inputs.plan }}
+        BUILDS: ${{ needs.plan.outputs.windows-builds }}
+        TOKEN: ${{ steps.forgejo-build.outputs.token }}

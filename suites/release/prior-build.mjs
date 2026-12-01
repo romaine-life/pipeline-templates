@@ -22,6 +22,9 @@ import {waitingFetch} from '../../actions/waiting-fetch.js';
 
 const marker='CI_BUILD_V1 ';
 export const artifactName=id=>`check-release-${id}`;
+// A prebuild run's files for one app's part (release/group.mjs, MQ-11).
+export const prebuiltName=(repo,part)=>`prebuilt-${repo.replace('/','.')}-${part}`;
+export const prebuiltMarker='CI_PREBUILT_V1 ';
 
 // The pipeline-templates files a release build runs, so a change anywhere else there doesn't
 // build again: the check-build job, every file of the actions it uses, and each script the
@@ -120,16 +123,22 @@ export function attest(fingerprint,head=capture('git',['rev-parse','HEAD'])) {
   console.log(marker+JSON.stringify({head,fingerprint}));
 }
 export async function attested(run,job,fingerprint,get,url,mark=marker) {
+  return Boolean(await logProof(job,mark,get,url,proof=>proof.head===run.commit_sha && proof.fingerprint===fingerprint));
+}
+// The first line of a job's log, at any of its attempts, marked mark whose JSON accept takes
+// (that JSON), else null.
+export async function logProof(job,mark,get,url,accept) {
   for(let attempt=job.attempt || 1;attempt>=1;attempt--) {
     const log=await get(`${url}/actions/jobs/${job.id}/logs?attempt=${attempt}&q=${encodeURIComponent(mark)}&format=ndjson`,{text:true,allow404:true});
     for(const line of (log || '').split('\n').filter(Boolean)) {
       const content=JSON.parse(line).content || '';
       if(!content.startsWith(mark))continue;
-      const proof=JSON.parse(content.slice(mark.length));
-      if(proof.head===run.commit_sha && proof.fingerprint===fingerprint)return true;
+      let proof;
+      try {proof=JSON.parse(content.slice(mark.length));} catch {continue;}
+      if(accept(proof))return proof;
     }
   }
-  return false;
+  return null;
 }
 
 // merge-queue's attestation of a run it started (MQ-12): a commit status on the run's head,
@@ -222,20 +231,22 @@ export async function findPriorExternal({sha=process.env.GITHUB_SHA,fingerprint,
   log(`No ${part.workflow} run of pull request #${pull.number} built release part ${part.id} from these exact inputs as this release; dispatching it`);
   return null;
 }
-export async function zipReadable(address) {
-  const response=await waitingFetch(address,{headers:{Authorization:`token ${process.env.TOKEN}`,Range:'bytes=0-0'},timeout: 30000});
+export async function zipReadable(address,token=process.env.TOKEN) {
+  const response=await waitingFetch(address,{headers:{Authorization:`token ${token}`,Range:'bytes=0-0'},timeout: 30000});
   await response.body?.cancel();
   return response.ok;
 }
 
 // Each part's files go to parts/release-<id>/, where assemble.mjs reads a build's artifacts.
-export async function download(run,parts,{get=request,url=api(),directory='parts'}={}) {
+// A prebuild run's (findAnvil) is another repository's: url is its API, name its artifacts'
+// names, and token a read token.
+export async function download(run,parts,{get=request,url=api(),directory='parts',name=artifactName,token=process.env.TOKEN}={}) {
   const artifacts=await get(`${url}/actions/runs/${run}/artifacts`);
   for(const id of parts) {
-    const artifact=artifacts.find(artifact=>artifact.name===artifactName(id) && !artifact.expired);
-    if(!artifact)throw new Error(`run ${run} no longer holds ${artifactName(id)}`);
-    const response=await waitingFetch(`${url}/actions/artifacts/${artifact.id}/zip`,{headers:{Authorization:`token ${process.env.TOKEN}`},timeout: 300000});
-    if(!response.ok)throw new Error(`${artifactName(id)}: HTTP ${response.status}`);
+    const artifact=artifacts.find(artifact=>artifact.name===name(id) && !artifact.expired);
+    if(!artifact)throw new Error(`run ${run} no longer holds ${name(id)}`);
+    const response=await waitingFetch(`${url}/actions/artifacts/${artifact.id}/zip`,{headers:{Authorization:`token ${token}`},timeout: 300000});
+    if(!response.ok)throw new Error(`${name(id)}: HTTP ${response.status}`);
     const target=path.join(directory,`release-${id}`);
     fs.mkdirSync(target,{recursive:true});
     for(const [name,bytes] of Object.entries(unzipSync(new Uint8Array(await response.arrayBuffer())))) {
@@ -247,22 +258,114 @@ export async function download(run,parts,{get=request,url=api(),directory='parts
   }
 }
 
-// The merge's reserve job: the PR runs whose files this release publishes, the local parts'
-// (prior-run) and each external part's (prior-external, {part: run}); a part with none builds.
-// A lookup that fails builds, as every release did before.
-export async function findAll({cfg,plan,version,find=findPrior,findExternal=findPriorExternal,log=console.log}) {
-  let local=null;const external={};
+// A commit anvil pushed from a landing's plan (MQ-11) names the prebuild run that built it ahead
+// in its trailer `Anvil-Prebuilt: <library repository>@<library head>`: the library pull
+// request's head that run was dispatched on (release/group.yml). None, or one that isn't that,
+// claims nothing.
+export const prebuiltTrailer='Anvil-Prebuilt';
+export function prebuiltSource(values) {
+  const named=String(values || '').split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+  if(named.length!==1)return null;
+  const match=named[0].match(/^([\w.-]+\/[\w.-]+)@([0-9a-f]{40}|[0-9a-f]{64})$/);
+  return match ? {repo:match[1],head:match[2]} : null;
+}
+export function commitTrailer(ref='HEAD') {
+  try {return prebuiltSource(capture('git',['log','-1',`--format=%(trailers:key=${prebuiltTrailer},valueonly)`,ref]));}
+  catch {return null;}
+}
+const runnerJob={'ubuntu-latest':'build-linux','windows-latest':'build-windows'};
+
+// anvil (merge-queue), which plans landings and serves each plan to a token that reads the
+// library's repository, as its module proxy does (release/group.mjs reads it the same way).
+export const anvil='https://merge-queue.home.romaine.life';
+export const anvilUser='merge-queue';
+export async function fetchPlan(input,{token,fetch=waitingFetch,base=anvil}={}) {
+  if(!token)throw new Error("the plan is read with the job's read token (actions/forgejo-token)");
+  if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(String(input?.id)))throw new Error(`plan id ${JSON.stringify(input?.id)} isn't a plan anvil names`);
+  const response=await fetch(`${base}/prebuild/${encodeURIComponent(input.id)}.json`,{headers:{Authorization:`Basic ${Buffer.from(`x:${token}`).toString('base64')}`},timeout:30000});
+  if(!response.ok)throw new Error(`plan ${input.id}: anvil answered HTTP ${response.status}${response.status===404 || response.status===410 ? ' (it no longer holds the plan; anvil dispatches again for a new one)' : ''}`);
+  return Buffer.from(await response.arrayBuffer());
+}
+// A file of the library's own at its head that would run as release/group.yml: a repository
+// workflow in any folder Forgejo reads workflows from.
+export const shadowingWorkflows=['.forgejo','.gitea','.github'].map(dir=>`${dir}/workflows/release/group.yml`);
+
+// The prebuild run that built this release ahead (release/group.yml in the library's repository,
+// at the head the trailer names), newest first: a run anvil dispatched (workflow_dispatch, by
+// merge-queue), whose plan job and every build job this release's parts ran on succeeded, which
+// keeps each part's files for an hour or more, and whose plan job's log attests this repository,
+// this tag and this build's fingerprint (CI_PREBUILT_V1) for exactly these parts. The plan job
+// runs no repository code, and its log is the run's own, as a scope job's is: the library's pull
+// request can't write it. The attested plan must be anvil's, for this library and head, with
+// this app prebuilt at this tag: the trailer names a landing anvil planned, not any repository.
+// A library whose head holds a workflow of its own that would run as release/group.yml proves
+// nothing: the run could be that file's. Another repository's runs and files, and the plan, are
+// read with a read token (actions/forgejo-token).
+export async function findAnvil({source,fingerprint,parts,version=process.env.VERSION,repository=process.env.GITHUB_REPOSITORY,server=process.env.GITHUB_SERVER_URL,token,get,readPlan,now=Date.now(),probe=zipReadable,log=console.log}) {
+  if(!source)return null;
+  const where=`${source.repo}@${source.head.slice(0,12)}`;
+  if(!token){log(`This commit names the prebuild at ${where}, but the job has no read token for it; building`);return null;}
+  const url=`${server}/api/v1/repos/${source.repo}`;
+  get??=(address,options={})=>request(address,{...options,token});
+  readPlan??=id=>fetchPlan({id},{token});
+  const ids=parts.map(part=>part.id),needed=[...new Set(parts.map(part=>runnerJob[part.runner]))];
+  if(needed.some(job=>!job)){log(`A part of this release builds on a runner the prebuild doesn't; building`);return null;}
+  const listing=await get(`${url}/actions/runs?head_sha=${source.head}&limit=50`);
+  const runs=(listing.workflow_runs || []).filter(run=>run.workflow_id==='release/group.yml' && run.commit_sha===source.head).sort((a,b)=>b.id-a.id);
+  if(!runs.length){log(`No prebuild run at ${where}; building`);return null;}
+  for(const file of shadowingWorkflows) {
+    if(await get(`${url}/contents/${file}?ref=${source.head}`,{allow404:true})){log(`${where} holds ${file}, a workflow of its own that would run as release/group.yml, so no run there proves a prebuild; building`);return null;}
+  }
+  const plans=new Map();
+  const planned=async proof=>{
+    if(!plans.has(proof.plan))plans.set(proof.plan,(async()=>{
+      try {return JSON.parse(Buffer.from(await readPlan(proof.plan)).toString('utf8'));}
+      catch(error){log(`Plan ${proof.plan} can't be read from anvil (${error.message})`);return null;}
+    })());
+    const plan=await plans.get(proof.plan);
+    return plan?.version===1 && plan.id===proof.plan && plan.repo===source.repo && plan.head===source.head && Array.isArray(plan.members) && plan.members.some(member=>member?.prebuild===true && member.repo===repository && member.tag===version);
+  };
+  for(const run of runs) {
+    if(run.event!=='workflow_dispatch' || run.trigger_user?.login!==anvilUser)continue;
+    const jobs=await get(`${url}/actions/runs/${run.id}/jobs`),planJob=jobs.find(job=>job.name==='plan');
+    if(planJob?.status!=='success' || needed.some(name=>jobs.find(job=>job.name===name)?.status!=='success'))continue;
+    const artifacts=await get(`${url}/actions/runs/${run.id}/artifacts`);
+    const kept=ids.map(id=>artifacts.find(artifact=>artifact.name===prebuiltName(repository,id) && !artifact.expired && Date.parse(artifact.expires_at)>now+3600e3));
+    if(kept.some(artifact=>!artifact))continue;
+    const covers=proof=>proof.repo===repository && proof.tag===version && proof.fingerprint===fingerprint && Array.isArray(proof.parts) && [...proof.parts].sort().join('\0')===[...ids].sort().join('\0') && typeof proof.plan==='string';
+    const proof=await logProof(planJob,prebuiltMarker,get,url,covers);
+    if(!proof || !await planned(proof))continue;
+    // The finalize job downloads with the same kind of token: proven here, while building is still the fallback.
+    if(!await probe(`${url}/actions/artifacts/${kept[0].id}/zip`,token))throw new Error(`prebuild run ${run.id}'s files can't be downloaded with a read token`);
+    log(`Prebuild run ${run.html_url || run.id} at ${where} built these exact inputs as this release; publishing its files`);
+    return {run:run.id,repo:source.repo,artifacts:kept};
+  }
+  log(`No prebuild run at ${where} built these exact inputs as this release; building`);
+  return null;
+}
+
+// The merge's reserve job: the runs whose files this release publishes, the local parts'
+// (prior-run: the merged PR's run, or, for a commit anvil pushed from a landing's plan, the
+// prebuild run in prior-repo) and each external part's (prior-external, {part: run}); a part
+// with none builds. A lookup that fails builds, as every release did before.
+export async function findAll({cfg,plan,version,find=findPrior,findExternal=findPriorExternal,findPrebuilt=findAnvil,source=null,token,log=console.log}) {
+  let local=null,repo='';const external={};
   // A release whose own part is only its joined image builds nothing here: the image's PR build
   // is found by its own fingerprint (cluster-service/prior-image.mjs).
   if(localBuilds(plan)) {
-    try {local=await find({fingerprint:buildFingerprint({cfg,version,plan}),parts:plan.matrix.include.map(part=>part.id)});}
+    let fingerprint;
+    try {fingerprint=buildFingerprint({cfg,version,plan});local=await find({fingerprint,parts:plan.matrix.include.map(part=>part.id)});}
     catch(error){log(`::warning::Looking for the pull request's build failed, so the release builds: ${error.message}`);}
+    if(!local && source && fingerprint) {
+      try {local=await findPrebuilt({source,fingerprint,parts:plan.matrix.include,version,token,log});repo=local?.repo ?? '';}
+      catch(error){log(`::warning::Looking for the landing's prebuild failed, so the release builds: ${error.message}`);}
+    }
   }
   for(const part of plan.external) {
     try {const prior=await findExternal({fingerprint:externalFingerprint({cfg,part,version}),part});if(prior)external[part.id]=prior.run;}
     catch(error){log(`::warning::Looking for the pull request's build of ${part.id} failed, so the release dispatches ${part.workflow}: ${error.message}`);}
   }
-  return {local:local?.run ?? '',external:Object.keys(external).length ? JSON.stringify(external) : ''};
+  return {local:local?.run ?? '',repo,external:Object.keys(external).length ? JSON.stringify(external) : ''};
 }
 
 if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
@@ -271,12 +374,21 @@ if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.
   if(command==='attest') {
     attest(buildFingerprint({cfg,version:process.env.VERSION,plan}));
   } else if(command==='find') {
-    const prior=await findAll({cfg,plan,version:process.env.VERSION});
+    const prior=await findAll({cfg,plan,version:process.env.VERSION,source:commitTrailer(),token:process.env.READ_TOKEN});
     output('prior-run',prior.local);
+    output('prior-repo',prior.repo);
     output('prior-external',prior.external);
   } else if(command==='download') {
     if(!/^\d+$/.test(process.env.PRIOR_RUN || ''))throw new Error('download needs PRIOR_RUN');
-    await download(process.env.PRIOR_RUN,parts);
+    const repo=process.env.PRIOR_REPO || '';
+    if(!repo)await download(process.env.PRIOR_RUN,parts);
+    else {
+      // A prebuild run's files, in the library's repository (findAnvil).
+      if(!/^[\w.-]+\/[\w.-]+$/.test(repo))throw new Error(`PRIOR_REPO ${repo} isn't owner/name`);
+      const token=process.env.READ_TOKEN;
+      if(!token)throw new Error("a prebuild run's files are read with a read token (READ_TOKEN, actions/forgejo-token)");
+      await download(process.env.PRIOR_RUN,parts,{url:`${process.env.GITHUB_SERVER_URL}/api/v1/repos/${repo}`,get:(address,options={})=>request(address,{...options,token}),name:id=>prebuiltName(process.env.GITHUB_REPOSITORY,id),token});
+    }
   } else if(command==='external') {
     // Each reused external part's files go to its PR run's packaged names, then to the draft.
     const {stagePart}=await import('./protocol.mjs');

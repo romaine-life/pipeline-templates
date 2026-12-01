@@ -216,13 +216,22 @@ jobs:
         VERSION: ${{ steps.version.outputs.version }}
         DISPATCH_TOKEN: ${{ steps.forgejo-write.outputs.token }}
       id: draft
-    # The merged PR's runs that built these exact inputs as this tag: their files are published
-    # instead of building the local parts or dispatching an external part (release/prior-build.mjs).
+    # A commit anvil pushed from a landing's plan names the prebuild run that built it ahead
+    # (its Anvil-Prebuilt trailer, MQ-11), in the library's repository, read with a read token.
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      if: steps.draft.outputs.published == 'false' && contains(github.event.head_commit.message, 'Anvil-Prebuilt:')
+      with:
+        access: read
+    # The merged PR's runs that built these exact inputs as this tag, or that prebuild run: their
+    # files are published instead of building the local parts or dispatching an external part
+    # (release/prior-build.mjs).
     - run: node _ci/suites/release/prior-build.mjs find
       id: prior
       if: steps.draft.outputs.published == 'false'
       env:
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        READ_TOKEN: ${{ contains(github.event.head_commit.message, 'Anvil-Prebuilt:') && steps.forgejo-read.outputs.token || '' }}
         VERSION: ${{ steps.version.outputs.tag }}
     - id: forgejo-write-2
       uses: ./_ci/actions/forgejo-token
@@ -247,6 +256,7 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       published: ${{ steps.draft.outputs.published }}
       prior-run: ${{ steps.prior.outputs.prior-run }}
+      prior-repo: ${{ steps.prior.outputs.prior-repo }}
       prior-external: ${{ steps.prior.outputs.prior-external }}
   build:
     enable-openid-connect: true
@@ -359,11 +369,19 @@ jobs:
         pattern: release-*
         path: parts
       if: '!inputs.release-tag && needs.scope.outputs.has-local == ''true'' && needs.reserve.outputs.prior-run == '''''
+    # A prebuild run's files are another repository's, read with a read token.
+    - id: forgejo-prior
+      uses: ./_ci/actions/forgejo-token
+      if: '!inputs.release-tag && needs.reserve.outputs.prior-repo != '''''
+      with:
+        access: read
     - run: node _ci/suites/release/prior-build.mjs download
       if: '!inputs.release-tag && needs.reserve.outputs.prior-run != '''''
       env:
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
         PRIOR_RUN: ${{ needs.reserve.outputs.prior-run }}
+        PRIOR_REPO: ${{ needs.reserve.outputs.prior-repo }}
+        READ_TOKEN: ${{ needs.reserve.outputs.prior-repo != '' && steps.forgejo-prior.outputs.token || '' }}
     - run: node _ci/suites/release/assemble.mjs
       if: '!inputs.release-tag && needs.scope.outputs.has-local == ''true'''
     - run: node _ci/suites/release/sign-linux.mjs

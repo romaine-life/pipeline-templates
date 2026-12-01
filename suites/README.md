@@ -326,6 +326,78 @@ Everything the run made (its containers, those its scripts put on its network or
 network, the network, the folders, its images) is removed when it ends, failed or not, after
 each container's log on a failure; a cancelled run's is removed by `smoke.mjs stop`.
 
+## A landing's release builds, made before it lands (MQ-11)
+
+A library change that lands makes a release of every app that uses it, through the bump
+merge-queue (anvil) writes onto each app's default branch (MQ-8). Those builds are made while the
+library change is still a pull request, so nothing compiles after it merges. anvil plans the
+landing without pushing: the tag the library takes, each app's bump commit, made in its clone with
+a fixed author, committer and date, and the tag each app's release will take (`predict.mjs`). Its
+module proxy serves the library's not-yet-tagged version to Go (romaine-life/merge-queue README,
+Module proxy), so the builds record real versions. Nothing here acts until anvil dispatches the
+run and writes the trailer and status below; until then every release runs as it did.
+
+**The prebuild run**, `release/group.yml`, is dispatched by anvil on the library pull request's
+head branch, next to `go/group.yml`, with inputs `pr` and `plan` (`{"id","digest"}`); a newer
+dispatch for the same pull request cancels the older (`release/group.mjs`):
+
+- `plan`, on Linux, runs no repository's code. It reads the plan from
+  `https://merge-queue.home.romaine.life/prebuild/<id>.json` with the job's read token, checks its
+  SHA-256 against `digest`, and checks it is this repository's at this head. For each member anvil
+  marks `prebuild`, it fetches the parent commit alone, writes the planned files over its tree
+  (`hash-object`, `update-index`), makes the commit with the plan's message, author, committer and
+  dates (`commit-tree`, no user configuration), and fails naming the repository when the SHA isn't
+  the plan's. In each commit it computes the release's build fingerprint at the planned tag, as the
+  release run will (`prior-build.mjs` `buildFingerprint`), and prints
+  `CI_PREBUILT_V1 {"repo","commit","tag","fingerprint","parts","plan"}`. A member builds after
+  landing instead, with the reason in the log, when its release is a module, has external parts,
+  joins an image, builds with a toolchain other than Go, Rust or .NET, or needs another Go or Rust
+  than the run's (each runner sets up one, the one most members name).
+- `build-linux` and `build-windows` each make the commits of the members with parts on that
+  runner again, set up their Go, Rust and .NET, and build each part in turn through the release
+  suite's own `build.mjs`, with the release build job's environment (`VERSION` the planned tag,
+  `RELEASE_*`, the read token as every token, and `GITHUB_REPOSITORY`, `GITHUB_SHA`, `CI_TOPICS`
+  and the rest given as the app's). Go reads `GOPROXY` =
+  `https://x:<token>@merge-queue.home.romaine.life/goproxy/<plan>|file://<runner's GOMODCACHE>/cache/download|<home proxy>|direct`
+  with `GONOPROXY=anvil.invalid` (so our modules go through the proxies rather than straight to
+  git, `GOPRIVATE` still keeping them off the checksum database) and a module cache of the job's
+  own, removed after, so a predicted version never enters the runner's shared one. Each part's
+  `dist/` is kept as the artifact `prebuilt-<owner>.<name>-<part>` for three days the moment it
+  is built (`suites/artifacts.mjs`, which speaks the runner's artifact protocol as
+  `forgejo/upload-artifact@v4` does, since a job's steps are fixed before it runs: each upload's
+  block ids start with a random prefix of its own, so the two build jobs' uploads never share a
+  block, and a request that fails in passing is tried again). The builds themselves run without
+  the runner's artifact and cache credentials, so no app's build reaches another's files. A
+  build that fails fails the job once the others are done.
+
+The plan, version 1:
+
+```json
+{"version":1,"id":"<plan>","repo":"<library owner/name>","head":"<library pull request head>",
+  "members":[{"repo":"o/app","prebuild":true,"topics":["ci-go","ci-release","release-go","app"],"tag":"v0.3.7",
+    "parent":"<sha>","commit":"<sha>","message":"Take ...\n\nAnvil-Prebuilt: o/lib@<head>\n",
+    "author":{"name","email","date":"1764590400 +0000"},"committer":{"name","email","date"},
+    "files":[{"path":"go.mod","mode":"100644","content":"<base64>"},{"path":"x","deleted":true}]},
+    {"repo":"o/mod","prebuild":false}]}
+```
+
+**The release run of a planned commit** (`prior-build.mjs` `findAnvil`). A commit anvil pushes
+from a plan carries the trailer `Anvil-Prebuilt: <library owner/name>@<library head>`. When the
+merged pull request's own build doesn't match (a bump has none), the reserve job reads the
+trailer, gets a read token (the step runs only for a pushed commit whose message names the
+trailer), and lists the library repository's `release/group.yml` runs at that head, newest first.
+It takes one merge-queue dispatched (`workflow_dispatch`, triggered by `merge-queue`) whose
+`plan` job and every build job its parts ran on succeeded, which keeps each part's files for an
+hour or more, and whose plan job's log attests this repository, this tag (the one reserve took),
+this build's fingerprint and exactly these parts. The plan that line names must be anvil's: read
+from `/prebuild/<id>.json` with the read token, it names the trailer's library and head and this
+app prebuilt at this tag, so anvil keeps serving a plan until its landing's release runs have
+ended. A library whose head holds a workflow of its own that would run as `release/group.yml`
+(`.forgejo/`, `.gitea/` or `.github/workflows/release/group.yml`) proves nothing. It probes a
+download with the read token. `finalize` then downloads those files from the library's repository with a
+read token and publishes them as it publishes a pull request's. With no trailer, or no match,
+the release builds as before.
+
 ## A release-external part on a pull request
 
 A merge publishes what its pull request built of a `release-external` part, as it does the
@@ -551,7 +623,9 @@ it (`tofu/providers.mjs`). A new provider or version is a change to `providers.t
    release build stamps the tag its merge would take, and the merge that reserves that tag
    with the same inputs (every file a release reads, the pipeline-templates files the build
    runs, the settings and the parts) publishes the PR's files rather than compiling them again
-   (`release/prior-build.mjs`); kept a week, they're built again after that. A
+   (`release/prior-build.mjs`); kept a week, they're built again after that. A bump anvil
+   pushes from a landing's plan publishes its prebuild run's files the same way ([A landing's
+   release builds](#a-landings-release-builds-made-before-it-lands-mq-11)). A
    `release-external` part's PR build does the same, and its merge dispatches no `build.yml`
    ([A release-external part on a pull request](#a-release-external-part-on-a-pull-request)).
    A cluster or web app's image check does the same, a release's joined image included: the
@@ -697,6 +771,27 @@ native run reads each job as before. A started run has no scope log, so merge-qu
 builds as a commit status on its head, `anvil / release build` or `anvil / image build`, success,
 described `CI_BUILD_V1 {"fingerprint","version","run"}` (`CI_IMAGE_V1`, with every image's in
 `fingerprints`), which a merge takes only from merge-queue (`release/prior-build.mjs`).
+
+### What a merge would release (MQ-11)
+
+`suites/release/predict.mjs` answers, for a checkout at a commit and the repository's tags,
+what a merge there would release, with no network and no token: whether the release suite's
+scope would release (`release.mjs`'s `releaseScope`: what the release reads changed since its
+latest release), the tag its reserve would take (`nextTag`), whether it is a module, an app or
+joins an image, and its release plan's parts and external parts (`plan.mjs`). Tags alone don't
+name Forgejo's latest release, so `--latest` does; without it the series' newest numbered tag
+stands in, the same unless a release reserved a tag and failed before publishing.
+
+```sh
+node suites/release/predict.mjs --dir <checkout> --repo <owner/name> --topics ci-go,ci-release,release-go,app \
+  --tags <file> [--latest <tag>]
+```
+
+```json
+{"version":1,"repository":"o/app","commit":"<sha>","releases":true,"why":"...","base":{"tag":"v0.2.4","sha":"<sha>"},
+  "tag":"v0.2.5","module":false,"app":true,"image":"","local":true,
+  "parts":[{"id":"go","toolchain":"go","runner":"ubuntu-latest",...}],"external":[]}
+```
 
 Each suite's scope job decides through the same code (`inputs.mjs`, `suiteScope`), with the
 passes it found, and `pull-request check` runs the checks it decides (below). The suites read

@@ -26,6 +26,7 @@ jobs:
       azure-cli: ${{ steps.diff.outputs.azure-cli }}
       container-health: ${{ steps.diff.outputs.container-health }}
       manifest-check: ${{ steps.diff.outputs.manifest-check }}
+      artifact-upload: ${{ steps.diff.outputs.artifact-upload }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -305,6 +306,41 @@ jobs:
           $cargo = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
           if (-not (Select-String -Quiet -LiteralPath (Join-Path $cargo 'config.toml') -Pattern 'artifacts.home.romaine.life/cargo/crates')) { throw 'cargo config' }
           if (-not (Select-String -Quiet -LiteralPath (Join-Path $env:APPDATA 'NuGet\NuGet.Config') -Pattern 'artifacts.home.romaine.life/nuget')) { throw 'NuGet config' }
+
+  # suites/artifacts.mjs on both runners, against the runner's real artifact service: what a
+  # script keeps reads back through the API, as prior-build.mjs downloads it (MQ-11).
+  artifact-upload:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.artifact-upload == 'true'
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: ${{ matrix.os == 'windows-latest' && 'pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = ''Stop''; . ([scriptblock]::Create([IO.File]::ReadAllText(''{0}''))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"' || 'bash' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./actions/suite
+      - name: Keep artifacts from a script and read them back
+        env:
+          TOKEN: ${{ github.token }}
+        run: node suites/tests/artifact-live.mjs upload
+
+  # ...and forgejo/download-artifact, a later job's step, unpacks them as any artifact.
+  artifact-download:
+    needs: artifact-upload
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./actions/suite
+      - uses: forgejo/download-artifact@v4
+        with:
+          pattern: artifact-live-*
+          path: ${{ runner.temp }}/artifact-live
+      - name: The files are the ones kept
+        run: node suites/tests/artifact-live.mjs check "$RUNNER_TEMP/artifact-live"
 
   # actions/cache-save on both runners: a cache that saved passes, and a save that stored
   # nothing (a path that isn't there, which actions/cache/save only warns about) fails.

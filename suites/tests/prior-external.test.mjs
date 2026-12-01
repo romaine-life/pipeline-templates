@@ -126,9 +126,9 @@ test('a merge looks up the local and the external parts apart, and a failed look
     find:async({parts})=>{asked.push(parts);throw new Error('Forgejo is down');},
     findExternal:async({part,fingerprint})=>{asked.push(part.id);assert.match(fingerprint,/^[0-9a-f]{64}$/);return {run:21};}});
   assert.deepEqual(asked,[['rust-x86_64-unknown-linux-gnu'],'build']);
-  assert.deepEqual(result,{local:'',external:JSON.stringify({build:21})});
+  assert.deepEqual(result,{local:'',repo:'',external:JSON.stringify({build:21})});
   assert.match(logs.join('\n'),/the release builds: Forgejo is down/);
   const none=await findAll({cfg,plan:{local:false,matrix:{include:[]},external:[part]},version:'v0.1.4',log:line=>logs.push(line),findExternal:async()=>{throw new Error('timeout');}});
-  assert.deepEqual(none,{local:'',external:''});
+  assert.deepEqual(none,{local:'',repo:'',external:''});
   assert.match(logs.at(-1),/dispatches build\.yml: timeout/);
 }));

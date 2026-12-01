@@ -139,7 +139,7 @@ async function releaseVersion({api, token, series, component = '', suffix = '', 
   return {version, tag: '', reserved: false, next: release};
 }
 
-module.exports = {releaseVersion, nextTag, prefixFrom, seriesFromTags};
+module.exports = {releaseVersion, nextTag, numberedIn, prefixFrom, seriesFromTags, seriesOf};
 
 if (require.main === module) {
   const input = name => (process.env[`INPUT_${name.toUpperCase()}`] || '').trim();
