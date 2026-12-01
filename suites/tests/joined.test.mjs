@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {reserve,dispatchExternal,stagePart,finalize,materializeAsset} from '../release/protocol.mjs';
+import {reserve,dispatchExternal,stagePart,finalize,materializeAsset,abandon} from '../release/protocol.mjs';
 import {deployJoined} from '../release/deploy.mjs';
 import {localBuilds,releasePlan} from '../release/plan.mjs';
 import {imageBuild} from '../release.mjs';
@@ -124,4 +124,19 @@ test("the release suite's IMAGE_BUILD answers for each image, or for every image
   assert.equal(imageBuild('true')('a'), true);
   const each = imageBuild(JSON.stringify({a: true, b: false}));
   assert.equal(each('a'), true);assert.equal(each('b'), false);assert.equal(each('c'), true);
+});
+test('a failed release run fails the release status it left pending, naming the run (PIPT-79)',async()=>{
+  const oldEnv={...process.env},oldFetch=globalThis.fetch,posted=[];
+  try {
+    Object.assign(process.env,{SOURCE_SHA:'a'.repeat(40),GITHUB_SERVER_URL:'https://forgejo.romaine.life',GITHUB_REPOSITORY:'test/app',GITHUB_RUN_NUMBER:'6',TOKEN:'test-token'});
+    globalThis.fetch=async(url,options={})=>{
+      const u=String(url);
+      if(u.endsWith(`/repos/test/app/commits/${'a'.repeat(40)}/status?limit=100`))return Response.json({state:'pending',statuses:[
+        {context:'Release assets/v0.1.1',status:'pending'},{context:'Release assets/v0.1.0',status:'success'},{context:'Suite release / reserve (push)',status:'pending'}]});
+      if(u.endsWith(`/repos/test/app/statuses/${'a'.repeat(40)}`) && options.method==='POST'){posted.push(JSON.parse(options.body));return Response.json({});}
+      throw new Error(`unexpected ${options.method || 'GET'} ${u}`);
+    };
+    await abandon();
+    assert.deepEqual(posted,[{state:'failure',context:'Release assets/v0.1.1',description:'Release run failed',target_url:'https://forgejo.romaine.life/test/app/actions/runs/6'}]);
+  } finally {process.env=oldEnv;globalThis.fetch=oldFetch;}
 });

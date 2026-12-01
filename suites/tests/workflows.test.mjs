@@ -302,3 +302,10 @@ test("a joined image beside an external part alone is versioned, checked, kept, 
   for(const run of ['node _ci/suites/release/image.mjs publish','node _ci/suites/release/protocol.mjs stage'])assert.match(jobs.finalize.steps.find(step=>step.run===run).if,/local-part == ''true''|local-part == 'true'/,run);
   assert.match(jobs.finalize.steps.find(step=>step.run==='node _ci/suites/release/assemble.mjs').if,/has-local/);
 });
+test('each release job that can leave the release status pending fails it when the run fails (PIPT-79)',()=>{
+  const release=YAML.parse(fs.readFileSync(path.join(suites,'release/ci.yml'),'utf8'));
+  for(const name of ['reserve','build','finalize']) {
+    const last=release.jobs[name].steps.at(-1);
+    assert.deepEqual(last,{run:'node _ci/suites/release/protocol.mjs abandon',if:'failure()',env:{TOKEN:'${{ secrets.GITHUB_TOKEN }}'}},name);
+  }
+});

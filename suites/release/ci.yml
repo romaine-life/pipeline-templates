@@ -236,6 +236,13 @@ jobs:
         VERSION: ${{ steps.version.outputs.version }}
         DISPATCH_TOKEN: ${{ steps.forgejo-write-2.outputs.token }}
         PRIOR_EXTERNAL: ${{ steps.prior.outputs.prior-external }}
+    # A failed run leaves no release coming: the release status reserve set pending is failed,
+    # or it reads as building for good (release/protocol.mjs abandon, PIPT-79). build and
+    # finalize end the same way.
+    - run: node _ci/suites/release/protocol.mjs abandon
+      if: failure()
+      env:
+        TOKEN: ${{ secrets.GITHUB_TOKEN }}
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       published: ${{ steps.draft.outputs.published }}
@@ -312,6 +319,10 @@ jobs:
         name: release-${{ matrix.id }}
         path: dist/*
         if-no-files-found: error
+    - run: node _ci/suites/release/protocol.mjs abandon
+      if: failure()
+      env:
+        TOKEN: ${{ secrets.GITHUB_TOKEN }}
   finalize:
     needs:
     - scope
@@ -397,6 +408,10 @@ jobs:
         COMPLETED_RECEIPT: ${{ inputs.receipt }}
         COMPLETION: ${{ inputs.completion }}
       id: complete
+    - run: node _ci/suites/release/protocol.mjs abandon
+      if: failure()
+      env:
+        TOKEN: ${{ secrets.GITHUB_TOKEN }}
     outputs:
       ready: ${{ steps.complete.outputs.ready }}
       app: ${{ steps.complete.outputs.app }}

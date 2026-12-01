@@ -160,6 +160,18 @@ export async function finalize(completedPart='',completion='success',receipt) {
   await status(plan,ready?'success':'pending',ready?'Every release asset is complete':`Awaiting release parts: ${missing.join(', ')}`);
   output('ready',ready);output('app',plan.app === true);output('tag',plan.tag);output('image',plan.image);return ready;
 }
+// A run that fails, from reserve to finalize, leaves no release coming: each release status
+// still pending on its commit is failed, naming the run. Left pending, Forgejo and strip-owner
+// read the release as building for good, and its session is never told (PIPT-79).
+export async function abandon() {
+  const sha=source(),number=process.env.GITHUB_RUN_NUMBER;
+  const run=number?{target_url:`${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${number}`}:{};
+  const combined=await request(`${api()}/commits/${sha}/status?limit=100`);
+  for(const s of combined?.statuses || []) {
+    if(!s.context?.startsWith('Release assets/') || s.status!=='pending')continue;
+    await post(`${api()}/statuses/${sha}`,{state:'failure',context:s.context,description:'Release run failed',...run});
+  }
+}
 export async function materializeAsset(name,destination) {
   const rel=await release(),value=state(rel);
   if(rel.draft)throw new Error('deployment needs a published release');
@@ -178,5 +190,6 @@ if(process.argv[1]?.replaceAll('\\','/').endsWith('/release/protocol.mjs')) {
   else if(process.argv[2]==='dispatch')await dispatchExternal(Object.keys(JSON.parse(process.env.PRIOR_EXTERNAL || '{}')));
   else if(process.argv[2]==='stage')await stagePart('local',fs.readdirSync('dist').map(f=>path.join('dist',f)));
   else if(process.argv[2]==='finalize')await finalize(process.env.COMPLETED_PART || '',process.env.COMPLETION || 'success',process.env.COMPLETED_RECEIPT?JSON.parse(process.env.COMPLETED_RECEIPT):undefined);
-  else throw new Error('protocol.mjs reserve|dispatch|stage|finalize');
+  else if(process.argv[2]==='abandon')await abandon();
+  else throw new Error('protocol.mjs reserve|dispatch|stage|finalize|abandon');
 }
