@@ -439,6 +439,17 @@
         "web-image"
       ]
     },
+    "romaine-life/auth-client": {
+      "suites": [
+        "go",
+        "release"
+      ],
+      "topics": [
+        "go-test-linux",
+        "go-test-windows",
+        "release-module"
+      ]
+    },
     "romaine-life/authenticode": {
       "suites": [
         "go",
