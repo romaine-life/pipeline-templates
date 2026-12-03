@@ -118,6 +118,35 @@ test('a GBA release builds its agb crate in its folder and makes each program a 
   assert.notEqual(none.result.status,0);
   assert.match(none.result.stderr,/the folder whose \.cargo\/config\.toml builds thumbv4t-none-eabi; this repository has none/);
 });
+// fzt-browser's crate: its cdylib is the page's module, published as fzt.wasm.
+const wasmCrate = file => ({'Cargo.toml':'[package]\nname = "fzt-browser"\nversion = "0.1.0"\n\n[lib]\ncrate-type = ["cdylib", "rlib"]\n'
+  + (file ? `\n[package.metadata.pipeline-templates.targets.wasm32-unknown-unknown]\nfile = "${file}"\n` : '')});
+const wasmEnv = {RELEASE_TOOLCHAIN:'rust',RELEASE_TARGET:'wasm32-unknown-unknown',RELEASE_PART:'rust-wasm32-unknown-unknown',PROBE_TRACKED:'Cargo.toml',PROBE_CARGO_BIN:'fzt-browser',PROBE_CARGO_KIND:'cdylib,rlib'};
+const wasmConfig = {suites:['release'],release:{toolchains:['rust'],rustTargets:[{target:'wasm32-unknown-unknown'}]}};
+test('a WebAssembly release builds the crate for wasm32 and publishes its cdylib under the file Cargo.toml names, else its own', () => {
+  let dist;
+  const {result,trace} = probe('rust/build.mjs',[],wasmEnv,wasmConfig,wasmCrate('fzt.wasm'),root=>{dist=fs.readdirSync(path.join(root,'dist'));});
+  assert.equal(result.status,0,result.stderr);
+  const build = trace.find(t=>t.command==='cargo' && t.args[0]==='build');
+  assert.deepEqual(build.args.slice(build.args.indexOf('--target'),build.args.indexOf('--target')+2),['--target','wasm32-unknown-unknown']);
+  assert.ok(build.args.includes('--release') && build.args.includes('--locked'));
+  assert.deepEqual(dist,['fzt.wasm'],'the module only, under the name the pages load, with no platform in it');
+  let own;
+  const unnamed = probe('rust/build.mjs',[],wasmEnv,wasmConfig,wasmCrate(),root=>{own=fs.readdirSync(path.join(root,'dist'));});
+  assert.equal(unnamed.result.status,0,unnamed.result.stderr);
+  assert.deepEqual(own,['fzt_browser.wasm'],"without a file, the cdylib's own name, as Cargo writes it");
+  const program = probe('rust/build.mjs',[],{...wasmEnv,PROBE_CARGO_KIND:'bin'},wasmConfig,wasmCrate());
+  assert.notEqual(program.result.status,0);
+  assert.match(program.result.stderr,/a wasm32-unknown-unknown release builds a cdylib, its \.wasm module; this crate has none/);
+});
+test("a WebAssembly part publishes its module and its release/assets files under their own names, as Go's js/wasm part did", () => {
+  const files = {...wasmCrate('fzt.wasm'),'release/assets/rust-wasm32-unknown-unknown/fzt-terminal.js':'loader','release/assets/rust-wasm32-unknown-unknown/PerfectDOSVGA437.ttf':'font'};
+  let dist;
+  // The probe runs no toolchain build, so the module comes in as a static asset here; the test above builds it.
+  const {result} = probe('release/build.mjs',[],wasmEnv,wasmConfig,{...files,'release/assets/rust-wasm32-unknown-unknown/fzt.wasm':'module'},root=>{dist=fs.readdirSync(path.join(root,'dist')).sort();});
+  assert.equal(result.status,0,result.stderr);
+  assert.deepEqual(dist,['PerfectDOSVGA437.ttf','fzt-terminal.js','fzt.wasm']);
+});
 test('PRs cannot apply infrastructure or propose pins', () => {
   for (const script of ['tofu/apply.mjs','cluster-service/pin.mjs']) {
     const {result,trace} = probe(script,[],{GITHUB_EVENT_NAME:'pull_request'});

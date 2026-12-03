@@ -17,6 +17,8 @@ export const rustBuilds = {
   'linux-amd64': 'x86_64-unknown-linux-gnu', 'linux-arm64': 'aarch64-unknown-linux-gnu',
   // A Game Boy Advance ROM, built with agb (rust/gba.mjs).
   gba: 'thumbv4t-none-eabi',
+  // WebAssembly for a page: the crate's cdylib as one .wasm module (rust/build.mjs).
+  wasm: 'wasm32-unknown-unknown',
 };
 const lints = ['typos', 'machete', 'audit'];
 export const serviceNames = Object.keys(serviceImages);

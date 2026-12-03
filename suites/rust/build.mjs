@@ -6,6 +6,8 @@ import {config} from '../config.mjs';
 import {cargoCache} from './cache.mjs';
 import {rustEnvironment} from './environment.mjs';
 import {buildRoms, gbaTarget} from './gba.mjs';
+import {rustBuilds} from '../topics.mjs';
+const wasmTarget=rustBuilds.wasm;
 rustEnvironment();
 cargoCache(`release-${process.platform}`);
 const target=process.env.RELEASE_TARGET;
@@ -36,7 +38,20 @@ run('cargo', [build, '-j', '4', '--locked', '--release', ...(part?.package ? ['-
   ...(noDefault ? ['--no-default-features'] : []), ...(features?.length ? ['--features', features.join(',')] : [])]);
 const metadata = JSON.parse(capture('cargo', ['metadata', '--no-deps', '--format-version', '1']));
 fs.mkdirSync('dist', {recursive: true});
-for (const pkg of metadata.packages.filter(p => metadata.workspace_members.includes(p.id) && (!part?.package || p.name === part.package))) {
+const packages = metadata.packages.filter(p => metadata.workspace_members.includes(p.id) && (!part?.package || p.name === part.package));
+if (target === wasmTarget) {
+  // WebAssembly for a page is the crate's cdylib, one .wasm module with no platform in its name
+  // (as Go's js/wasm build leaves fzt.wasm), published under the file Cargo.toml names, else its own.
+  const modules = packages.flatMap(pkg => pkg.targets.filter(t => t.kind.includes('cdylib')));
+  if (!modules.length) throw new Error(`a ${wasmTarget} release builds a cdylib, its .wasm module; this crate has none`);
+  if (part?.file && modules.length > 1) throw new Error(`Cargo.toml's file names one module, and this build makes ${modules.length}: give the target a package`);
+  for (const output of modules) {
+    const name = `${output.name.replaceAll('-', '_')}.wasm`;
+    fs.copyFileSync(path.join(process.env.CARGO_TARGET_DIR, wasmTarget, 'release', name), path.join('dist', part?.file || name));
+  }
+  process.exit(0);
+}
+for (const pkg of packages) {
   for (const output of pkg.targets.filter(t => t.kind.includes('bin') || t.kind.includes('cdylib'))) {
     const platformTarget=process.env.RELEASE_TARGET,windows=platformTarget?platformTarget.includes('windows'):process.platform==='win32';
     const library=output.kind.includes('cdylib'),stem=library?output.name.replaceAll('-','_'):output.name;

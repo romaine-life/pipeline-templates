@@ -425,6 +425,8 @@ jobs:
         uses: ./actions/rust-toolchain
         with:
           components: clippy, rustfmt
+          # The WebAssembly release part's standard library (fixtures.mjs builds one).
+          targets: wasm32-unknown-unknown
       - id: uv
         uses: ./actions/setup-uv
       - id: python

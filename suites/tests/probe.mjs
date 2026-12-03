@@ -45,13 +45,18 @@ child.spawnSync = (command, args, options) => {
   if (command === 'cargo' && args[0] === 'build') {
     // A GBA build (--target thumbv4t-none-eabi) leaves its program, an ELF with no extension,
     // under its target; the host build under release/.
-    const gba = args.includes('thumbv4t-none-eabi'), directory = path.join(process.env.CARGO_TARGET_DIR, ...(gba ? ['thumbv4t-none-eabi'] : []), 'release');
+    // A WebAssembly build (--target wasm32-unknown-unknown) leaves its cdylib as <name>.wasm,
+    // hyphens as underscores, with no lib prefix.
+    const gba = args.includes('thumbv4t-none-eabi'), wasm = args.includes('wasm32-unknown-unknown');
+    const directory = path.join(process.env.CARGO_TARGET_DIR, ...(gba ? ['thumbv4t-none-eabi'] : wasm ? ['wasm32-unknown-unknown'] : []), 'release');
     fs.mkdirSync(directory,{recursive:true});
-    fs.writeFileSync(path.join(directory,`${process.env.PROBE_CARGO_BIN || 'probe'}${process.platform === 'win32' && !gba ? '.exe' : ''}`), 'binary');
+    const name = process.env.PROBE_CARGO_BIN || 'probe';
+    fs.writeFileSync(path.join(directory, wasm ? `${name.replaceAll('-','_')}.wasm` : `${name}${process.platform === 'win32' && !gba ? '.exe' : ''}`), wasm ? 'module' : 'binary');
   }
   if (command === 'cargo' && args[0] === 'metadata') {
+    // The package's one target, of the kinds PROBE_CARGO_KIND lists (bin, else).
     const name = process.env.PROBE_CARGO_BIN || 'probe';
-    stdout = JSON.stringify({workspace_members:[name],packages:[{id:name,name,targets:[{name,kind:['bin']}]}]});
+    stdout = JSON.stringify({workspace_members:[name],packages:[{id:name,name,targets:[{name,kind:(process.env.PROBE_CARGO_KIND || 'bin').split(',')}]}]});
   }
   // agb-gbafix writes the ROM its -o names.
   if (path.basename(command).startsWith('agb-gbafix')) fs.writeFileSync(path.resolve(options.cwd || '.', args[args.indexOf('-o') + 1]), 'rom');

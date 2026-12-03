@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import TOML from '@iarna/toml';
 import YAML from 'yaml';
 import {safePath, tracked} from './lib.mjs';
+import {rustBuilds} from './topics.mjs';
 
 // The settings a repository's files decide (PIPT-30): what its cluster service renders,
 // where its image builds, which file pins the image, and which npm packages it tests. Read
@@ -145,8 +146,8 @@ export function downloads(text, toolchains = [], repo) {
 
 // A Rust release target's values, in the root Cargo.toml's
 // [workspace.metadata.pipeline-templates.targets.<target>] (a single package's under
-// [package.metadata...]): package, features, noDefaultFeatures and glibc. Its rust-build- topic
-// builds the target (topics.mjs).
+// [package.metadata...]): package, features, noDefaultFeatures and glibc, and for WebAssembly the
+// file name its module publishes under. Its rust-build- topic builds the target (topics.mjs).
 export function rustTargets(targets, text) {
   const manifest = text ? TOML.parse(text) : {};
   const key = 'pipeline-templates';
@@ -154,7 +155,7 @@ export function rustTargets(targets, text) {
   for (const target of Object.keys(values)) if (!targets.some(part => part.target === target)) throw new Error(`Cargo.toml has release values for ${target}, which no rust-build- topic builds`);
   return targets.map(({target}) => {
     const part = {target, ...values[target]};
-    if (Object.keys(part).some(field => !['target', 'package', 'features', 'noDefaultFeatures', 'glibc'].includes(field))) throw new Error(`Cargo.toml's ${target} values take package, features, noDefaultFeatures and glibc`);
+    if (Object.keys(part).some(field => !['target', 'package', 'features', 'noDefaultFeatures', 'glibc', 'file'].includes(field))) throw new Error(`Cargo.toml's ${target} values take package, features, noDefaultFeatures, glibc and file`);
     // A workspace that ships a different program per platform names its package: Cargo builds it
     // alone, with that package's own default features, instead of unifying every member's.
     if (part.package !== undefined && (typeof part.package !== 'string' || !/^[A-Za-z0-9_-]+$/.test(part.package))) throw new Error(`Cargo.toml's ${target} package is a Cargo package name`);
@@ -163,6 +164,9 @@ export function rustTargets(targets, text) {
     if (part.glibc !== undefined && (!target.endsWith('-unknown-linux-gnu') || !/^2\.\d+$/.test(part.glibc))) throw new Error(`Cargo.toml's ${target} glibc is a 2.N floor, for a -unknown-linux-gnu target`);
     // The Linux runner is x86_64: another architecture links through zig, which a glibc floor selects.
     if (target.endsWith('-unknown-linux-gnu') && !target.startsWith('x86_64-') && part.glibc === undefined) throw new Error(`${target} builds through zig: give it a glibc floor in Cargo.toml`);
+    // A WebAssembly module publishes under the name its pages load (fzt-browser's fzt.wasm), in
+    // place of its cdylib's own (fzt_browser.wasm).
+    if (part.file !== undefined && (target !== rustBuilds.wasm || typeof part.file !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*\.wasm$/.test(part.file))) throw new Error(`Cargo.toml's file is the name a ${rustBuilds.wasm} module publishes under, such as "fzt.wasm"`);
     return part;
   });
 }

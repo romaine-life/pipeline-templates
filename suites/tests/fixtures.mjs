@@ -92,6 +92,22 @@ builds:
     run('pwsh',['-NoProfile','-NonInteractive','-File',path.join(suites,'release/sign-windows.ps1')]);
   }
   if (process.platform === 'linux') {
+    // A WebAssembly part (rust-build-wasm), built on Linux as its release builds it: the cdylib
+    // under the file Cargo.toml names, its release/assets files beside it, and a module a page
+    // can instantiate. The release's assembled dist/ waits aside: a part's build starts from none.
+    fs.renameSync('dist','assembled');
+    const wasmCfg=currentEntry();wasmCfg.release={toolchains:['rust'],rustTargets:[{target:'wasm32-unknown-unknown'}]};carriedTopics((wasmCfg));
+    const cargo=fs.readFileSync('Cargo.toml','utf8');
+    write('Cargo.toml',`${cargo}[package.metadata.pipeline-templates.targets.wasm32-unknown-unknown]\nfile="fixture.wasm"\n`);
+    write('release/assets/rust-wasm32-unknown-unknown/fixture.js','// the page loader\n');
+    process.env.RELEASE_TOOLCHAIN='rust';process.env.RELEASE_PART='rust-wasm32-unknown-unknown';process.env.RELEASE_TARGET='wasm32-unknown-unknown';
+    script('release/build.mjs');
+    const shipped=fs.readdirSync('dist').sort().join(',');
+    if(shipped!=='fixture.js,fixture.wasm')throw new Error(`the WebAssembly part shipped ${shipped}`);
+    const {instance}=await WebAssembly.instantiate(fs.readFileSync('dist/fixture.wasm'));
+    if(instance.exports.answer()!==42)throw new Error('the WebAssembly module does not answer 42');
+    write('Cargo.toml',cargo);fs.rmSync('release/assets/rust-wasm32-unknown-unknown',{recursive:true});fs.rmSync('dist',{recursive:true});fs.renameSync('assembled','dist');
+    delete process.env.RELEASE_TARGET;delete process.env.RELEASE_PART;
     const pe=fs.readFileSync('dist/fixture-windows-amd64.exe');
     const peOffset=pe.readUInt32LE(0x3c);
     if (pe.readUInt16LE(peOffset+24+68)!==2) throw new Error('Windows GUI subsystem was not linked');

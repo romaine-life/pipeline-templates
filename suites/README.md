@@ -80,7 +80,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 | `release-source` | A documentation repository cuts a source release |
 | `release-module` | A Go library, a data repository its services load (avatar-pack), or this repository's package of the suites ([The package](#the-package)): a merge that changes the code takes the next tag and publishes it with its source, building nothing; merge-queue then writes the bump onto the default branch of each repository whose `go.mod` requires it (MQ-8), unless it is `no-take-up` |
 | `release-go`, `release-rust`, `release-npm`, `release-python`, `release-dotnet`, `release-cmake`, `release-powershell`, `release-android` | The toolchains a release builds ([An Android app](#an-android-app) for `android`) |
-| `rust-build-windows-amd64`, `rust-build-windows-arm64`, `rust-build-linux-amd64`, `rust-build-linux-arm64`, `rust-build-gba` | The Rust release targets (`gba` is a Game Boy Advance ROM); with none, Linux x86_64 |
+| `rust-build-windows-amd64`, `rust-build-windows-arm64`, `rust-build-linux-amd64`, `rust-build-linux-arm64`, `rust-build-gba`, `rust-build-wasm` | The Rust release targets (`gba` is a Game Boy Advance ROM, `wasm` a WebAssembly module for a page); with none, Linux x86_64 |
 | `version-from-manifest` | The version series comes from the root manifest's version, or a fork's `VERSION` file; for a release that builds nothing, from its pinned download's ([What a release downloads](#what-a-release-downloads)) |
 | `version-four-part` | Versions take a fourth part, `.0` |
 | `app` | The release is one app's: once published, at-update installs it on every home PC (the suite's [`deliver` job](../README.md#app-delivery), AHT-231) |
@@ -136,7 +136,7 @@ package's under `[package.metadata...]`): `package` builds that Cargo package al
 default features, for a workspace that ships a different program per platform; `features` and
 `noDefaultFeatures` are Cargo's; a Linux target with a `glibc` floor such as `"2.35"` builds
 through zig, which another architecture than the runner's x86_64 needs. Windows ARM64 builds
-with the Windows runner's LLVM clang.
+with the Windows runner's LLVM clang. A WebAssembly target also takes `file` (below).
 
 A Game Boy Advance ROM (`rust-build-gba`, target `thumbv4t-none-eabi`) is an agb crate as agb's
 template lays it out: the folder whose `.cargo/config.toml` builds for that target and builds the
@@ -147,6 +147,17 @@ file in the folder it runs in and the setting would reach every crate of one wor
 program a ROM titled with its name in capitals (`power-lines` as `POWER LINES`). The rust suite
 runs rustfmt in that folder and clippy there for the GBA, as the release builds it; a GBA
 program runs only on the console, so it has no host tests.
+
+A WebAssembly module for a page (`rust-build-wasm`, target `wasm32-unknown-unknown`) is the
+crate's `cdylib`, built on Linux with the standard library rustup installs for the target. It
+publishes with no platform in its name, as Go's `js/wasm` build did: under the `file` its
+target's values name (fzt-browser's `file = "fzt.wasm"`, one cdylib), else as Cargo writes it
+(`fzt_browser.wasm`). The page's JavaScript, CSS and fonts are its part's
+`release/assets/rust-wasm32-unknown-unknown/` files, published beside it, and a root
+`package.json` naming a package publishes them as the npm package like any release's
+([npm packages](#npm-packages-on-forgejo)). Nothing else ships: a Rust module needs no `wasm_exec.js`, and
+the page's loader instantiates it itself. Its tests are the crate's host tests, which the rust
+suite runs as for any crate (a `cdylib` beside an `rlib` lets them call it).
 
 A release publishes what its build leaves at the top of `dist/` under its own names (CMake
 installs there, `release/assets/<part>/` adds files beside them), a Rust binary under its
