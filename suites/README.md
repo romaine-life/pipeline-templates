@@ -287,6 +287,27 @@ RUN --mount=type=secret,id=go-private-git,target=/root/.gitconfig go mod downloa
 Built by hand without them, the arguments are empty and the modules come through the proxy, as
 before.
 
+### A private repository in an image
+
+A patched upstream is a fork repo on Forgejo whose pinned commit the image builds (kb
+`patch-upstream-project`), and that repository is private. Whenever the job has its
+`ci-repo-read` token, `image.mjs` passes the BuildKit secret `forgejo-git`, whatever the build
+context holds: a git config file that signs in to every repository on Forgejo with that token
+(read:repository, for any nelsong6/* or romaine-life/* job), never an argument or in a layer.
+The Dockerfile installs git and mounts the secret for the one step that fetches the commit:
+
+```dockerfile
+ARG UPSTREAM_VERSION=v1.2.3
+ARG SOURCE_COMMIT=0123456789abcdef0123456789abcdef01234567
+RUN --mount=type=secret,id=forgejo-git,target=/root/.gitconfig \
+      git init -q . && \
+      git fetch -q --no-tags https://forgejo.romaine.life/nelsong6/<upstream>-source.git \
+        "+refs/heads/ours/$UPSTREAM_VERSION:refs/remotes/source/ours" && \
+      git checkout -q "$SOURCE_COMMIT"
+```
+
+Built by hand without it, the fetch is refused: give it `--secret id=forgejo-git,src=<file>`.
+
 ## A cluster service's smoke test
 
 A cluster service with scripts in `ci/smoke/` (each file directly there, executable, run in

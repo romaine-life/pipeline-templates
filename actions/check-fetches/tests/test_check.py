@@ -195,6 +195,13 @@ c = "1"
         self.assertEqual(out["Dockerfile"], [])
         self.assertEqual(code, 0)
 
+    def test_skips_go_testdata_fixtures(self):
+        fixtures = {"act/runner/testdata/x/action.yml": "runs:\n  using: docker\n  image: docker://alpine\n",
+                    "internal/app/testdata/Dockerfile": "FROM alpine\n"}
+        out, code = self.run_on(fixtures)
+        self.assertEqual(out, {})
+        self.assertEqual(code, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

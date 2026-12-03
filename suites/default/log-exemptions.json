@@ -17,6 +17,9 @@
     {"repo": "nelsong6/openbao", "reason": "Deploys OpenBao, whose program and logs are upstream's."},
     {"repo": "nelsong6/ntfy", "reason": "Deploys ntfy, whose program and logs are upstream's."},
     {"repo": "nelsong6/torrent", "reason": "Deploys qBittorrent and its VPN, whose programs and logs are upstream's."},
-    {"repo": "nelsong6/artifact-keeper", "reason": "Deploys Artifact Keeper, whose program and logs are upstream's."}
+    {"repo": "nelsong6/artifact-keeper", "reason": "Deploys Artifact Keeper, whose program and logs are upstream's."},
+    {"repo": "nelsong6/gluetun-source", "reason": "A fork of gluetun (kb patch-upstream-project): its logging is upstream's, and our commits log through it."},
+    {"repo": "nelsong6/forgejo-source", "reason": "A fork of Forgejo (kb patch-upstream-project): its logging is upstream's."},
+    {"repo": "nelsong6/forgejo-runner-source", "reason": "A fork of forgejo/runner (kb patch-upstream-project): its logrus logging is upstream's."}
   ]
 }

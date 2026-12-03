@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {pathToFileURL} from 'node:url';
 import crypto from 'node:crypto';
-import {goPrivate, gitConfigFile} from '../go/environment.mjs';
+import {goPrivate, gitConfigFile, forgejoSignIn} from '../go/environment.mjs';
 
 // Each image a section builds: its own, then each other one (layout.mjs, images), checked or
 // published in turn. A publish leaves their pins in .ci-image-pin, one line each, its own first.
@@ -155,6 +155,13 @@ export function buildImage(section, image) {
   if (go) {
     args.push(...Object.entries(go.env).flatMap(([key, value]) => ['--build-arg', `${key}=${value}`]), '--secret', 'id=go-private-git,env=GO_PRIVATE_GIT');
     goEnv.GO_PRIVATE_GIT = gitConfigFile(go.git);
+  }
+  // The same sign-in for any Forgejo repository the job may read, as the secret file forgejo-git,
+  // which a Dockerfile mounts for the one step that fetches a private repository's commit: a
+  // patched upstream's fork repo, whose pinned commit the image builds (kb patch-upstream-project).
+  if (process.env.PRIVATE_GO_TOKEN) {
+    args.push('--secret', 'id=forgejo-git,env=FORGEJO_GIT');
+    goEnv.FORGEJO_GIT = gitConfigFile(forgejoSignIn(process.env.PRIVATE_GO_TOKEN));
   }
   run('docker', ['build', '--network', 'host', ...args, '-f', path.posix.join(context, 'Dockerfile'), '-t', image, context], {env: {...process.env, ...goEnv, DOCKER_BUILDKIT: '1'}});
 }

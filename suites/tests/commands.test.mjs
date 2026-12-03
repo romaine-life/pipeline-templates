@@ -182,6 +182,20 @@ test("an image that requires our Go modules gets them from Forgejo, signed in th
   assert.equal(plain.args.some(arg=>arg.startsWith('GOPRIVATE=') || arg.startsWith('id=go-private-git')),false);
   assert.equal(plain.goPrivateGit,undefined);
 });
+test("an image build may fetch a private Forgejo repository through the forgejo-git secret, with no go.mod, never an argument", () => {
+  const cfg = {suites:['cluster-service']}, tracked = {PROBE_TRACKED:'k8s/deployment.yaml'};
+  const {result,trace} = probe('cluster-service/image.mjs',['check'],{...tracked,VERSION:'',PRIVATE_GO_TOKEN:'t0k',GITHUB_SERVER_URL:'https://forgejo.romaine.life/'},cfg);
+  assert.equal(result.status,0,result.stderr);
+  const build = trace.find(t=>t.command==='docker' && t.args[0]==='build');
+  assert.ok(build.args.includes('id=forgejo-git,env=FORGEJO_GIT'));
+  const header = Buffer.from('x-access-token:t0k').toString('base64');
+  assert.equal(build.args.some(arg=>arg.includes('t0k') || arg.includes(header)),false,'the token is no build argument');
+  assert.equal(build.forgejoGit,`[http "https://forgejo.romaine.life/"]\n\textraheader = "Authorization: Basic ${header}"\n`);
+  // Without the job's token (built by hand, pull-request check) there is no secret to pass.
+  const bare = probe('cluster-service/image.mjs',['check'],{...tracked,VERSION:'',PRIVATE_GO_TOKEN:''},cfg).trace.find(t=>t.command==='docker' && t.args[0]==='build');
+  assert.equal(bare.args.includes('id=forgejo-git,env=FORGEJO_GIT'),false);
+  assert.equal(bare.forgejoGit,undefined);
+});
 test('image checks smoke once, publication skips smoke and queues the pin without polling', () => {
   const cfg = {suites:['cluster-service']}, tracked = {PROBE_TRACKED:'k8s/deployment.yaml'};
   let check = probe('cluster-service/image.mjs',['check'],{...tracked,VERSION:''},cfg);

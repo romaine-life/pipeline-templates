@@ -28,7 +28,9 @@ A line that must reach the internet (a deploy to Azure, say) carries a `# intern
 comment, which this accepts; in a Dockerfile, where a comment can't share a line with an
 instruction, it goes on the line above. A Dockerfile or Cargo.toml home CI never builds (one
 a fork carries from upstream, a local tool) says so in a `# check-fetches: not built by home
-CI` line, and is skipped, with the Cargo.lock beside it.
+CI` line, and is skipped, with the Cargo.lock beside it. Files under a Go `testdata/` folder
+(an upstream fork's test fixtures, an action.yml or Dockerfile its tests read as data) are
+never run or built as what they look like, and are skipped too.
 Standard library only, no network.
 """
 
@@ -89,7 +91,7 @@ def files(root):
     forgejo = root / ".forgejo" / "workflows"
     dirs = [forgejo]
     found = [p for d in dirs if d.is_dir() for p in sorted(d.iterdir()) if p.suffix in (".yml", ".yaml")]
-    skip = {".git", "node_modules", ".claude", "_ci"}
+    skip = {".git", "node_modules", ".claude", "_ci", "testdata"}
     for name in ("action.yml", "action.yaml", "Cargo.toml", "Cargo.lock"):
         found += sorted(p for p in root.rglob(name) if not skip & set(p.parts))
     found += sorted(

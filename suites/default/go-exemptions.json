@@ -1,6 +1,9 @@
 {
   "about": "Go repositories that build their Go with their own workflows instead of the go suite (rules.mjs, goViolations; README Rule 7). Every entry says why.",
   "exemptions": [
-    {"repo": "romaine-life/agent-tools", "reason": "Its GitHub copy takes the work machines' pull requests, which forgejo-sync carries to Forgejo (HOMECFG-263), and the suites run only on Forgejo: its own ci.yml tests and vets its Go on both."}
+    {"repo": "romaine-life/agent-tools", "reason": "Its GitHub copy takes the work machines' pull requests, which forgejo-sync carries to Forgejo (HOMECFG-263), and the suites run only on Forgejo: its own ci.yml tests and vets its Go on both."},
+    {"repo": "nelsong6/gluetun-source", "reason": "Upstream gluetun's source with our commits (kb patch-upstream-project): the go suite would lint and test upstream's whole tree; its own ci.yml vets and tests the packages our ours/<tag> commits change, and nelsong6/torrent builds it from a pinned commit (TORRENT-13)."},
+    {"repo": "nelsong6/forgejo-source", "reason": "Upstream Forgejo's source with our commits (kb patch-upstream-project): the go suite would lint and test upstream's whole tree; its own ci.yml tests the packages our ours/<tag> commits change, and nelsong6/forgejo builds it from a pinned commit."},
+    {"repo": "nelsong6/forgejo-runner-source", "reason": "Upstream forgejo/runner's source with our commits (kb patch-upstream-project): built and tested by nelsong6/forgejo-runner from a pinned commit and by the fork's own ci.yml, not the go suite (FRUN-3)."}
   ]
 }

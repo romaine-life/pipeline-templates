@@ -21,6 +21,12 @@ export function goPrivate(goMod, token, server = process.env.GITHUB_SERVER_URL |
   const privateModules = prefixes.map(prefix => `${prefix}*`).join(',');
   return {env: {GOPRIVATE: privateModules, GONOSUMDB: privateModules}, git};
 }
+// The git setting that signs in to every repository on Forgejo with a token: the job's
+// read:repository one (ci-repo-read), for an image build's fetch of a private repository
+// (cluster-service/image.mjs, forgejo-git).
+export function forgejoSignIn(token, server = process.env.GITHUB_SERVER_URL || 'https://forgejo.romaine.life') {
+  return [[`http.${server.replace(/\/$/, '')}/.extraheader`, `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`]];
+}
 // The same settings as a git config file, which a Docker build mounts as a secret
 // (cluster-service/image.mjs).
 export function gitConfigFile(git) {
