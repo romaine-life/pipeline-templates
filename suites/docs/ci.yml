@@ -48,8 +48,14 @@ jobs:
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
         DISPATCH_TOKEN: ${{ steps.forgejo-write.outputs.token }}
       if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    # A push that releases nothing says so: release's own condition, negated
+    # (suites/delivered.mjs, SO-4).
+    - run: node _ci/suites/delivered.mjs none
+      id: delivered
+      if: github.event_name != 'pull_request' && (steps.scope.outputs.source-release != 'true' || steps.release.outputs.build != 'true')
     if: (github.event_name == 'pull_request' || (github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) && !github.event.plan
     outputs:
+      delivered: ${{ steps.delivered.outputs.delivered }}
       fingerprints: ${{ steps.scope.outputs.fingerprints }}
       suite-sha: ${{ steps.scope.outputs.suite-sha }}
       reuse: ${{ steps.scope.outputs.reuse }}
@@ -128,6 +134,13 @@ jobs:
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
         VERSION: ${{ steps.version.outputs.version }}
         DISPATCH_TOKEN: ${{ steps.forgejo-write-2.outputs.token }}
+    # What this run delivered, once the release is public (suites/delivered.mjs, SO-4).
+    - run: node _ci/suites/delivered.mjs published
+      id: delivered
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
+    outputs:
+      delivered: ${{ steps.delivered.outputs.delivered }}
     needs: scope
     if: (github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && needs.scope.outputs.source-release
       == 'true' && needs.scope.outputs.build == 'true'

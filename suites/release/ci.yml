@@ -90,7 +90,14 @@ jobs:
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
       id: release
       if: github.event_name != 'pull_request' && !inputs.release-tag
+    # A push that releases nothing says so: module's and reserve's conditions, negated. A
+    # callback run decides nothing here; its finalize says what it delivered
+    # (suites/delivered.mjs, SO-4).
+    - run: node _ci/suites/delivered.mjs none
+      id: delivered
+      if: github.event_name != 'pull_request' && !inputs.release-tag && steps.release.outputs.build != 'true'
     outputs:
+      delivered: ${{ steps.delivered.outputs.delivered }}
       fingerprints: ${{ steps.scope.outputs.fingerprints }}
       suite-sha: ${{ steps.scope.outputs.suite-sha }}
       reuse: ${{ steps.scope.outputs.reuse }}
@@ -179,6 +186,13 @@ jobs:
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
         VERSION: ${{ steps.version.outputs.version }}
         PIN_TOKEN: ${{ steps.forgejo-write-2.outputs.token }}
+    # What this run delivered, once the module's release is public (suites/delivered.mjs, SO-4).
+    - run: node _ci/suites/delivered.mjs published
+      id: delivered
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
+    outputs:
+      delivered: ${{ steps.delivered.outputs.delivered }}
     enable-openid-connect: true
   reserve:
     enable-openid-connect: true
@@ -245,6 +259,12 @@ jobs:
         VERSION: ${{ steps.version.outputs.version }}
         DISPATCH_TOKEN: ${{ steps.forgejo-write-2.outputs.token }}
         PRIOR_EXTERNAL: ${{ steps.prior.outputs.prior-external }}
+    # A rerun that finds its tag already published, with builds of its own, skips build,
+    # finalize and publish, so it delivers nothing and says so: their conditions, negated
+    # (suites/delivered.mjs, SO-4). With no builds of its own, finalize and publish run again.
+    - run: node _ci/suites/delivered.mjs none
+      id: delivered
+      if: steps.draft.outputs.published == 'true' && needs.scope.outputs.has-local != 'false'
     # A failed run leaves no release coming: the release status reserve set pending is failed,
     # or it reads as building for good (release/protocol.mjs abandon, PIPT-79). build and
     # finalize end the same way.
@@ -253,6 +273,7 @@ jobs:
       env:
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
     outputs:
+      delivered: ${{ steps.delivered.outputs.delivered }}
       tag: ${{ steps.version.outputs.tag }}
       published: ${{ steps.draft.outputs.published }}
       prior-run: ${{ steps.prior.outputs.prior-run }}
@@ -437,11 +458,19 @@ jobs:
       if: steps.complete.outputs.ready == 'true' && !inputs.release-tag && contains(github.event.head_commit.message, 'Anvil-Prebuilt:')
       env:
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    # A run that ends at the draft, awaiting an external part's callback run or its landing's
+    # batch, says so; one that goes on to publish leaves it to publish (suites/delivered.mjs, SO-4).
+    - run: node _ci/suites/delivered.mjs drafted
+      id: delivered
+      if: steps.complete.outputs.ready != 'true' || steps.batch.outputs.batch == 'true'
+      env:
+        VERSION: ${{ steps.complete.outputs.tag }}
     - run: node _ci/suites/release/protocol.mjs abandon
       if: failure()
       env:
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
     outputs:
+      delivered: ${{ steps.delivered.outputs.delivered }}
       ready: ${{ steps.complete.outputs.ready }}
       app: ${{ steps.complete.outputs.app }}
       tag: ${{ steps.complete.outputs.tag }}
@@ -527,6 +556,13 @@ jobs:
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
         VERSION: ${{ needs.finalize.outputs.tag }}
         DISPATCH_TOKEN: ${{ steps.forgejo-write.outputs.token }}
+    # What this run delivered, once the release is public (suites/delivered.mjs, SO-4).
+    - run: node _ci/suites/delivered.mjs published
+      id: delivered
+      env:
+        VERSION: ${{ needs.finalize.outputs.tag }}
+    outputs:
+      delivered: ${{ steps.delivered.outputs.delivered }}
   check-build:
     enable-openid-connect: true
     name: check-build (${{ matrix.toolchain }}, ${{ matrix.target || matrix.runner }})

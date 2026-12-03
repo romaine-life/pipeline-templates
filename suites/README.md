@@ -567,6 +567,62 @@ each release in turn with the same `since`. The log ends with each release's out
 fails if any release or PC did. A `prune` job after it prunes each repository again, as the
 suite's `deliver-prune` does.
 
+## What a push run delivered (SO-4)
+
+A run of a suite on a push (or dispatch) of the default branch says what it delivered: the job
+that did the work, or the job that decided there was none, sets its job output `delivered`
+(`suites/delivered.mjs`), and strip-owner decides a merge's delivery from that and each job's
+result, never from which jobs ran or were skipped (SO-4, PIPT-94). The values:
+
+- `applied`: a tofu apply ran to completion for this commit, with changes or none.
+- `published <tag>`: this run published something at `<tag>`: a release made public, an image
+  pushed, a site deployed.
+- `drafted <tag>`: this run made release `<tag>` as a draft that another run publishes: a
+  landing's batch (`deliver.yml`), or an external part's callback run.
+- `none`: this run decided it has nothing to deliver for this commit, said by the job that
+  decided it: the suite's `scope`, or the release's `reserve` on a rerun.
+
+Every push run of these suites that succeeds reports exactly one of them, so a run that reports
+none at all is a workflow that never delivers (a check, `release/dependencies.yml`), never a
+skipped delivery. The deciding step's condition is the negation of the delivering jobs'
+conditions, and `suites/tests/delivered.test.mjs` evaluates both over every combination of the
+scope's outputs. A pull request's run reports nothing.
+
+It is the job's last step, run only once every step before it succeeded, and a job that fails
+reports no outputs at all: the runner (forgejo-runner v13.2.1, `internal/pkg/report`) sends a
+job's outputs only when its result is success. A successful job whose `delivered` step was
+skipped (a scope that hands the run on, a `finalize` that leaves publishing to `publish`)
+reports it empty: that job decided or delivered nothing.
+
+| Suite | How the push run ends | Job that sets `delivered` | Value |
+|---|---|---|---|
+| `tofu` | The apply ran, changing something or nothing | `apply` | `applied` |
+| `tofu` | The push changed nothing the plan reads, so `apply` is skipped | `scope` | `none` |
+| `docs` | The source release is published | `release` | `published <tag>` |
+| `docs` | Nothing the release reads changed, or the repository has no `release-source` | `scope` | `none` |
+| `cluster-service` | The image is pushed (built, or its PR's build), its release published and its pin PR proposed | `publish` | `published <tag>` |
+| `cluster-service`, `web-app` | A rerun on the published release's own commit takes its image and proposes the pin again | `publish` | `published <tag>`, the same tag |
+| `cluster-service` | Nothing the image reads changed, or the service has no `cluster-image` (it pins upstream's) | `scope` | `none` |
+| `cluster-service`, `web-app` | The image joins a release (`joined-image`): the release suite's run delivers it | `scope` | `none` |
+| `web-app` | The image is pushed, its release published and its pin PR proposed | `publish` | `published <tag>` |
+| `web-app` | The static site is deployed and its release published | `publish-static` | `published <tag>` |
+| `web-app` | Nothing the image or site reads changed, or the app has neither | `scope` | `none` |
+| `release` | Nothing the release reads changed since the latest release | `scope` | `none` |
+| `release` | A module (`release-module`) is published with its source, and a joined cluster image with it | `module` | `published <tag>` |
+| `release` | The release is built (or its PR's, prebuild's or external part's files taken), finalized and published | `publish` | `published <tag>` |
+| `release` | Beside it, a joined image's pin is proposed, the app is installed on the PCs, old releases pruned | `deploy-image`, `deliver`, `deliver-prune` set nothing; their failure is the run's | |
+| `release` | A landing's bump ends at its complete draft (`batch`, [above](#a-landings-apps-delivered-together-mq-11)): `publish` and `deliver` are skipped | `finalize` | `drafted <tag>` |
+| `release` | An external part is dispatched and the draft awaits its callback | `finalize` | `drafted <tag>` |
+| `release` | The callback run (a dispatch with `release-tag`; its `scope` decides nothing) completes the last part and publishes | `publish` | `published <tag>` |
+| `release` | The callback run completes a part with others still missing | `finalize` | `drafted <tag>` |
+| `release` | The callback reports a failed part: `finalize` fails | none | the failure |
+| `release` | A rerun finds the tag already published, with builds of its own: `build`, `finalize` and `publish` are skipped | `reserve` | `none` |
+| `release` | A rerun finds the tag already published, with no builds of its own: `finalize` and `publish` run again | `publish` | `published <tag>` |
+| `release` (`dependencies.yml`) | A push changing `release/dependencies.json` proposes a take-up PR; the workflow never delivers | none | nothing reported |
+
+pipeline-templates' own `deliver.yml`, which publishes a landing's drafts, runs in this
+repository for several repositories' tags and is no push suite: it sets no `delivered`.
+
 ## npm packages on Forgejo
 
 A repository whose root `package.json` names a package in its owner's scope
