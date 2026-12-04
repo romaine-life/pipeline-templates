@@ -8,6 +8,7 @@ import {pathToFileURL} from 'node:url';
 import YAML from 'yaml';
 import {suites} from '../lib.mjs';
 import {testJobs} from '../inputs.mjs';
+import {resolve} from '../topics.mjs';
 import {compareGo, fetches, libraries, marker, owner, parseGroup, parseList, planGroup, prepare, renderWork, resultLine, results, selectPackages, testReport, vetFailures, workspaceDir, workspaceModules} from '../go/group.mjs';
 
 const sha = n => String(n).repeat(40).slice(0, 40);
@@ -25,7 +26,7 @@ const parsed = value => parseGroup(JSON.stringify(value));
 test('a group is read whole: its version, repositories, commits, modules and folders', () => {
   assert.deepEqual(parsed(group()), group());
   const bad = [
-    [{version: 3}, /version 3: this job reads versions 1 and 2/],
+    [{version: 4}, /version 4: this job reads versions 1, 2 and 3/],
     // Version 1's libraries are all the tested repository's: they name no repository or commit.
     [{libraries: [{repo: 'romaine-life/logline', sha: sha(1), module: 'forgejo.romaine.life/romaine-life/logline', dir: ''}]}, /libraries\[0\]: unknown field repo, sha/],
     [{sha: 'abc'}, /isn't a full commit id/],
@@ -370,4 +371,25 @@ test('the group workflow is a dispatch with pr and group, planned once and teste
   assert.equal(linux.find(step => step.run === 'node _ci/suites/go/group.mjs services').if, "needs.plan.outputs.services == 'true'");
   assert.deepEqual(linux.at(-1), {name: 'Remove job services', if: 'always()', run: 'node _ci/suites/services.mjs stop'});
   assert.equal(workflow.jobs['test-windows'].steps.some(step => /services/.test(step.run || '')), false);
+});
+
+// go-cargo: Go code whose tests run cargo (merge-queue's Cargo bumps) is tested with the pinned
+// Rust toolchain, in its own pull request's test jobs and in a group test that holds it; a group
+// without such a member sets none up.
+test('a go-cargo member gets the Rust toolchain in its test jobs, and in a group test that holds it', () => {
+  assert.deepEqual(resolve({suites: ['go']}, ['go-cargo']), {suites: ['go'], go: {cargo: true}, topics: ['go-cargo']});
+  const member = (repo, topics) => ({repo, sha: 'b'.repeat(40), topics, modules: [{path: `x/${repo}`, dir: ''}]});
+  const plan = planGroup({version: 2, repo: 'o/lib', sha: 'a'.repeat(40), libraries: [], members: [member('o/carged', ['ci-go', 'go-cargo']), member('o/plain', ['ci-go', 'go-test-windows'])]});
+  assert.deepEqual(plan.members.map(m => [m.repo, m.cargo]), [['o/carged', true], ['o/plain', false]]);
+  assert.equal(plan.linux.cargo, true);assert.equal(plan.windows.cargo, false);
+  const steps = (file, job) => YAML.parse(fs.readFileSync(path.join(suites, file), 'utf8')).jobs[job].steps;
+  const rust = (file, job) => steps(file, job).find(step => step.uses === './_ci/actions/rust-toolchain');
+  for (const job of ['check-test-linux', 'check-test-windows', 'check-services']) {
+    assert.match(rust('go/ci.yml', job)?.if || '', /outputs\.cargo == 'true'/, `go/ci.yml ${job}`);
+    assert.ok(rust('go/ci.yml', 'scope') === undefined);
+  }
+  assert.equal(rust('go/group.yml', 'test-linux')?.if, "needs.plan.outputs.cargo-linux == 'true'");
+  assert.equal(rust('go/group.yml', 'test-windows')?.if, "needs.plan.outputs.cargo-windows == 'true'");
+  const scope = YAML.parse(fs.readFileSync(path.join(suites, 'go/ci.yml'), 'utf8')).jobs.scope.outputs;
+  assert.equal(scope.cargo, '${{ steps.scope.outputs.cargo }}');
 });

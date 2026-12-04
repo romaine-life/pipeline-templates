@@ -171,8 +171,39 @@ export function rustTargets(targets, text) {
   });
 }
 
+// Whether a Rust build runs Go: the root Cargo.toml's [package.metadata.pipeline-templates]
+// (or [workspace.metadata...]) `go = true`. ordos's build.rs builds its Go roles as one
+// `-buildmode=c-archive` and links it into ordos.exe (ATT-55), so its Rust jobs install the Go its
+// root go.mod names, as a Go job does, and cgo's C compiler is the runner's gcc. A repository with
+// Go beside its Rust (logline) builds them apart and says nothing.
+// Each flag is set when the package's table or the workspace's sets it, read flag by flag, as
+// merge-queue reads go (cargo.go workspaceBuildsGo): a workspace table never hides a package's.
+const rustFlag = (text, key) => {
+  const manifest = text ? TOML.parse(text) : {};
+  const values = [manifest.package?.metadata, manifest.workspace?.metadata].map(metadata => metadata?.['pipeline-templates']?.[key]);
+  if (values.some(value => value !== undefined && typeof value !== 'boolean')) throw new Error(`Cargo.toml's pipeline-templates ${key} is true or false`);
+  return values.includes(true);
+};
+export function rustBuildsGo(text, read = readFile) {
+  if (!rustFlag(text, 'go')) return false;
+  if (!read('go.mod')) throw new Error("Cargo.toml says its build runs Go, and Go's version is its root go.mod's: there is no go.mod at the root");
+  return true;
+}
+// Whether a Rust release publishes each Windows program's and DLL's PDB beside it: the same
+// table's `pdb = true`. ordos.exe ships with ordos.pdb, which Windows' crash reports are read
+// with, as at-tmux's tmux.exe shipped with tmux.pdb (ordos.md 1.2). The release profile has to
+// make one: MSVC writes none under `strip = "symbols"`.
+export const rustPublishesPdb = text => rustFlag(text, 'pdb');
+// Whether a Rust build makes files with programs beyond cargo: the same table's `make = true`.
+// ordos's build.rs runs the makes its components declare (music-core's model through uv and
+// pwsh; browser-test's Linux file through cargo-zigbuild), so the jobs that build it set up uv
+// and put zig and cargo-zigbuild on PATH (rust/environment.mjs makeTools), on Windows as on Linux.
+export const rustMakes = text => rustFlag(text, 'make');
+
 export function layout(cfg, repo, {files, read = readFile} = {}) {
   if (cfg.release?.rustTargets) cfg.release.rustTargets = rustTargets(cfg.release.rustTargets, read('Cargo.toml'));
+  if ((cfg.suites?.includes('rust') || cfg.release?.toolchains?.includes('rust')) && rustBuildsGo(read('Cargo.toml'), read)) cfg.rust = {...cfg.rust, go: true};
+  if ((cfg.suites?.includes('rust') || cfg.release?.toolchains?.includes('rust')) && rustMakes(read('Cargo.toml'))) cfg.rust = {...cfg.rust, make: true};
   if (cfg.suites?.includes('release')) {
     const text = read(downloadsFile);
     if (text) cfg.release = {...cfg.release, dependencies: downloads(text, cfg.release?.toolchains, repo)};

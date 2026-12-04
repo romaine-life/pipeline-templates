@@ -62,8 +62,18 @@ export const tools = {
   },
   // A Rust build for a Linux target at a glibc floor, or for another architecture: zig is the
   // C toolchain and linker cargo-zigbuild drives. Zig ships on PyPI as a wheel holding it whole.
-  zig: ['0.17.0', 'https://artifacts.home.romaine.life/pypi/pypi/simple/ziglang/ziglang-0.17.0.post0-py3-none-manylinux_2_12_x86_64.manylinux2010_x86_64.musllinux_1_1_x86_64.whl', 'c9528d6a2cdf56a701bb8cafbc9967f59d88ecc8bb42b87ec2f9693418f69ce3', 'package/ziglang/zig', true],
-  cargoZigbuild: ['0.24.0', `${mirror}/github/rust-cross/cargo-zigbuild/releases/download/v0.24.0/cargo-zigbuild-x86_64-unknown-linux-musl.tar.xz`, '52be2cb85ad3875682564a29bac1832b2ab3db68b1c504765c92d5249cc9b96f', 'cargo-zigbuild-x86_64-unknown-linux-musl/cargo-zigbuild'],
+  // On Windows a Rust build that makes a Linux file (ordos's browser-test-linux-amd64, a
+  // Cargo.toml `make`) runs them too: both from PyPI's wheels through Artifact Keeper (PyPI's
+  // SHA-256 for each; the Linux pins are the same files PyPI lists), and cargo-zigbuild's
+  // wheel holds its program under its .data/scripts folder.
+  zig: {
+    linux:['0.17.0', 'https://artifacts.home.romaine.life/pypi/pypi/simple/ziglang/ziglang-0.17.0.post0-py3-none-manylinux_2_12_x86_64.manylinux2010_x86_64.musllinux_1_1_x86_64.whl', 'c9528d6a2cdf56a701bb8cafbc9967f59d88ecc8bb42b87ec2f9693418f69ce3', 'package/ziglang/zig', true],
+    win32:['0.17.0', 'https://artifacts.home.romaine.life/pypi/pypi/simple/ziglang/ziglang-0.17.0.post0-py3-none-win_amd64.whl', 'bb0eeecea548d8653a96ce4165a462962687e4f0dcea81cba8345ae97b635ee3', 'package/ziglang/zig.exe', true]
+  },
+  cargoZigbuild: {
+    linux:['0.24.0', `${mirror}/github/rust-cross/cargo-zigbuild/releases/download/v0.24.0/cargo-zigbuild-x86_64-unknown-linux-musl.tar.xz`, '52be2cb85ad3875682564a29bac1832b2ab3db68b1c504765c92d5249cc9b96f', 'cargo-zigbuild-x86_64-unknown-linux-musl/cargo-zigbuild'],
+    win32:['0.24.0', 'https://artifacts.home.romaine.life/pypi/pypi/simple/cargo-zigbuild/cargo_zigbuild-0.24.0-py3-none-win_amd64.whl', '59b64614fdac7a85337560f85a90dd5fb6278c9a7c3522c875c738e2d507cd10', 'package/cargo_zigbuild-0.24.0.data/scripts/cargo-zigbuild.exe', true]
+  },
   // A 7z release dependency on Linux (mGBA's development build): GNU tar reads no 7z, Windows' does. 7zr is 7-Zip's standalone 7z-only program.
   sevenZip: ['23.01+dfsg-11', 'https://artifacts.home.romaine.life/debian/ubuntu/pool/universe/7/7zip/7zip_23.01+dfsg-11_amd64.deb', '0f79450d81e64326a862a8645ae1613890e486115101e51e41ca07d929388d87', 'usr/lib/7zip/7zr'],
   osslsigncode: ['2.8-2', 'https://artifacts.home.romaine.life/debian/ubuntu/pool/universe/o/osslsigncode/osslsigncode_2.8-2_amd64.deb', '1aee7be603102633e80b4c67cd939bba2e16a62813e4a3035696727783f632b0', 'usr/bin/osslsigncode'],

@@ -14,6 +14,7 @@ env:
   CARGO_BUILD_JOBS: '4'
 jobs:
   scope:
+    enable-openid-connect: true
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
@@ -29,11 +30,22 @@ jobs:
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
+    # Only a repository that takes part in sets (anvil-sets) reads its pull request's companions,
+    # with a read token made for it (inputs.mjs inSets).
+    - run: node _ci/suites/inputs.mjs sets
+      id: sets
+    - id: forgejo-read
+      if: steps.sets.outputs.in == 'true'
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
     - run: node _ci/suites/inputs.mjs rust
       id: scope
       env:
         BASE: ${{ github.event.pull_request.base.sha }}
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        READ_TOKEN: ${{ steps.sets.outputs.in == 'true' && steps.forgejo-read.outputs.token || '' }}
+        PR: ${{ github.event.pull_request.number }}
     if: github.event_name == 'pull_request' && !github.event.plan
     outputs:
       fingerprints: ${{ steps.scope.outputs.fingerprints }}
@@ -55,6 +67,8 @@ jobs:
       manticore: ${{ steps.scope.outputs.manticore }}
       greenmail: ${{ steps.scope.outputs.greenmail }}
       has-services: ${{ steps.scope.outputs.has-services }}
+      companions: ${{ steps.scope.outputs.companions }}
+      go: ${{ steps.scope.outputs.go }}
       test-linux: ${{ steps.scope.outputs.test-linux }}
       test-windows: ${{ steps.scope.outputs.test-windows }}
       typos: ${{ steps.scope.outputs.typos }}
@@ -105,6 +119,9 @@ jobs:
         toolchain: project
         components: clippy, rustfmt
     - uses: ./_ci/actions/setup-uv
+    # A build that runs Go (ordos's Go roles, layout.mjs rustBuildsGo) gets the Go its go.mod names.
+    - uses: ./_ci/actions/setup-go
+      if: github.event.plan.outputs.go == 'true' || needs.scope.outputs.go == 'true'
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token
       with:
@@ -112,6 +129,7 @@ jobs:
     - run: node _ci/suites/rust/test.mjs
       env:
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+        COMPANIONS: ${{ github.event.plan.outputs.companions || needs.scope.outputs.companions }}
     needs: scope
     if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.test-linux == 'true' || needs.scope.outputs.test-linux == 'true')
   check-test-windows:
@@ -136,6 +154,9 @@ jobs:
         toolchain: project
         components: clippy, rustfmt
     - uses: ./_ci/actions/setup-uv
+    # A build that runs Go (ordos's Go roles, layout.mjs rustBuildsGo) gets the Go its go.mod names.
+    - uses: ./_ci/actions/setup-go
+      if: github.event.plan.outputs.go == 'true' || needs.scope.outputs.go == 'true'
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token
       with:
@@ -143,6 +164,7 @@ jobs:
     - run: node _ci/suites/rust/test.mjs
       env:
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+        COMPANIONS: ${{ github.event.plan.outputs.companions || needs.scope.outputs.companions }}
     needs: scope
     if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.test-windows == 'true' || needs.scope.outputs.test-windows == 'true')
     defaults:
@@ -172,6 +194,9 @@ jobs:
         toolchain: project
         components: clippy, rustfmt
     - uses: ./_ci/actions/setup-uv
+    # A build that runs Go (ordos's Go roles, layout.mjs rustBuildsGo) gets the Go its go.mod names.
+    - uses: ./_ci/actions/setup-go
+      if: github.event.plan.outputs.go == 'true' || needs.scope.outputs.go == 'true'
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token
       with:
@@ -179,6 +204,7 @@ jobs:
     - run: node _ci/suites/rust/test.mjs
       env:
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+        COMPANIONS: ${{ github.event.plan.outputs.companions || needs.scope.outputs.companions }}
     - name: Remove job services
       if: always()
       run: node _ci/suites/services.mjs stop

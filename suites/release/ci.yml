@@ -310,7 +310,7 @@ jobs:
         token: ${{ github.token }}
     - uses: ./_ci/actions/home-cache
     - uses: ./_ci/actions/setup-go
-      if: matrix.toolchain == 'go'
+      if: matrix.toolchain == 'go' || matrix.go
     - uses: ./_ci/actions/rust-toolchain
       with:
         toolchain: project
@@ -325,7 +325,7 @@ jobs:
         dotnet-version: ${{ needs.scope.outputs.dotnet }}
       if: matrix.toolchain == 'dotnet'
     - uses: ./_ci/actions/setup-uv
-      if: matrix.toolchain == 'python'
+      if: matrix.toolchain == 'python' || matrix.make
     - uses: ./_ci/actions/setup-python
       with:
         python-version: ${{ needs.scope.outputs.python }}
@@ -591,7 +591,7 @@ jobs:
         token: ${{ github.token }}
     - uses: ./_ci/actions/home-cache
     - uses: ./_ci/actions/setup-go
-      if: matrix.toolchain == 'go'
+      if: matrix.toolchain == 'go' || matrix.go
     - uses: ./_ci/actions/rust-toolchain
       with:
         toolchain: project
@@ -606,7 +606,7 @@ jobs:
         dotnet-version: ${{ github.event.plan.outputs.dotnet || needs.scope.outputs.dotnet }}
       if: matrix.toolchain == 'dotnet'
     - uses: ./_ci/actions/setup-uv
-      if: matrix.toolchain == 'python'
+      if: matrix.toolchain == 'python' || matrix.make
     - uses: ./_ci/actions/setup-python
       with:
         python-version: ${{ github.event.plan.outputs.python || needs.scope.outputs.python }}

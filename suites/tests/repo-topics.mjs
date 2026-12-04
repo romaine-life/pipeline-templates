@@ -31,6 +31,7 @@ export function entryFor(settings) {
   }
   const race = take('go', 'race');
   if (race?.length) { if (JSON.stringify(race) !== '["./..."]') throw new Error('go-race tests every package'); topics.push('go-race'); }
+  flag('go', 'cargo', 'go-cargo');
   for (const lint of take('rust', 'lints') || []) topics.push(`rust-${lint}`);
   flag('powershell', 'windowsPowerShell', 'windows-powershell');
   flag('docs', 'release', 'release-source');

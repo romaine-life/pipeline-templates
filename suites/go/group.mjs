@@ -67,25 +67,42 @@ function folder(value, where) {
 //
 // Members, in both: {"repo","sha","topics","modules":[{"path","dir"}]}, one entry per repository;
 // a member in repo is at sha, and a member in a library's repository at that library's commit.
-export const versions = [1, 2];
+//
+// Version 3 is version 2 with each library and member entry's kind, `go` or `cargo` (ATT-55): a
+// Go entry is as in version 2; a Cargo entry's module (a library's) or path (a member's) is its
+// node, `<host>/<owner>/<repo>#<package>`, and its dir the crate's folder, and a member's Cargo
+// entry also names root, the folder of the Cargo workspace that holds it, where cargo runs
+// (rust/group.mjs). The Go jobs read the Go entries alone.
+export const versions = [1, 2, 3];
+export const kinds = ['go', 'cargo'];
+// An entry's kind: version 1's and 2's are all Go.
+export const kindOf = entry => entry.kind ?? 'go';
+// A Cargo node: the repository's host and path, then the package's name.
+export const cargoNode = /^([A-Za-z0-9][-A-Za-z0-9._~/]*[A-Za-z0-9_~])#([A-Za-z0-9_-]+)$/;
 export function parseGroup(text) {
   let group;
   try { group = JSON.parse(text); } catch (error) { throw new Error(`group isn't JSON: ${error.message}`); }
   fields(group, ['version', 'repo', 'sha', 'libraries', 'members'], 'group');
-  if (!versions.includes(group.version)) throw new Error(`group version ${JSON.stringify(group.version)}: this job reads versions ${versions.join(' and ')}`);
+  if (!versions.includes(group.version)) throw new Error(`group version ${JSON.stringify(group.version)}: this job reads versions ${versions.slice(0, -1).join(', ')} and ${versions.at(-1)}`);
   if (typeof group.repo !== 'string' || !repoName.test(group.repo)) throw new Error(`group repo ${JSON.stringify(group.repo)} isn't owner/name`);
   if (typeof group.sha !== 'string' || !commit.test(group.sha)) throw new Error(`group sha ${JSON.stringify(group.sha)} isn't a full commit id`);
-  const v2 = group.version === 2;
+  const v2 = group.version >= 2, v3 = group.version === 3;
   // Each repository's one commit, and why it is pinned there.
   const commits = new Map([[group.repo, {sha: group.sha, why: v2 ? "the tested pull request's repository: its modules are tested at its commit" : "the library's repository: its modules are tested at the library's commit"}]]);
   const modules = new Map(), places = new Map();
-  const claim = (repo, module, dir, where) => {
-    if (typeof module !== 'string' || !modulePath.test(module)) throw new Error(`${where}: ${JSON.stringify(module)} isn't a module path`);
+  const claim = (repo, module, dir, where, kind = 'go') => {
+    if (kind === 'go' && (typeof module !== 'string' || !modulePath.test(module))) throw new Error(`${where}: ${JSON.stringify(module)} isn't a module path`);
+    if (kind === 'cargo' && (typeof module !== 'string' || !cargoNode.test(module))) throw new Error(`${where}: ${JSON.stringify(module)} isn't a Cargo node (<host>/<owner>/<repo>#<package>)`);
     if (modules.has(module)) throw new Error(`module ${module} is in the group twice (${modules.get(module)} and ${where})`);
-    const place = `${repo}/${folder(dir, where)}`;
+    // A go.mod and a Cargo.toml may share a folder; two of one kind can't.
+    const place = `${kind} ${repo}/${folder(dir, where)}`;
     if (places.has(place)) throw new Error(`${where}: ${repo} folder "${dir}" already holds ${places.get(place)}`);
     modules.set(module, where);
     places.set(place, module);
+  };
+  const kind = (entry, where) => {
+    if (!kinds.includes(entry.kind)) throw new Error(`${where}: kind ${JSON.stringify(entry.kind)} isn't ${kinds.join(' or ')}`);
+    return entry.kind;
   };
   if (!Array.isArray(group.libraries) || !group.libraries.length) throw new Error('group libraries must list the library modules the change touches');
   group.libraries.forEach((library, i) => {
@@ -94,13 +111,14 @@ export function parseGroup(text) {
       fields(library, ['module', 'dir'], where);
       return claim(group.repo, library.module, library.dir, where);
     }
-    fields(library, ['repo', 'sha', 'module', 'dir'], where);
+    fields(library, ['repo', 'sha', 'module', 'dir', ...(v3 ? ['kind'] : [])], where);
+    if (v3) kind(library, where);
     if (typeof library.repo !== 'string' || !repoName.test(library.repo)) throw new Error(`${where}: repo ${JSON.stringify(library.repo)} isn't owner/name`);
     if (typeof library.sha !== 'string' || !commit.test(library.sha)) throw new Error(`${where}: sha ${JSON.stringify(library.sha)} isn't a full commit id`);
     const pinned = commits.get(library.repo);
     if (pinned && pinned.sha !== library.sha) throw new Error(`${where}: ${library.repo} is ${pinned.why} ${pinned.sha}, not ${library.sha}`);
     if (!pinned) commits.set(library.repo, {sha: library.sha, why: `${where}'s repository: its modules are all tested at that library's commit`});
-    claim(library.repo, library.module, library.dir, where);
+    claim(library.repo, library.module, library.dir, where, kindOf(library));
   });
   if (!Array.isArray(group.members)) throw new Error('group members must be a list');
   const repos = new Set();
@@ -116,8 +134,18 @@ export function parseGroup(text) {
     if (!Array.isArray(member.topics) || member.topics.some(topic => !validTopic(topic))) throw new Error(`${member.repo}: topics must be a list of Forgejo topic names`);
     if (!Array.isArray(member.modules) || !member.modules.length) throw new Error(`${member.repo}: modules must list its modules in the group`);
     member.modules.forEach((module, j) => {
-      fields(module, ['path', 'dir'], `${member.repo} modules[${j}]`);
-      claim(member.repo, module.path, module.dir, `${member.repo} modules[${j}]`);
+      const where = `${member.repo} modules[${j}]`;
+      if (!v3) fields(module, ['path', 'dir'], where);
+      else {
+        if (!module || typeof module !== 'object') throw new Error(`${where} must be an object`);
+        fields(module, ['path', 'dir', 'kind', ...(module.kind === 'cargo' ? ['root'] : [])], where);
+        // The workspace root holds the crate: its folder or one above it.
+        if (kind(module, where) === 'cargo') {
+          const root = folder(module.root, `${where} root`);
+          if (root !== '' && module.dir !== root && !String(module.dir).startsWith(`${root}/`)) throw new Error(`${where}: root "${root}" doesn't hold dir "${module.dir}"`);
+        }
+      }
+      claim(member.repo, module.path, module.dir, where, kindOf(module));
     });
   });
   if (!libraries(group).some(library => library.repo === group.repo) && !repos.has(group.repo)) throw new Error(`${group.repo}, the tested pull request's repository, holds no library and is no member: its change wouldn't be in the workspace`);
@@ -127,24 +155,29 @@ export function parseGroup(text) {
 // The group's library modules, each with its repository and commit ({repo, sha, module, dir}):
 // version 1's are all in the tested pull request's repository, at its commit.
 export const libraries = group => group.libraries.map(library => group.version === 1 ? {repo: group.repo, sha: group.sha, ...library} : library);
+// The Go library modules alone, which the Go jobs build (a version 3 group's Cargo ones are rust/group.mjs's).
+export const goLibraries = group => libraries(group).filter(library => kindOf(library) === 'go');
 
 // Where each member is tested: as its own pull request's go suite would test it, from its
 // topics (config.mjs, inputs.mjs testJobs). Linux when its topics name Linux, or when it has
 // test services, which check-services starts on Linux whatever its platforms; Windows when they
-// name Windows. A repository without the go suite runs no Go tests of its own, so none here.
+// name Windows. A repository without the go suite runs no Go tests of its own, so none here, nor
+// one whose entries in the group are all Cargo ones; a member's modules here are its Go ones.
 export function planGroup(group) {
-  const members = group.members.map(member => {
+  const members = group.members.map(entry => {
+    const member = {...entry, modules: entry.modules.filter(module => kindOf(module) === 'go')};
+    if (!member.modules.length) return {...member, linux: false, windows: false, services: {}, race: false, tofuProvider: false, cargo: false, skip: 'no Go module in the group'};
     const cfg = config(member.repo, member.topics, {files: [], read: () => null});
-    if (!cfg.suites?.includes('go')) return {...member, linux: false, windows: false, services: {}, race: false, tofuProvider: false, skip: 'not in the go suite (no ci-go topic)'};
+    if (!cfg.suites?.includes('go')) return {...member, linux: false, windows: false, services: {}, race: false, tofuProvider: false, cargo: false, skip: 'not in the go suite (no ci-go topic)'};
     const jobs = testJobs('go', cfg, () => true);
     return {...member, linux: jobs.linux || jobs.services, windows: jobs.windows, services: jobs.services ? {...cfg.service} : {},
-      race: Boolean(cfg.go?.race?.length), tofuProvider: cfg.release?.tofuProvider === true};
+      race: Boolean(cfg.go?.race?.length), tofuProvider: cfg.release?.tofuProvider === true, cargo: cfg.go?.cargo === true};
   });
   const on = platform => {
     const tested = members.filter(member => member[platform]);
     // Services run on the Linux runner's Docker network alone, as check-services runs there.
     return {members: tested.map(member => member.repo), services: platform === 'linux' ? Object.assign({}, ...tested.map(member => member.services)) : {},
-      tofu: tested.some(member => member.tofuProvider)};
+      tofu: tested.some(member => member.tofuProvider), cargo: tested.some(member => member.cargo)};
   };
   return {members, linux: on('linux'), windows: on('windows')};
 }
@@ -158,7 +191,7 @@ const checkout = (group, repo, root) => repo === group.repo ? root : path.join(r
 export function workspaceModules(group, plan, platform, root = '.') {
   const clone = repo => checkout(group, repo, root);
   return [
-    ...libraries(group).map(library => ({path: library.module, dir: path.join(clone(library.repo), library.dir), repo: library.repo, library: true})),
+    ...goLibraries(group).map(library => ({path: library.module, dir: path.join(clone(library.repo), library.dir), repo: library.repo, library: true})),
     ...plan.members.filter(member => member[platform]).flatMap(member => member.modules.map(module => ({path: module.path, dir: path.join(clone(member.repo), module.dir), repo: member.repo, library: false}))),
   ];
 }
@@ -184,12 +217,13 @@ const newest = versions => versions.reduce((best, version) => best === undefined
 // The workspace's go.work, written in _group: its go line the newest any module's go line asks
 // for, which go.work must be at least, and a toolchain line when a module's toolchain (or go
 // line) asks for a newer Go, so setup-go (which reads the toolchain line first) installs the
-// newest any module asks for. dirs are relative to _group.
+// newest any module asks for. dirs are relative to the go.work's folder, or absolute where no
+// relative path reaches (another drive on Windows; companions.mjs).
 export function renderWork(modules) {
   const go = newest(modules.map(module => goVersions(module.goMod).go).filter(Boolean));
   if (!go) throw new Error('no module in the group names a go version');
   const toolchain = newest(modules.map(module => { const {go: line, toolchain: chain} = goVersions(module.goMod); return chain || line; }).filter(Boolean));
-  const use = modules.map(module => { const dir = module.dir.split(path.sep).join('/'); return dir === '..' || dir.startsWith('../') ? dir : `./${dir}`; });
+  const use = modules.map(module => { const dir = module.dir.split(path.sep).join('/'); return path.isAbsolute(module.dir) || dir === '..' || dir.startsWith('../') ? dir : `./${dir}`; });
   return `go ${go}\n${compareGo(toolchain, go) > 0 ? `toolchain go${toolchain}\n` : ''}\nuse (\n${use.map(dir => `\t${dir}\n`).join('')})\n`;
 }
 
@@ -291,9 +325,9 @@ function git(args, env, cwd) {
 }
 // The repositories a platform's workspace fetches, {repo, sha} once each: every library's and
 // every member's tested there, but the tested pull request's own, which is the job's checkout.
-export function fetches(group, plan, platform) {
+export function fetches(group, plan, platform, kind = 'go') {
   const repos = new Map();
-  for (const {repo, sha} of [...libraries(group), ...plan.members.filter(member => member[platform])]) if (repo !== group.repo && !repos.has(repo)) repos.set(repo, sha);
+  for (const {repo, sha} of [...libraries(group).filter(library => kindOf(library) === kind), ...plan.members.filter(member => member[platform])]) if (repo !== group.repo && !repos.has(repo)) repos.set(repo, sha);
   return [...repos].map(([repo, sha]) => ({repo, sha}));
 }
 
@@ -336,7 +370,7 @@ export async function prepare(group, plan, platform, {root = '.', url, env} = {}
   const work = renderWork(modules.map(module => ({...module, dir: path.relative(path.join(root, workspaceDir), module.dir) || '.'})));
   fs.mkdirSync(path.join(root, workspaceDir), {recursive: true});
   fs.writeFileSync(path.join(root, workspaceDir, 'go.work'), work);
-  console.log(`${platform} workspace: ${modules.length} modules (${group.libraries.length} library, ${members.length} member repositories, ${repos.length} fetched)\n${work}`);
+  console.log(`${platform} workspace: ${modules.length} modules (${goLibraries(group).length} library, ${members.length} member repositories, ${repos.length} fetched)\n${work}`);
   return modules;
 }
 
@@ -425,9 +459,27 @@ export async function test(group, plan, platform, {root = '.'} = {}) {
   return outcome;
 }
 
-function describe(group, plan) {
+// Where prepare fetches each repository, and git's environment for it: Forgejo, signed in with
+// the job's read token (actions/forgejo-token).
+export function fetchAccess(env = process.env) {
+  const server = (env.GITHUB_SERVER_URL || 'https://forgejo.romaine.life').replace(/\/$/, '');
+  if (!env.TOKEN) throw new Error('prepare fetches the members with the job\'s read token (actions/forgejo-token): TOKEN');
+  const basic = Buffer.from(`x-access-token:${env.TOKEN}`).toString('base64');
+  return {url: repo => `${server}/${repo}.git`,
+    env: {...env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `http.${server}/.extraheader`, GIT_CONFIG_VALUE_0: `Authorization: Basic ${basic}`}};
+}
+
+// The run's dispatch, checked against its group: a pull request number, and the repository and
+// commit the group tests, which the run's jobs' events name.
+export function checkDispatch(group, env = process.env) {
+  if (!/^[1-9]\d*$/.test(env.PR || '')) throw new Error(`pr ${JSON.stringify(env.PR)} isn't a pull request number`);
+  if (env.GITHUB_REPOSITORY && env.GITHUB_REPOSITORY !== group.repo) throw new Error(`the group is ${group.repo}'s, dispatched in ${env.GITHUB_REPOSITORY}`);
+  if (env.GITHUB_SHA && env.GITHUB_SHA !== group.sha) throw new Error(`dispatched at ${env.GITHUB_SHA}, but the group tests ${group.sha}: the branch moved; anvil dispatches again for its new head`);
+}
+
+export function describe(group, plan) {
   console.log(`group (version ${group.version}) for ${group.repo} at ${group.sha.slice(0, 12)}`);
-  for (const library of libraries(group)) console.log(`  library ${library.module} from ${library.repo} at ${library.sha.slice(0, 12)}`);
+  for (const library of libraries(group)) console.log(`  library ${library.module} (${kindOf(library)}) from ${library.repo} at ${library.sha.slice(0, 12)}`);
   for (const member of plan.members) {
     const where = member.skip || [member.linux && `linux${Object.keys(member.services).length ? ` with ${Object.keys(member.services).join(', ')}` : ''}`, member.windows && 'windows'].filter(Boolean).join(' and ');
     console.log(`  ${member.repo} at ${member.sha.slice(0, 12)}: ${where}`);
@@ -440,25 +492,19 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const group = parseGroup(process.env.GROUP ?? '');
   const plan = planGroup(group);
   if (command === 'plan') {
-    if (!/^[1-9]\d*$/.test(process.env.PR || '')) throw new Error(`pr ${JSON.stringify(process.env.PR)} isn't a pull request number`);
-    // The run tests the pull request at the commit it was dispatched on, so its jobs' events name it.
-    if (process.env.GITHUB_REPOSITORY && process.env.GITHUB_REPOSITORY !== group.repo) throw new Error(`the group is ${group.repo}'s, dispatched in ${process.env.GITHUB_REPOSITORY}`);
-    if (process.env.GITHUB_SHA && process.env.GITHUB_SHA !== group.sha) throw new Error(`dispatched at ${process.env.GITHUB_SHA}, but the group tests ${group.sha}: the branch moved; anvil dispatches again for its new head`);
+    checkDispatch(group);
     describe(group, plan);
     output('sha', group.sha);
     output('suite-sha', suiteCommit());
     for (const name of platforms) {
       output(`test-${name}`, plan[name].members.length > 0);
       output(`tofu-${name}`, plan[name].tofu);
+      output(`cargo-${name}`, plan[name].cargo);
     }
     output('services', Object.keys(plan.linux.services).length > 0);
     output('tofu', tofuVersion);
   } else if (command === 'prepare') {
-    const server = (process.env.GITHUB_SERVER_URL || 'https://forgejo.romaine.life').replace(/\/$/, '');
-    if (!process.env.TOKEN) throw new Error('prepare fetches the members with the job\'s read token (actions/forgejo-token): TOKEN');
-    const basic = Buffer.from(`x-access-token:${process.env.TOKEN}`).toString('base64');
-    const env = {...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `http.${server}/.extraheader`, GIT_CONFIG_VALUE_0: `Authorization: Basic ${basic}`};
-    await prepare(group, plan, platform, {url: repo => `${server}/${repo}.git`, env});
+    await prepare(group, plan, platform, fetchAccess());
   } else if (command === 'services') {
     await startServices(plan.linux.services);
   } else if (command === 'test') {

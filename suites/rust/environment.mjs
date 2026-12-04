@@ -1,4 +1,18 @@
 import fs from 'node:fs';
+import path from 'node:path';
+import {goPrivate} from '../go/environment.mjs';
+import {kept} from '../lib.mjs';
+import {tool} from '../tools.mjs';
+
+// zig and cargo-zigbuild on PATH (tools.mjs, Linux and Windows): for a zigbuild release target
+// (rust/build.mjs) and for a build that makes files with them (layout.mjs rustMakes: ordos makes
+// browser-test's Linux file). Sets them in env, and returns what it set.
+export async function makeTools(env = process.env) {
+  const zig = await tool('zig'), zigbuild = await tool('cargoZigbuild');
+  const set = {PATH: [path.dirname(zig), path.dirname(zigbuild), env.PATH].join(path.delimiter), CARGO_ZIGBUILD_CACHE_DIR: kept('cargo-zigbuild')};
+  Object.assign(env, set);
+  return set;
+}
 
 // A git dependency on Forgejo (a `git+https://forgejo.romaine.life/...` source in Cargo.lock):
 // Forgejo asks for a sign-in even to read, so cargo fetches it through git with the pipeline's
@@ -6,11 +20,39 @@ import fs from 'node:fs';
 const server = () => (process.env.GITHUB_SERVER_URL || 'https://forgejo.romaine.life').replace(/\/$/, '');
 const rootLock = () => fs.existsSync('Cargo.lock') ? fs.readFileSync('Cargo.lock', 'utf8') : '';
 export const forgejoGitDependency = (lock = rootLock()) => lock.includes(`source = "git+${server()}/`);
+
+// Git settings added after the ones env already gives git (GIT_CONFIG_COUNT and its keys), so a
+// caller's (the prebuild's routes to its plan repositories) are kept; one already there isn't
+// added again. Returns the variables to set.
+export function addGitConfig(env, pairs) {
+  const count = Number(env.GIT_CONFIG_COUNT || 0), added = {};
+  const has = new Set(Array.from({length: count}, (_, i) => `${env[`GIT_CONFIG_KEY_${i}`]}\0${env[`GIT_CONFIG_VALUE_${i}`]}`));
+  let n = count;
+  for (const [key, value] of pairs) {
+    if (has.has(`${key}\0${value}`)) continue;
+    has.add(`${key}\0${value}`);
+    Object.assign(added, {[`GIT_CONFIG_KEY_${n}`]: key, [`GIT_CONFIG_VALUE_${n}`]: value});
+    n++;
+  }
+  return {...added, GIT_CONFIG_COUNT: String(n)};
+}
+
 export function rustEnvironment(token = process.env.PRIVATE_GIT_TOKEN, lock = rootLock()) {
   if (!forgejoGitDependency(lock)) return {};
   if (!token) throw new Error('a Forgejo git dependency needs PRIVATE_GIT_TOKEN');
-  const env = {CARGO_NET_GIT_FETCH_WITH_CLI: 'true', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `http.${server()}/.extraheader`,
-    GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`};
+  const env = {CARGO_NET_GIT_FETCH_WITH_CLI: 'true', ...addGitConfig(process.env, [[`http.${server()}/.extraheader`,
+    `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`]])};
   Object.assign(process.env, env);
   return env;
+}
+
+// A Rust build that runs Go (layout.mjs rustBuildsGo: ordos's build.rs builds its Go roles) fetches
+// our Go modules as the go suite does (go/environment.mjs goPrivate): from Forgejo through git,
+// never a proxy, signed in with the token. goMods is every go.mod whose requirements decide it.
+// Its git settings come after the ones env already gives git, as the Cargo sign-in's do, so neither
+// replaces the other. Returns the variables to set, {} when no go.mod requires a module of ours.
+export function goBuildEnvironment(goMods, token = process.env.PRIVATE_GO_TOKEN || process.env.PRIVATE_GIT_TOKEN, env = process.env) {
+  const settings = goPrivate(goMods, token);
+  if (!settings) return {};
+  return {...settings.env, ...addGitConfig(env, settings.git)};
 }

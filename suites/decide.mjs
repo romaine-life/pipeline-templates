@@ -9,7 +9,7 @@
 // the jobs and outputs it names, the plan its jobs read as github.event.plan.
 //
 //   node suites/decide.mjs --dir <checkout> --base <sha> --head <sha> --repo <owner/name> --topics <topic,topic,...>
-//     [--passes <file>] [--tags <file>] [--pr <number>]
+//     [--passes <file>] [--tags <file>] [--pr <number>] [--companions <file>]
 //
 // --passes is the repository's recorded passes, {"<fingerprint>": {"sha", "url", "covered"}}: a
 // changed check whose fingerprint is there is reused, and its outputs read as passed. --tags is
@@ -20,7 +20,10 @@
 // {"<suite>":{"workflow","outputs","jobs":{"check-<name>":true},"checks":{"<check>/<variant>":
 // {"check","variant","key","fingerprint","cacheKey","producer","changed","reused","pass"?}}}}}.
 // The checkout must have head checked out, since the suites read its files as they are on disk;
-// base is the commit the change is compared with, as a PR's base.
+// base is the commit the change is compared with, as a PR's base. --companions is the pull
+// request's upstream companions, [{"repo", "number", "sha"}], as the scope job reads them
+// (companions.mjs): the go and rust suites' tests build with them, and their heads are in those
+// tests' fingerprints.
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -29,6 +32,7 @@ import {capture, suiteCommit} from './lib.mjs';
 import {config} from './config.mjs';
 import {validTopic} from './topics.mjs';
 import {changed, suiteScope} from './inputs.mjs';
+import {parseCompanions} from './companions.mjs';
 import {checkEntries, suiteWorkflow, tree} from './fingerprints.mjs';
 import {planJobs} from './plan-jobs.mjs';
 import {localBuilds, matrixOutput, releasePlan} from './release/plan.mjs';
@@ -97,7 +101,7 @@ function scopeJob(suite, {scope, release, tags, cfg, repository, entries}) {
   return {outputs, attest};
 }
 
-async function decideIn({dir, base, head, repository, topics, passes = {}, tags, pr = null}) {
+async function decideIn({dir, base, head, repository, topics, passes = {}, tags, pr = null, companions = []}) {
   if (!dir) throw new Error('decide needs the checkout (dir)');
   if (!commit.test(base || '')) throw new Error(`base must be a full commit hash, not ${base}`);
   if (!commit.test(head || '')) throw new Error(`head must be a full commit hash, not ${head}`);
@@ -106,6 +110,7 @@ async function decideIn({dir, base, head, repository, topics, passes = {}, tags,
   if (!passes || typeof passes !== 'object' || Array.isArray(passes) || Object.entries(passes).some(([fingerprint, pass]) => !/^[0-9a-f]{64}$/.test(fingerprint) || !commit.test(pass?.sha || '') || typeof pass.url !== 'string')) throw new Error('passes must map check fingerprints to the pass each records, {sha, url, covered}');
   if (tags !== undefined && (!Array.isArray(tags) || tags.some(tag => typeof tag?.name !== 'string'))) throw new Error('tags must be a list of the repository\'s tags, [{name, sha}]');
   if (pr !== null && !Number.isSafeInteger(pr)) throw new Error(`pr must be a pull request number, not ${pr}`);
+  parseCompanions(JSON.stringify(companions));
   const from = process.cwd(), named = process.env.CI_REPOSITORY;
   process.chdir(dir);
   // A script that reads the running repository's name (a release's own npm package, packages.mjs)
@@ -119,9 +124,9 @@ async function decideIn({dir, base, head, repository, topics, passes = {}, tags,
     const release = cfg.suites.includes('release') ? releasePlan(cfg) : null;
     const suites = {}, attest = {release: null, 'cluster-image': null, 'web-image': null};
     for (const suite of ['default', ...cfg.suites]) {
-      const entriesOf = await checkEntries(suite, cfg, {suiteSHA: suitesSHA, repository, entries});
+      const entriesOf = await checkEntries(suite, cfg, {suiteSHA: suitesSHA, repository, entries, companions});
       const passOf = key => passes[entriesOf[key]?.fingerprint];
-      const {outputs: scope, touched} = await suiteScope(suite, {cfg, files, base, repository, event: 'pull_request', suiteSHA: suitesSHA, passed: key => Boolean(passOf(key))});
+      const {outputs: scope, touched} = await suiteScope(suite, {cfg, files, base, repository, event: 'pull_request', suiteSHA: suitesSHA, passed: key => Boolean(passOf(key)), companions});
       const checks = {};
       for (const [key, entry] of Object.entries(entriesOf)) {
         const pass = touched[key] === true ? passOf(key) : undefined;
@@ -138,9 +143,9 @@ async function decideIn({dir, base, head, repository, topics, passes = {}, tags,
   }
 }
 
-const usage = 'usage: decide.mjs --dir <checkout> --base <sha> --head <sha> --repo <owner/name> --topics <topic,topic,...> [--passes <file>] [--tags <file>] [--pr <number>]';
+const usage = 'usage: decide.mjs --dir <checkout> --base <sha> --head <sha> --repo <owner/name> --topics <topic,topic,...> [--passes <file>] [--tags <file>] [--pr <number>] [--companions <file>]';
 export function parseArguments(args) {
-  const flags = {'--dir': 'dir', '--base': 'base', '--head': 'head', '--repo': 'repository', '--topics': 'topics', '--passes': 'passes', '--tags': 'tags', '--pr': 'pr'};
+  const flags = {'--dir': 'dir', '--base': 'base', '--head': 'head', '--repo': 'repository', '--topics': 'topics', '--passes': 'passes', '--tags': 'tags', '--pr': 'pr', '--companions': 'companions'};
   const change = {};
   for (let i = 0; i < args.length; i += 2) {
     const name = flags[args[i]];
@@ -151,6 +156,7 @@ export function parseArguments(args) {
   change.dir = path.resolve(change.dir);
   change.topics = change.topics.split(',').map(topic => topic.trim()).filter(Boolean);
   for (const name of ['passes', 'tags']) if (change[name] !== undefined) change[name] = JSON.parse(fs.readFileSync(path.resolve(change[name]), 'utf8'));
+  if (change.companions !== undefined) change.companions = parseCompanions(fs.readFileSync(path.resolve(change.companions), 'utf8'));
   if (change.pr !== undefined) {
     if (!/^[1-9]\d*$/.test(change.pr)) throw new Error(`decide.mjs: --pr must be a pull request number, not ${change.pr}`);
     change.pr = Number(change.pr);

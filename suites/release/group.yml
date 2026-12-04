@@ -56,11 +56,13 @@ jobs:
       linux-rust: ${{ steps.plan.outputs.linux-rust }}
       linux-rust-targets: ${{ steps.plan.outputs.linux-rust-targets }}
       linux-dotnet: ${{ steps.plan.outputs.linux-dotnet }}
+      linux-make: ${{ steps.plan.outputs.linux-make }}
       windows-builds: ${{ steps.plan.outputs.windows-builds }}
       windows-go: ${{ steps.plan.outputs.windows-go }}
       windows-rust: ${{ steps.plan.outputs.windows-rust }}
       windows-rust-targets: ${{ steps.plan.outputs.windows-rust-targets }}
       windows-dotnet: ${{ steps.plan.outputs.windows-dotnet }}
+      windows-make: ${{ steps.plan.outputs.windows-make }}
   # Every member's Linux parts, one after another through the release suite's build.mjs, each
   # app's files kept as prebuilt-<owner>.<name>-<part> the moment it is built.
   build-linux:
@@ -103,6 +105,9 @@ jobs:
       if: needs.plan.outputs.linux-dotnet == 'true'
       with:
         dotnet-version: '9.0'
+    # A Rust part whose build makes files (ordos: music-core's model through uv) needs uv.
+    - uses: ./_ci/actions/setup-uv
+      if: needs.plan.outputs.linux-make == 'true'
     - id: forgejo-build
       uses: ./_ci/actions/forgejo-token
       with:
@@ -156,6 +161,9 @@ jobs:
       if: needs.plan.outputs.windows-dotnet == 'true'
       with:
         dotnet-version: '9.0'
+    # A Rust part whose build makes files (ordos: music-core's model through uv) needs uv.
+    - uses: ./_ci/actions/setup-uv
+      if: needs.plan.outputs.windows-make == 'true'
     - id: forgejo-build
       uses: ./_ci/actions/forgejo-token
       with:

@@ -22,12 +22,26 @@
 //     "message","author":{"name","email","date"},"committer":{"name","email","date"},
 //     "files":[{"path","mode","content"} | {"path","deleted":true}]}]}
 //
+//   and, when a crate of the library has Rust users, "library":{"repo","parent","tree","commit",
+//   "tag","message","author","committer"}
+//
 // repo and head are the library's repository and pull request head (the run's own). A member's
 // commit is parent with files written over it (content is the file's bytes in base64, mode 100644
 // or 100755) and the message, author and committer given, each date git's raw "<seconds> <zone>".
 // A member that isn't prebuild (a module, a nested module, anything anvil builds after landing)
-// is left out of the run.
+// is left out of the run. A set's member (MQ-13) is a member like any other: its commit is its pull
+// request's change merged onto parent with the versions it takes, so its files are every file that
+// change writes too, its author the pull request's opener and its committer merge-queue.
+//
+// A Rust user's planned Cargo.lock records the commit its crates' tags name, so anvil makes the
+// library's landing commit itself rather than leaving it to a squash merge: library is the head's
+// tree on the default branch's parent, made from its message, author and committer. Each crate a
+// building member's planned lock takes at a planned commit (the library's, or another member's
+// bump) is read from a repository of the run's own holding that commit at its predicted tag, made
+// again here and checked as a member's commit is; cargo reaches it through git's insteadOf, with a
+// CARGO_HOME of the job's own, so a predicted tag never enters the runner's shared cargo caches.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -39,6 +53,7 @@ import {audiences, jobToken} from '../forgejo-token.mjs';
 import {artifactClient, zipFolder} from '../artifacts.mjs';
 import {anvil, buildFingerprint, fetchPlan, prebuiltName, suiteInputs} from './prior-build.mjs';
 import {shape} from './predict.mjs';
+import {addGitConfig} from '../rust/environment.mjs';
 export {anvil, fetchPlan};
 
 export const marker = 'CI_PREBUILT_V1';
@@ -82,13 +97,23 @@ export function parsePlan(bytes, input, {repository, sha} = {}) {
   if (hash(bytes) !== input.digest) throw new Error(`plan ${input.id} isn't the one dispatched: its SHA-256 is ${hash(bytes)}, not ${input.digest}`);
   let plan;
   try { plan = JSON.parse(Buffer.from(bytes).toString('utf8')); } catch (error) { throw new Error(`plan ${input.id} isn't JSON: ${error.message}`); }
-  fields(plan, ['version', 'id', 'repo', 'head', 'members'], 'plan');
+  fields(plan, ['version', 'id', 'repo', 'head', 'members'], 'plan', ['library']);
   if (plan.version !== 1) throw new Error(`plan version ${JSON.stringify(plan.version)}: this run reads version 1`);
   if (plan.id !== input.id) throw new Error(`plan ${input.id} calls itself ${plan.id}`);
   if (typeof plan.repo !== 'string' || !repoName.test(plan.repo)) throw new Error(`plan repo ${JSON.stringify(plan.repo)} isn't owner/name`);
   if (typeof plan.head !== 'string' || !commit.test(plan.head)) throw new Error(`plan head ${JSON.stringify(plan.head)} isn't a full commit id`);
   if (repository && repository !== plan.repo) throw new Error(`the plan is ${plan.repo}'s, dispatched in ${repository}`);
   if (sha && sha !== plan.head) throw new Error(`dispatched at ${sha}, but the plan builds on ${plan.head}: the branch moved; anvil dispatches again for its new head`);
+  if (plan.library !== undefined) {
+    const library = plan.library;
+    fields(library, ['repo', 'parent', 'tree', 'commit', 'tag', 'message', 'author', 'committer'], 'library');
+    if (library.repo !== plan.repo) throw new Error(`library: repo ${JSON.stringify(library.repo)} isn't the plan's library, ${plan.repo}`);
+    for (const key of ['parent', 'tree', 'commit']) if (typeof library[key] !== 'string' || !commit.test(library[key])) throw new Error(`library: ${key} ${JSON.stringify(library[key])} isn't a full object id`);
+    if (typeof library.tag !== 'string' || !/^[\w.+-]+$/.test(library.tag)) throw new Error(`library: tag ${JSON.stringify(library.tag)} isn't a release tag`);
+    if (typeof library.message !== 'string' || !library.message || library.message.includes('\0')) throw new Error('library: message must be the commit\'s text');
+    person(library.author, 'library author');
+    person(library.committer, 'library committer');
+  }
   if (!Array.isArray(plan.members)) throw new Error('plan members must be a list');
   const repos = new Set();
   plan.members.forEach((member, i) => {
@@ -160,25 +185,37 @@ const raw = value => `${value.name} <${value.email}> ${value.date}`;
 // planned files written over its tree, and the commit made from the plan's message, author,
 // committer and dates. A SHA that differs from the plan's fails, naming the repository: the build
 // would otherwise not be of the commit the landing pushes. The commit is then checked out.
-export async function recreate(member, dir, {url, env = process.env, log = console.log} = {}) {
-  const started = Date.now(), cwd = dir;
-  fs.rmSync(dir, {recursive: true, force: true});
-  fs.mkdirSync(dir, {recursive: true});
-  // No user configuration (a signing key, an encoding, hooks) may change the commit git makes.
-  const quiet = {...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null'};
-  await git(['init', '-q', dir], {env: quiet});
-  await git(['fetch', '-q', '--depth', '1', '--no-tags', url, member.parent], {cwd, env});
+// No user configuration (a signing key, an encoding, hooks) may change the commit git makes.
+const quietGit = env => ({...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null'});
+// The member's planned tree in the repository at cwd, which holds its parent: the parent's tree
+// with the planned files written over it, in the index (GIT_INDEX_FILE when env names one).
+async function plannedTree(member, cwd, quiet) {
   await git(['read-tree', member.parent], {cwd, env: quiet});
   for (const file of member.files) {
     if (file.deleted) { await git(['update-index', '--force-remove', '--', file.path], {cwd, env: quiet}); continue; }
     const oid = await git(['hash-object', '-w', '--no-filters', '--stdin'], {cwd, env: quiet, input: Buffer.from(file.content, 'base64')});
     await git(['update-index', '--add', '--cacheinfo', `${file.mode},${oid},${file.path}`], {cwd, env: quiet});
   }
-  const treeID = await git(['write-tree'], {cwd, env: quiet});
-  const made = await git(['-c', 'i18n.commitEncoding=UTF-8', '-c', 'commit.gpgSign=false', 'commit-tree', '--no-gpg-sign', treeID, '-p', member.parent], {cwd, input: Buffer.from(member.message, 'utf8'), env: {...quiet,
-    GIT_AUTHOR_NAME: member.author.name, GIT_AUTHOR_EMAIL: member.author.email, GIT_AUTHOR_DATE: member.author.date,
-    GIT_COMMITTER_NAME: member.committer.name, GIT_COMMITTER_EMAIL: member.committer.email, GIT_COMMITTER_DATE: member.committer.date}});
-  if (made !== member.commit) throw new Error(`${member.repo}: the planned commit made again is ${made}, not ${member.commit}: the plan doesn't describe the commit anvil holds (parent ${member.parent}, author ${raw(member.author)}, committer ${raw(member.committer)})`);
+  return git(['write-tree'], {cwd, env: quiet});
+}
+// The planned commit of treeID on its parent, from the plan's message, author, committer and dates,
+// failing naming the repository when it isn't the one the plan says anvil holds.
+async function plannedCommit(planned, treeID, cwd, quiet, what = 'the planned commit') {
+  const made = await git(['-c', 'i18n.commitEncoding=UTF-8', '-c', 'commit.gpgSign=false', 'commit-tree', '--no-gpg-sign', treeID, '-p', planned.parent], {cwd, input: Buffer.from(planned.message, 'utf8'), env: {...quiet,
+    GIT_AUTHOR_NAME: planned.author.name, GIT_AUTHOR_EMAIL: planned.author.email, GIT_AUTHOR_DATE: planned.author.date,
+    GIT_COMMITTER_NAME: planned.committer.name, GIT_COMMITTER_EMAIL: planned.committer.email, GIT_COMMITTER_DATE: planned.committer.date}});
+  if (made !== planned.commit) throw new Error(`${planned.repo}: ${what} made again is ${made}, not ${planned.commit}: the plan doesn't describe the commit anvil holds (parent ${planned.parent}, author ${raw(planned.author)}, committer ${raw(planned.committer)})`);
+  return made;
+}
+
+export async function recreate(member, dir, {url, env = process.env, log = console.log} = {}) {
+  const started = Date.now(), cwd = dir;
+  fs.rmSync(dir, {recursive: true, force: true});
+  fs.mkdirSync(dir, {recursive: true});
+  const quiet = quietGit(env);
+  await git(['init', '-q', dir], {env: quiet});
+  await git(['fetch', '-q', '--depth', '1', '--no-tags', url, member.parent], {cwd, env});
+  const made = await plannedCommit(member, await plannedTree(member, cwd, quiet), cwd, quiet);
   // Checked out as a release job's actions/checkout checks it out, with the runner's own settings.
   await git(['-c', 'advice.detachedHead=false', 'checkout', '-q', '-f', made], {cwd, env});
   // The build's output isn't the repository's: left untracked, Go stamps the release +dirty.
@@ -199,6 +236,98 @@ export async function recreateAll(members, {root = '.', url, env, limit = 4} = {
   };
   await Promise.all(Array.from({length: limit}, work));
   if (failures.length) throw new Error(`couldn't make every planned commit:\n${failures.join('\n')}`);
+}
+
+// ---- the crates a planned bump takes ----
+
+// A Cargo.lock's git sources, each URL as the lock writes it (without its query) and the commit
+// it records.
+export function lockSources(text) {
+  return [...String(text).matchAll(/^source = "git\+([^"?#]+)(?:\?[^"#]*)?#([0-9a-f]{40}|[0-9a-f]{64})"\s*$/gm)].map(([, url, commit]) => ({url, commit}));
+}
+// The owner/name a git source names, lower case as Forgejo matches it, whatever its host (the
+// work machines' GitHub copy names the same repository).
+export const sourceRepo = url => url.match(/^https?:\/\/[^/]+\/([^/]+\/[^/]+?)(?:\.git)?\/?$/)?.[1]?.toLowerCase() ?? null;
+const plannedLocks = member => (member.files || []).filter(file => !file.deleted && path.posix.basename(file.path) === 'Cargo.lock').map(file => Buffer.from(file.content, 'base64').toString('utf8'));
+
+// The planned commits the given members' planned locks take, each to be held at its predicted tag:
+// the library's landing commit, and any member's bump (a crate of a member another member takes).
+export function takenCrates(plan, members) {
+  const taken = new Set(members.flatMap(plannedLocks).flatMap(lockSources).map(source => source.commit));
+  return [...(plan.library ? [plan.library] : []), ...prebuilt(plan)].filter(entry => taken.has(entry.commit));
+}
+// Where the run keeps repo's plan repository: beside the members' checkouts, under a folder no
+// Forgejo owner can be named.
+export const planRepoDir = (root, repo) => path.join(root, workspaceDir, '.plans', ...repo.split('/')) + '.git';
+
+// entry's planned commit, made again in a bare repository at dir and held at its predicted tag:
+// the library's landing commit is its tree (which must be head's) on its parent, a member's bump
+// its planned files over its parent. Whole, the repository has its parent's history and its tags
+// from Forgejo, since cargo's git takes no ref from a shallow repository and a lock may take
+// another tag of it; shallow (the plan job's check) it has only what the commit needs.
+export async function planRepo(entry, dir, {url, env = process.env, head, shallow = false, log = console.log} = {}) {
+  const started = Date.now(), library = 'tree' in entry, quiet = quietGit(env);
+  dir = path.resolve(dir);
+  fs.rmSync(dir, {recursive: true, force: true});
+  fs.mkdirSync(path.dirname(dir), {recursive: true});
+  await git(['init', '-q', '--bare', dir], {env: quiet});
+  const wants = library ? [entry.parent, head] : [entry.parent];
+  await git(['fetch', '-q', '--no-tags', ...(shallow ? ['--depth', '1'] : []), url, ...wants, ...(shallow ? [] : ['+refs/tags/*:refs/tags/*'])], {cwd: dir, env});
+  let treeID;
+  if (library) {
+    treeID = await git(['rev-parse', `${head}^{tree}`], {cwd: dir, env: quiet});
+    if (treeID !== entry.tree) throw new Error(`${entry.repo}: the plan's landing commit has tree ${entry.tree}, but the head ${head} has ${treeID}: the plan isn't of this head`);
+  } else {
+    // update-index wants a work tree, which none of these commands reads or writes: an empty one
+    // beside the repository, with an index of its own, both removed after.
+    const index = `${dir}.index`, work = `${dir}.work`;
+    fs.mkdirSync(work, {recursive: true});
+    try { treeID = await plannedTree(entry, dir, {...quiet, GIT_DIR: dir, GIT_WORK_TREE: work, GIT_INDEX_FILE: index}); }
+    finally { fs.rmSync(index, {force: true}); fs.rmSync(work, {recursive: true, force: true}); }
+  }
+  const made = await plannedCommit(entry, treeID, dir, quiet, library ? 'the landing commit' : 'the planned commit');
+  if (!shallow) {
+    // A tag Forgejo already has isn't the one the release will make: the plan is out of date.
+    try { await git(['update-ref', `refs/tags/${entry.tag}`, made, ''], {cwd: dir, env: quiet}); }
+    catch (error) { throw new Error(`${entry.repo}: can't hold ${made.slice(0, 12)} at ${entry.tag}, its predicted tag: ${error.message}`); }
+    // Its default branch is the commit, as Forgejo's is once it lands: cargo's fetch asks for HEAD
+    // too, and fails on a HEAD that names no branch.
+    await git(['update-ref', 'refs/heads/main', made], {cwd: dir, env: quiet});
+    await git(['symbolic-ref', 'HEAD', 'refs/heads/main'], {cwd: dir, env: quiet});
+  }
+  log(`${entry.repo}: made ${library ? 'its landing commit' : 'its planned bump'} ${made.slice(0, 12)} again${shallow ? '' : ` and holds it at ${entry.tag}`} (${((Date.now() - started) / 1000).toFixed(1)}s)`);
+  return made;
+}
+// Each taken crate's repository, four at a time.
+export async function planRepos(entries, {root = '.', url, env, head, limit = 4, log} = {}) {
+  const queue = [...entries], failures = [];
+  const work = async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      try { await planRepo(next, planRepoDir(root, next.repo), {url: url(next.repo), env, head, log}); }
+      catch (error) { failures.push(error.message); }
+    }
+  };
+  await Promise.all(Array.from({length: limit}, work));
+  if (failures.length) throw new Error(`couldn't hold every planned crate at its tag:\n${failures.join('\n')}`);
+}
+
+// The git sources of every Cargo.lock in the checkout at dir.
+export function checkoutSources(dir) {
+  const listed = spawnSync('git', ['ls-files', '-z', '--', 'Cargo.lock', ':(glob)**/Cargo.lock'], {cwd: dir, encoding: 'utf8'});
+  if (listed.status !== 0) throw new Error(`git ls-files in ${dir}: ${listed.stderr || listed.error?.message}`);
+  return listed.stdout.split('\0').filter(Boolean).flatMap(file => lockSources(fs.readFileSync(path.join(dir, file), 'utf8')));
+}
+// The git settings that send cargo's fetch of each taken crate's repository to its plan
+// repository, by the URL each lock writes. Git takes the longest insteadOf that matches, and as a
+// prefix, so every other git source routes to itself: a repository whose name starts with a
+// taken one's (fzt-picker, fzt) still reaches Forgejo.
+export function cargoRoutes(sources, held) {
+  const routes = new Map();
+  for (const {url} of sources) {
+    const dir = held.get(sourceRepo(url));
+    routes.set(url, dir ? pathToFileURL(dir).href : url);
+  }
+  return [...routes].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([from, to]) => [`url.${to}.insteadOf`, from]);
 }
 
 // ---- what each member builds ----
@@ -235,7 +364,7 @@ export function memberRelease(member) {
   if (other.length) return {skip: `its release builds with ${other.join(', ')}, which the prebuild doesn't set up`};
   const plan = {matrix: {include: release.parts}};
   const fingerprint = buildFingerprint({cfg, version: member.tag, entries: tree(), plan, suite: suiteInputs([...new Set(release.parts.map(part => part.toolchain))]), repository: member.repo});
-  return {parts: release.parts, fingerprint, go: release.parts.some(part => part.toolchain === 'go') ? goToolchain('.') : null, rust: release.parts.some(part => part.toolchain === 'rust') ? rustToolchain('.') : null};
+  return {parts: release.parts, fingerprint, go: release.parts.some(part => part.toolchain === 'go' || part.go) ? goToolchain('.') : null, rust: release.parts.some(part => part.toolchain === 'rust') ? rustToolchain('.') : null};
 }
 // The most common of a list (the first of the most common).
 const commonest = values => [...values.reduce((counts, value) => counts.set(value, (counts.get(value) || 0) + 1), new Map())].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
@@ -257,7 +386,8 @@ export function assign(releases) {
   const runners = {};
   for (const [platform, runner] of Object.entries(platforms)) {
     const builds = chosen.flatMap(({member, release}) => release.parts.filter(part => part.runner === runner).map(part => ({repo: member.repo, ...part})));
-    const first = kind => builds.find(build => build.toolchain === kind)?.repo;
+    // A Rust part whose build runs Go (go: true, release/plan.mjs) needs the Go too.
+    const first = kind => builds.find(build => build.toolchain === kind || kind === 'go' && build.go)?.repo;
     runners[platform] = {
       builds,
       // The member whose go.mod setup-go reads, and whose pin rust-toolchain reads: any one does.
@@ -265,6 +395,8 @@ export function assign(releases) {
       rust: first('rust') ? `${workspaceDir}/${first('rust')}` : '',
       rustTargets: [...new Set(builds.filter(build => build.toolchain === 'rust').map(build => build.installTarget).filter(Boolean))].join(','),
       dotnet: builds.some(build => build.toolchain === 'dotnet'),
+      // A Rust part whose build makes files (make: true, release/plan.mjs) needs uv set up.
+      make: builds.some(build => build.make === true),
     };
   }
   return {chosen, skipped, runners};
@@ -308,9 +440,14 @@ export function goProxy({plan, token, shared, home = 'https://artifacts.home.rom
 // the build, so no app's build-time code can reach another app's artifacts.
 export const runnerServices = ['ACTIONS_RUNTIME_TOKEN', 'ACTIONS_RESULTS_URL', 'ACTIONS_RUNTIME_URL', 'ACTIONS_CACHE_URL'];
 // The environment of one part's build: the release suite's build job's step env, the run's own
-// names given as the member's, and the module proxies above, without the runner's services.
-export function buildEnvironment({env, member, part, dir, token, plan, gomodcache}) {
-  return {...Object.fromEntries(Object.entries(env).filter(([name]) => !runnerServices.includes(name))),
+// names given as the member's, the module proxies above, and cargo's home of the job's own with
+// git sending each taken crate to its plan repository (routes, cargoRoutes), without the runner's
+// services.
+export function buildEnvironment({env, member, part, dir, token, plan, gomodcache, cargoHome, routes = []}) {
+  const kept = Object.fromEntries(Object.entries(env).filter(([name]) => !runnerServices.includes(name)));
+  return {...kept,
+    ...(cargoHome ? {CARGO_HOME: cargoHome} : {}),
+    ...(routes.length ? {CARGO_NET_GIT_FETCH_WITH_CLI: 'true', ...addGitConfig(kept, routes)} : {}),
     VERSION: member.tag, RELEASE_TOOLCHAIN: part.toolchain, RELEASE_PART: part.id, RELEASE_TARGET: part.target || '',
     RELEASE_FEATURES: part.features || '', RELEASE_NO_DEFAULT: String(part.noDefault ?? false),
     DEPENDENCY_TOKEN: token, PRIVATE_GO_TOKEN: token, PRIVATE_GIT_TOKEN: token, FORGEJO_PACKAGES_TOKEN: token,
@@ -323,13 +460,21 @@ export function buildEnvironment({env, member, part, dir, token, plan, gomodcach
 // moment it is built. A build that fails fails the job once the rest are done: the members that
 // built are still kept, and only the job's success says a member's every part is.
 export async function buildAll({plan, builds, root = '.', env = process.env, token, run = runBuild, keep, log = console.log}) {
-  const gomodcache = path.join(env.RUNNER_TEMP || path.resolve(root, workspaceDir), 'prebuild-gomodcache');
+  const scratch = env.RUNNER_TEMP || path.resolve(root, workspaceDir);
+  const gomodcache = path.join(scratch, 'prebuild-gomodcache');
+  const members = [...new Set(builds.map(build => build.repo))].map(repo => plan.members.find(entry => entry.repo === repo));
+  const held = new Map(takenCrates(plan, members).map(entry => [entry.repo.toLowerCase(), path.resolve(planRepoDir(root, entry.repo))]));
+  // Cargo's home is the job's own only while the plan holds a crate at a predicted tag, which
+  // mustn't enter the runner's shared caches; any other plan builds with the runner's, as a
+  // release build does.
+  const cargoHome = held.size ? privateCargoHome(path.join(scratch, 'prebuild-cargo'), env) : undefined;
   const failures = [];
   try {
     for (const build of builds) {
       const member = plan.members.find(entry => entry.repo === build.repo), dir = path.resolve(memberDir(root, build.repo)), started = Date.now();
       try {
-        await run(dir, buildEnvironment({env, member, part: build, dir, token: await token(), plan: plan.id, gomodcache}));
+        const routes = held.size ? cargoRoutes(checkoutSources(dir), held) : [];
+        await run(dir, buildEnvironment({env, member, part: build, dir, token: await token(), plan: plan.id, gomodcache, cargoHome, routes}));
         const id = await keep(artifactName(build.repo, build.id), path.join(dir, 'dist'));
         log(`${build.repo} ${build.id}: built and kept as ${artifactName(build.repo, build.id)} (${id}) in ${((Date.now() - started) / 1000).toFixed(1)}s`);
       } catch (error) {
@@ -340,8 +485,19 @@ export async function buildAll({plan, builds, root = '.', env = process.env, tok
   } finally {
     if (fs.existsSync(gomodcache)) spawnSync('go', ['clean', '-modcache'], {env: {...env, GOMODCACHE: gomodcache}, stdio: 'inherit'});
     fs.rmSync(gomodcache, {recursive: true, force: true});
+    if (cargoHome) fs.rmSync(cargoHome, {recursive: true, force: true});
   }
   if (failures.length) throw new Error(`these builds failed: ${failures.join(', ')}`);
+}
+// Cargo's home for the job alone at dir, made empty: its git and registry caches are the job's,
+// so a crate's predicted tag never enters the runner's shared ones. It reads the registry as the
+// runner's home does (home-cache's config.toml, the home mirror in crates.io's place).
+export function privateCargoHome(dir, env = process.env) {
+  fs.rmSync(dir, {recursive: true, force: true});
+  fs.mkdirSync(dir, {recursive: true});
+  const shared = path.join(env.CARGO_HOME || path.join(os.homedir(), '.cargo'), 'config.toml');
+  if (fs.existsSync(shared)) fs.copyFileSync(shared, path.join(dir, 'config.toml'));
+  return dir;
 }
 // One part's build: the release suite's build.mjs in the member's checkout, its own process.
 export function runBuild(dir, env) {
@@ -380,6 +536,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const members = prebuilt(plan);
     console.log(`plan ${plan.id} for ${plan.repo} pull request ${process.env.PR} at ${plan.head.slice(0, 12)}: ${members.length} of ${plan.members.length} members build ahead`);
     await recreateAll(members, {url, env});
+    // The library's landing commit, which its Rust users' planned locks record, checked too.
+    if (plan.library) await planRepo(plan.library, path.join(workspaceDir, '.plans', 'library-check.git'), {url: url(plan.repo), env, head: plan.head, shallow: true});
     const {chosen, skipped, runners} = assign(readReleases(members));
     // On one line each: only the attestation lines below may start a line of this log, which the
     // release run reads as proof (prior-build.mjs findAnvil), and a reason may quote a member's file.
@@ -392,6 +550,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       output(`${name}-rust`, runner.rust);
       output(`${name}-rust-targets`, runner.rustTargets);
       output(`${name}-dotnet`, runner.dotnet);
+      output(`${name}-make`, runner.make);
     }
   } else {
     const builds = JSON.parse(process.env.BUILDS || '[]');
@@ -400,8 +559,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       if (!member) throw new Error(`${repo} builds here but isn't a prebuilt member of plan ${plan.id}`);
       return member;
     });
-    if (command === 'prepare') await recreateAll(members, {url, env});
-    else if (command === 'build') {
+    if (command === 'prepare') {
+      await recreateAll(members, {url, env});
+      await planRepos(takenCrates(plan, members), {url, env, head: plan.head});
+    } else if (command === 'build') {
       const client = artifactClient();
       await buildAll({plan, builds, token: readToken(), keep: (name, dir) => client.upload(name, zipFolder(dir), retentionDays)});
     } else throw new Error('group.mjs plan | prepare <platform> | build <platform>');

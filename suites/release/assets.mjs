@@ -6,10 +6,11 @@ import {zipDirectory} from './zip.mjs';
 import {rustBuilds} from '../topics.mjs';
 
 // A Rust binary built for a target publishes under its platform: tuimail-x86_64-pc-windows-msvc.exe
-// as tuimail-windows-amd64.exe. Anything else publishes under its own name.
+// as tuimail-windows-amd64.exe, and a PDB beside it (rust/build.mjs) as tuimail-windows-amd64.pdb.
+// Anything else publishes under its own name.
 export function assetName(name,{kind,target=''}={}) {
   const triple=kind==='rust' && target.match(/^(x86_64|aarch64)-(?:pc-windows-msvc|unknown-linux-gnu)$/);
-  if(!triple || !(name.endsWith(`-${target}${target.includes('windows')?'.exe':''}`) || name.endsWith(`-${target}.dll`) || name.endsWith(`-${target}.so`)))return null;
+  if(!triple || !(name.endsWith(`-${target}${target.includes('windows')?'.exe':''}`) || name.endsWith(`-${target}.dll`) || name.endsWith(`-${target}.so`) || target.includes('windows') && name.endsWith(`-${target}.pdb`)))return null;
   return name.replace(`-${target}`,`-${target.includes('windows')?'windows':'linux'}-${triple[1]==='x86_64'?'amd64':'arm64'}`);
 }
 export function packageAssets({kind=process.env.RELEASE_TOOLCHAIN,target=process.env.RELEASE_TARGET || ''}={}) {

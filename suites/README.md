@@ -93,6 +93,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 |---|---|
 | `go-test-linux`, `go-test-windows`, and the same for `rust`, `cmake`, `dotnet`, `python`, `android` | The platforms the toolchain's tests run on: Linux with neither, Windows with `-test-windows` alone, both with both; Android's on Linux only |
 | `go-race` | Every package's tests run again under the race detector, in the Linux test job |
+| `go-cargo` | The Go tests run cargo (merge-queue's Cargo bumps): the go suite's test jobs, and a group test holding the repository, set up the pinned Rust toolchain (`actions/rust-toolchain`) first, as `release-tofu-provider`'s set up tofu |
 | `rust-typos`, `rust-machete`, `rust-audit` | Rust lints; `audit` checks RustSec's advisories, read fresh through Artifact Keeper, when `Cargo.lock` changes |
 | `windows-powershell` | The PowerShell parse check runs in Windows PowerShell too |
 | `service-postgres`, `service-manticore`, `service-greenmail`, `service-forgejo` | The tests' services, each the one image every repository's tests use (`suites/conventions.mjs`). GreenMail has two accounts, `alice@example.com` and `bob@example.com`, password `secret`, each signing in with its whole address. The tests get `DATABASE_URL`, `MANTICORE_URL`, or GreenMail's `SMTP_HOST`, `IMAP_HOST` and `POP3_HOST` (one address) with `SMTP_PORT`, `IMAP_PORT`, `POP3_PORT` and, over TLS, `SMTPS_PORT`, `IMAPS_PORT`, `POP3S_PORT`, and `GREENMAIL_CERT`: a file holding the certificate GreenMail presents. Forgejo, on SQLite, has a site administrator, `tfadmin`, whose password and token it makes for the run: the tests get `FORGEJO_HOST` (its address, which is also its `ROOT_URL`), `FORGEJO_USERNAME`, `FORGEJO_PASSWORD` and `FORGEJO_API_TOKEN` |
@@ -101,7 +102,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 | `web-static` | The web app deploys to its Static Web App |
 | `web-history` | The tests compare with the base branch, so the test job gets full history (`origin/<base>`) |
 | `release-source` | A documentation repository cuts a source release |
-| `release-module` | A Go library, a data repository its services load (avatar-pack), or this repository's package of the suites ([The package](#the-package)): a merge that changes the code takes the next tag and publishes it with its source, building nothing; merge-queue then writes the bump onto the default branch of each repository whose `go.mod` requires it (MQ-8), unless it is `no-take-up` |
+| `release-module` | A library (Go module or Cargo crate), a data repository its services load (avatar-pack), or this repository's package of the suites ([The package](#the-package)): a merge that changes the code takes the next tag and publishes it with its source, building nothing; merge-queue then writes the bump onto the default branch of each repository whose `go.mod` requires it (MQ-8), unless it is `no-take-up`. No PC installs a library, so it can't be an `app`: a component that joins ordos takes `release-module` and leaves `app` |
 | `release-go`, `release-rust`, `release-npm`, `release-python`, `release-dotnet`, `release-cmake`, `release-powershell`, `release-android` | The toolchains a release builds ([An Android app](#an-android-app) for `android`) |
 | `rust-build-windows-amd64`, `rust-build-windows-arm64`, `rust-build-linux-amd64`, `rust-build-linux-arm64`, `rust-build-gba`, `rust-build-wasm` | The Rust release targets (`gba` is a Game Boy Advance ROM, `wasm` a WebAssembly module for a page); with none, Linux x86_64 |
 | `version-from-manifest` | The version series comes from the root manifest's version, or a fork's `VERSION` file; for a release that builds nothing, from its pinned download's ([What a release downloads](#what-a-release-downloads)) |
@@ -110,6 +111,8 @@ Without its topic a setting is off. `topics.mjs` lists them.
 | `release-external` | The repository's own `.forgejo/workflows/build.yml` builds a release part: the release dispatches it with the tag it reserved, and publishes the files that build uploads (`release/complete-external.mjs`). On a pull request that changes what the release reads, it builds the part too, stamped with the tag its merge would take, and keeps the files ([below](#a-release-external-part-on-a-pull-request)), which the merge publishes instead of dispatching it |
 | `release-tofu-provider` | The repository, `terraform-provider-<type>`, is an OpenTofu provider: its release publishes it to Artifact Keeper ([OpenTofu providers](#opentofu-providers-on-artifact-keeper)), and its Go tests run with OpenTofu on PATH, `TF_ACC=1` and `TF_ACC_TERRAFORM_PATH` naming tofu, so its tests drive it through tofu |
 | `no-take-up` | No take-up reaches the repository when a module or package it requires releases: merge-queue writes it no Go bump, and no npm take-up (`release/dependencies.yml`, `web-app/dependencies.yml`) is dispatched to it; its requirements move only by hand. No repository has it now; at-home-tools had it while it was taken apart (AHT-231, AGT-85), since each take-up cost a full CI run and release for programs that were leaving it |
+| `anvil-cargo` | merge-queue reads the repository's Cargo crates as part of its dependency graph: a change to a crate is group-tested with every repository carrying this topic whose Cargo.toml takes it, and lands with a bump of their `tag = "…"` and `cargo update -p` (ATT-55). Without it merge-queue reads only the repository's Go modules, as it did before Cargo support; the suites read nothing from it |
+| `anvil-sets` | The repository's pull requests take part in sets (MQ-13): merge-queue reads their Forgejo dependency links, and the go and rust suites' scope jobs read each pull request's companions (the open pull requests it depends on in other repositories carrying the topic) and build its tests with them. Without it neither reads a link: each pull request is tested and lands alone, as before sets |
 
 ### What the repository's name and files decide
 
@@ -160,6 +163,24 @@ default features, for a workspace that ships a different program per platform; `
 `noDefaultFeatures` are Cargo's; a Linux target with a `glibc` floor such as `"2.35"` builds
 through zig, which another architecture than the runner's x86_64 needs. Windows ARM64 builds
 with the Windows runner's LLVM clang. A WebAssembly target also takes `file` (below).
+
+Three more values sit in the same table itself (`[package.metadata.pipeline-templates]` or the
+workspace's), for ordos, the world's one executable (ATT-55). `go = true` says the Rust build runs
+Go: ordos's `build.rs` builds every Go role as one `-buildmode=c-archive` and links it in. Its
+rust test jobs, its group tests and its release builds then set up the Go its root `go.mod`
+names, cgo compiles with the runner's gcc (the WinLibs UCRT build on Windows), Go's locks count as
+its packaging, its Go reaches our modules from Forgejo as a Go job's does, and each Windows file it
+releases fails if it imports a MinGW runtime DLL, as a Go DLL does. In a group test (anvil's graph
+gives ordos's crate what its `go.mod` requires), a Go component's change reaches the Rust build
+too: the member's `go.work` uses its own module and every Go module of the group its `go.mod`
+requires, and every package of its workspace is tested. `pdb = true` publishes each Windows program's and DLL's PDB beside it
+(`ordos-windows-amd64.pdb`), which Windows' crash reports are read with; the release profile has to
+make one, and MSVC writes none under `strip = "symbols"`. `make = true` says the build makes files
+with programs beyond cargo: ordos's `build.rs` runs the makes its components declare (music-core's
+model through uv and pwsh, browser-test's Linux file through cargo-zigbuild). Its rust test jobs
+(which set up uv for every repository), its group tests and its release builds and prebuilds then
+set up uv and put zig and cargo-zigbuild on PATH, on Windows as on Linux. A repository with Go
+beside its Rust that builds them apart (logline) sets none of the three.
 
 A Game Boy Advance ROM (`rust-build-gba`, target `thumbv4t-none-eabi`) is an agb crate as agb's
 template lays it out: the folder whose `.cargo/config.toml` builds for that target and builds the
@@ -392,9 +413,18 @@ module proxy serves the library's not-yet-tagged version to Go (romaine-life/mer
 Module proxy), so the builds record real versions. Nothing here acts until anvil dispatches the
 run and writes the trailer and status below; until then every release runs as it did.
 
+A set of pull requests that land as one (merge-queue README, Sets; MQ-13) is planned by its root
+the same way: each other member's commit is its pull request's change merged onto its default
+branch with the versions it takes, one commit authored by the pull request's opener and committed
+by merge-queue, its message the pull request's title with the trailers `Anvil-Landing:` and
+`Anvil-Prebuilt:`. To this run it is a member like any other (a parent, the files the commit writes
+over it, and the people and dates), so its plan's shape is the same; anvil lands no member of the
+set until this run has passed.
+
 **The prebuild run**, `release/group.yml`, is dispatched by anvil on the library pull request's
-head branch, next to `go/group.yml`, with inputs `pr` and `plan` (`{"id","digest"}`); a newer
-dispatch for the same pull request cancels the older (`release/group.mjs`):
+head branch, next to the group test (`default/group.yml`, which replaces `go/group.yml`), with
+inputs `pr` and `plan` (`{"id","digest"}`); a newer dispatch for the same pull request cancels
+the older (`release/group.mjs`):
 
 - `plan`, on Linux, runs no repository's code. It reads the plan from
   `https://merge-queue.home.romaine.life/prebuild/<id>.json` with the job's read token, checks its
@@ -404,7 +434,9 @@ dispatch for the same pull request cancels the older (`release/group.mjs`):
   dates (`commit-tree`, no user configuration), and fails naming the repository when the SHA isn't
   the plan's. In each commit it computes the release's build fingerprint at the planned tag, as the
   release run will (`prior-build.mjs` `buildFingerprint`), and prints
-  `CI_PREBUILT_V1 {"repo","commit","tag","fingerprint","parts","plan"}`. A member builds after
+  `CI_PREBUILT_V1 {"repo","commit","tag","fingerprint","parts","plan"}`. When the plan has a
+  `library` (below), it makes the library's landing commit again too and fails when it isn't the
+  plan's. A member builds after
   landing instead, with the reason in the log, when its release is a module, has external parts,
   joins an image, builds with a toolchain other than Go, Rust or .NET, or needs another Go or Rust
   than the run's (each runner sets up one, the one most members name).
@@ -416,7 +448,15 @@ dispatch for the same pull request cancels the older (`release/group.mjs`):
   `https://x:<token>@merge-queue.home.romaine.life/goproxy/<plan>|file://<runner's GOMODCACHE>/cache/download|<home proxy>|direct`
   with `GONOPROXY=anvil.invalid` (so our modules go through the proxies rather than straight to
   git, `GOPRIVATE` still keeping them off the checksum database) and a module cache of the job's
-  own, removed after, so a predicted version never enters the runner's shared one. Each part's
+  own, removed after, so a predicted version never enters the runner's shared one. Cargo takes a
+  crate at a planned commit (the library's landing commit, or another member's bump) the same
+  way: the step before the builds makes each commit a building member's planned `Cargo.lock`
+  records again, in a bare repository of the job's own (`_prebuild/.plans/<owner>/<name>.git`)
+  holding its parent's whole history and Forgejo's tags (cargo's git takes no ref from a shallow
+  repository) with the commit at its predicted tag; each build's git sends every lock's URL for
+  that repository there by `insteadOf` (and every other git source to itself, so `fzt-picker`
+  never matches a route for `fzt`), with `CARGO_NET_GIT_FETCH_WITH_CLI` and a `CARGO_HOME` of the
+  job's own that keeps home-cache's `config.toml`, removed after. Each part's
   `dist/` is kept as the artifact `prebuilt-<owner>.<name>-<part>` for three days the moment it
   is built (`suites/artifacts.mjs`, which speaks the runner's artifact protocol as
   `forgejo/upload-artifact@v4` does, since a job's steps are fixed before it runs: each upload's
@@ -433,8 +473,15 @@ The plan, version 1:
     "parent":"<sha>","commit":"<sha>","message":"Take ...\n\nAnvil-Prebuilt: o/lib@<head>\n",
     "author":{"name","email","date":"1764590400 +0000"},"committer":{"name","email","date"},
     "files":[{"path":"go.mod","mode":"100644","content":"<base64>"},{"path":"x","deleted":true}]},
-    {"repo":"o/mod","prebuild":false}]}
+    {"repo":"o/mod","prebuild":false}],
+  "library":{"repo":"<library owner/name>","parent":"<its default branch's sha>","tree":"<the head's tree>",
+    "commit":"<sha>","tag":"v0.1.7","message":"<title> (#<pr>)\n","author":{"name","email","date"},"committer":{"name","email","date"}}}
 ```
+
+`library` is there when a crate of the library has Rust users: their planned locks record the
+commit the library's tag names, so anvil lands the pull request as a commit it makes itself (the
+head's tree on `parent`, with the message, author, committer and dates given) rather than a
+squash merge, whose commit nobody can predict.
 
 **The release run of a planned commit** (`prior-build.mjs` `findAnvil`). A commit anvil pushes
 from a plan carries the trailer `Anvil-Prebuilt: <library owner/name>@<library head>`. When the

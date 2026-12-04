@@ -1,13 +1,37 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {capture, kept, run} from '../lib.mjs';
-import {tool} from '../tools.mjs';
+import {capture, run} from '../lib.mjs';
 import {config} from '../config.mjs';
 import {cargoCache} from './cache.mjs';
-import {rustEnvironment} from './environment.mjs';
+import {goBuildEnvironment, makeTools, rustEnvironment} from './environment.mjs';
 import {buildRoms, gbaTarget} from './gba.mjs';
+import {mingwRuntimeImports} from '../mingw.mjs';
+import {rustBuildsGo, rustMakes, rustPublishesPdb} from '../layout.mjs';
 import {rustBuilds} from '../topics.mjs';
+
+// The files a workspace member's program or DLL publishes as, from its target folder: the file,
+// and its PDB when the release publishes PDBs (layout.mjs rustPublishesPdb) and it is a Windows
+// build. Each {from, to}; to is dist's name, the platform's triple in it when a target is named.
+export function outputFiles({name, kind, windows, platformTarget, directory, pdb = false}) {
+  const library = kind.includes('cdylib'), stem = library ? name.replaceAll('-', '_') : name;
+  const extension = library ? (windows ? '.dll' : '.so') : (windows ? '.exe' : '');
+  const prefix = library && !windows ? 'lib' : '', suffix = platformTarget ? `-${platformTarget}` : '';
+  const files = [{from: path.join(directory, `${prefix}${stem}${extension}`), to: `${prefix}${stem}${suffix}${extension}`}];
+  // MSVC names a program's PDB after it, and a DLL's after its file (ordos_wer.pdb).
+  if (pdb && windows) files.push({from: path.join(directory, `${stem}.pdb`), to: `${stem}${suffix}.pdb`});
+  return files;
+}
+
+if (process.argv[1]?.replaceAll('\\', '/').endsWith('/rust/build.mjs')) await buildRust();
+
+export async function buildRust() {
 const wasmTarget=rustBuilds.wasm;
+const manifest = fs.existsSync('Cargo.toml') ? fs.readFileSync('Cargo.toml', 'utf8') : '';
+const pdb = rustPublishesPdb(manifest), go = rustBuildsGo(manifest);
+// A build that runs Go (ordos) reaches our Go modules first; the Cargo sign-in is added after it.
+if (go) Object.assign(process.env, goBuildEnvironment(fs.readFileSync('go.mod', 'utf8')));
+// A build that makes files with zig and cargo-zigbuild (ordos) has them on PATH.
+if (rustMakes(manifest)) await makeTools();
 rustEnvironment();
 cargoCache(`release-${process.platform}`);
 const target=process.env.RELEASE_TARGET;
@@ -17,15 +41,13 @@ const part=(config().release?.rustTargets || []).find(item=>item.target===target
 // A GBA ROM builds in its agb crate's own folder and becomes a ROM there (gba.mjs).
 if(target===gbaTarget) {
   buildRoms({part,features,noDefault});
-  process.exit(0);
+  return;
 }
 let build='build',buildTarget=target;
 if(part?.glibc) {
   // cargo-zigbuild with zig as C toolchain and linker: it links another architecture, and holds
   // the binary to the declared glibc (target.2.35), which a build on the runner's own glibc can't.
-  const zig=await tool('zig'),zigbuild=await tool('cargoZigbuild');
-  process.env.PATH=[path.dirname(zig),path.dirname(zigbuild),process.env.PATH].join(path.delimiter);
-  process.env.CARGO_ZIGBUILD_CACHE_DIR=kept('cargo-zigbuild');
+  if(!rustMakes(manifest))await makeTools();
   build='zigbuild';buildTarget=`${target}.${part.glibc}`;
 }
 if(target==='aarch64-pc-windows-msvc' && !process.env.CC_aarch64_pc_windows_msvc) {
@@ -49,15 +71,23 @@ if (target === wasmTarget) {
     const name = `${output.name.replaceAll('-', '_')}.wasm`;
     fs.copyFileSync(path.join(process.env.CARGO_TARGET_DIR, wasmTarget, 'release', name), path.join('dist', part?.file || name));
   }
-  process.exit(0);
+  return;
 }
 for (const pkg of packages) {
   for (const output of pkg.targets.filter(t => t.kind.includes('bin') || t.kind.includes('cdylib'))) {
     const platformTarget=process.env.RELEASE_TARGET,windows=platformTarget?platformTarget.includes('windows'):process.platform==='win32';
-    const library=output.kind.includes('cdylib'),stem=library?output.name.replaceAll('-','_'):output.name;
-    const extension=library?(windows?'.dll':'.so'):(windows?'.exe':'');
-    const name=`${library && !windows?'lib':''}${stem}${extension}`;
     const directory=path.join(process.env.CARGO_TARGET_DIR,...(platformTarget?[platformTarget]:[]),'release');
-    fs.copyFileSync(path.join(directory,name),path.join('dist',`${library && !windows?'lib':''}${stem}${platformTarget?`-${platformTarget}`:''}${extension}`));
+    for (const file of outputFiles({name: output.name, kind: output.kind, windows, platformTarget, directory, pdb})) {
+      if (!fs.existsSync(file.from)) throw new Error(`${pkg.name}: the build left no ${path.basename(file.from)}${file.from.endsWith('.pdb') ? ': Cargo.toml publishes PDBs, and MSVC writes none under strip = "symbols"' : ''}`);
+      fs.copyFileSync(file.from, path.join('dist', file.to));
+      // cgo's C glue (a Go archive linked in, layout.mjs rustBuildsGo) comes from MinGW's gcc,
+      // which can leave the file importing a MinGW runtime DLL nothing ships beside it, as a
+      // Go DLL can (go/build.mjs).
+      if (go && windows && /\.(?:exe|dll)$/.test(file.to)) {
+        const runtime = mingwRuntimeImports(capture('objdump', ['-p', file.from], {maxBuffer: 1 << 28}));
+        if (runtime.length) throw new Error(`${file.to} needs ${runtime.join(', ')}, which nothing ships beside it`);
+      }
+    }
   }
+}
 }

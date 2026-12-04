@@ -7,9 +7,15 @@ import {changedFor} from './comments.mjs';
 import {checkVariants,found,packageCheck} from './fingerprints.mjs';
 import {ownPackage} from './packages.mjs';
 import {pinnedSeries} from './release/snapshots.mjs';
+import {setsTopic} from './topics.mjs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 export {inputs,matches,relevant} from './input-patterns.mjs';
+// The suites whose tests build a pull request with its upstream companions (companions.mjs).
+export const companionSuites = ['go', 'rust'];
+// Whether the repository takes part in sets (topics.mjs setsTopic): only then are its pull
+// requests' companions read, and the scope job gets the read token it reads them with.
+export const inSets = cfg => (cfg.topics || []).includes(setsTopic);
 export function changed(base = process.env.BASE, head = 'HEAD') {
   if (!/^[0-9a-f]{40,64}$/i.test(base || '')) throw new Error('BASE must name the exact PR base commit; no run-everything fallback');
   return capture('git', ['diff', '--name-only', '-z', '--no-renames', `${base}...${head}`]).split('\0').filter(Boolean);
@@ -41,8 +47,11 @@ export function testJobs(suite,cfg,needed) {
 // reads the network: the scope job (scope, below) looks the passes up first, and decide.mjs
 // decides with none.
 // event is the run's (GITHUB_EVENT_NAME), unset in a run outside Actions, which applies as a
-// push does; decide's is always pull_request.
-export async function suiteScope(suite, {cfg, files, base, repository, event, suiteSHA = suiteCommit(), passed = () => false}) {
+// push does; decide's is always pull_request. companions are the pull request's upstream
+// companions (companions.mjs), which the go and rust suites' tests build with: with any, those
+// tests run whatever files changed, since what they build isn't all in the pull request's files,
+// and the test jobs get them as the companions output.
+export async function suiteScope(suite, {cfg, files, base, repository, event, suiteSHA = suiteCommit(), passed = () => false, companions = []}) {
   const outputs = {};
   const output = (name, value) => { outputs[name] = String(value); };
   // What each check sees changed: a source whose change only edited comments is none to a check
@@ -64,7 +73,7 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
       // Each npm package's tests read their own inputs (packageCheck): the variant is its folder.
       const npm = packageCheck(variant);
       touched[key] = relevant(of(check), check, npm.found, npm.own);
-    } else touched[key] = relevant(of(check), check, await foundFor(check));
+    } else touched[key] = relevant(of(check), check, await foundFor(check)) || companions.length > 0 && check === `${suite}.test` && companionSuites.includes(suite);
   }
   // Whether a check, or one variant of it, runs: its inputs changed and no pass covers them.
   const run = (check, variant) => variants.some(entry => entry.check === check && (!variant || entry.variant === variant) && touched[entry.key] && !passed(entry.key));
@@ -86,6 +95,7 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
     output('apply', event !== 'pull_request' && (pushed === null || relevant(pushed, 'tofu.plan')));
   }
   output('has-services', Object.keys(cfg.service || {}).length > 0);
+  if (companionSuites.includes(suite)) output('companions', JSON.stringify(companions));
   // The test jobs, by the one platform rule the go group job reads too (testJobs).
   const tests = testJobs(suite, cfg, variant => run(`${suite}.test`, variant));
   output('platforms', JSON.stringify(tests.platforms));
@@ -98,6 +108,8 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
   output('source-release', cfg.docs?.release === true);
   output('joined-image', cfg.release?.image || '');
   output('module', cfg.release?.module === true);
+  // A Rust build that runs Go (layout.mjs rustBuildsGo): the rust test jobs install it.
+  if (suite === 'rust') output('go', cfg.rust?.go === true);
   // The cluster suite checks the image on a PR unless a joined release's package check does;
   // a module's release has no package to check, so its joined image is checked here.
   output('cluster-image-check', !cfg.release?.image || cfg.release?.module === true);
@@ -111,6 +123,8 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
   output('tofu', tofuVersion);
   // An OpenTofu provider's tests drive it through tofu (go/test.mjs).
   output('tofu-provider', cfg.release?.tofuProvider === true);
+  // Go tests that run cargo (go-cargo) are run with the pinned Rust toolchain.
+  output('cargo', cfg.go?.cargo === true);
   output('dotnet', '9.0');
   output('python', pythonVersion());
   output('static-app', Boolean(cfg.web?.staticApp));
@@ -126,15 +140,28 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
 export async function scope(suite) {
   const cfg = config(), event = process.env.GITHUB_EVENT_NAME;
   const files = event === 'pull_request' || !event ? changed() : [];
-  let reuse;
+  let reuse, companions = [];
   if(process.env.GITHUB_ACTIONS==='true' && event==='pull_request') {
+    // The go and rust suites' tests build with the pull request's companions, read once here with
+    // the job's read token (READ_TOKEN), so the fingerprints and the test jobs name the same heads;
+    // only in a repository that takes part in sets (topics.mjs setsTopic), which no other reads.
+    if(companionSuites.includes(suite) && inSets(cfg)) {
+      if(!process.env.READ_TOKEN)throw new Error("a pull request's companions are read with the job's read token (actions/forgejo-token): READ_TOKEN");
+      const {readCompanions}=await import('./companions.mjs');
+      companions=await readCompanions({repo: currentRepository(), number: Number(process.env.PR), token: process.env.READ_TOKEN});
+    }
     if(!process.env.TOKEN)throw new Error('check reuse scope requires the Actions token');
-    const {plan,attest}=await import('./reuse.mjs');reuse=await plan(suite,cfg);attest(reuse.checks);
+    const {plan,attest}=await import('./reuse.mjs');reuse=await plan(suite,cfg,{companions});attest(reuse.checks);
   }
   const {outputs} = await suiteScope(suite, {cfg, files, base: process.env.BASE, repository: currentRepository(), event,
-    suiteSHA: reuse?.suiteSHA || suiteCommit(), passed: key => Boolean(reuse?.checks[key]?.pass)});
+    suiteSHA: reuse?.suiteSHA || suiteCommit(), passed: key => Boolean(reuse?.checks[key]?.pass), companions});
   for (const [name, value] of Object.entries(outputs)) output(name, value);
   output('fingerprints', JSON.stringify(reuse?.checks || {}));
   output('reuse', Object.values(reuse?.checks || {}).some(entry => entry.pass));
 }
-if (process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) await scope(process.argv[2]);
+// `inputs.mjs sets` says whether the repository takes part in sets (output in), which the scope
+// job's read-token step waits on; `inputs.mjs <suite>` is the scope.
+if (process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
+  if (process.argv[2] === 'sets') output('in', inSets(config()));
+  else await scope(process.argv[2]);
+}

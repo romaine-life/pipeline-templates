@@ -29,7 +29,12 @@ test('fixed platform selectors handle none, one and all reused, undeclared platf
 const goRepository=root=>{fs.writeFileSync(path.join(root,'main.go'),'package main\n');fs.writeFileSync(path.join(root,'notes.txt'),'base\n');};
 async function prScope(change,{suite='go',settings={version:1,go:{platforms:['ubuntu-latest','windows-latest']},service:{postgres:serviceImages.postgres}},setup=goRepository}={}) {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'scope-reuse-'));
-  const server=http.createServer((request,response)=>{assert.match(request.url,/^\/_apis\/artifactcache\/cache\?/);response.writeHead(204).end();});
+  // The cache of recorded passes, and Forgejo's API, which the go and rust scope jobs read the
+  // pull request's companions from (companions.mjs): it has none.
+  const server=http.createServer((request,response)=>{
+    if(/^\/api\/v1\/repos\/test\/scope\/issues\/7\/dependencies\?/.test(request.url)){assert.equal(request.headers.authorization,'token read-fixture');response.writeHead(200,{'Content-Type':'application/json'}).end('[]');return;}
+    assert.match(request.url,/^\/_apis\/artifactcache\/cache\?/);response.writeHead(204).end();
+  });
   try {
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     carriedTopics(settings,'test/scope');
@@ -41,7 +46,7 @@ async function prScope(change,{suite='go',settings={version:1,go:{platforms:['ub
     change(root);commit();
     let text='';
     const exit=await new Promise((resolve,reject)=>{
-      const child=spawn(process.execPath,[path.join(suites,'inputs.mjs'),suite],{cwd:root,env:{...process.env,GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'pull_request',GITHUB_OUTPUT:'',BASE:base,GITHUB_REPOSITORY:'test/scope',TOKEN:'fixture',ACTIONS_CACHE_URL:`http://127.0.0.1:${server.address().port}/`,ACTIONS_RUNTIME_TOKEN:'fixture'}});
+      const child=spawn(process.execPath,[path.join(suites,'inputs.mjs'),suite],{cwd:root,env:{...process.env,GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'pull_request',GITHUB_OUTPUT:'',BASE:base,GITHUB_REPOSITORY:'test/scope',TOKEN:'fixture',READ_TOKEN:'read-fixture',PR:'7',GITHUB_SERVER_URL:`http://127.0.0.1:${server.address().port}`,ACTIONS_CACHE_URL:`http://127.0.0.1:${server.address().port}/`,ACTIONS_RUNTIME_TOKEN:'fixture'}});
       child.stdout.on('data',chunk=>text+=chunk);child.stderr.on('data',chunk=>text+=chunk);child.on('error',reject);child.on('close',resolve);
     });
     assert.equal(exit,0,text);

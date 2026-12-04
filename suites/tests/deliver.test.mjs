@@ -54,6 +54,15 @@ const identity = {ACTIONS_ID_TOKEN_REQUEST_URL: 'https://f.example/id?run=1', AC
 // One delivery with ssh, ssh-keygen, auth and Forgejo stood in for. An answer list is used in
 // order, its last answer repeating.
 async function attempt(t, current) {
+  const {options, calls, logs, minted, pauses, temp} = harness(t, current);
+  let failures, error;
+  try { failures = await (current.releases ? deliverReleases({...options, releases: current.releases}) : deliverRelease(options)); } catch (caught) { error = caught; }
+  // Nothing of the run (keys, certificates, host keys) is left behind.
+  assert.deepEqual(fs.readdirSync(temp), [], `${current.name}: the run's folder is removed`);
+  return {calls, logs, minted, failures, error, pauses};
+}
+// The stand-ins attempt delivers with: deliverRelease's options, and what they saw.
+function harness(t, current) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'deliver-test-'));
   t.after(() => fs.rmSync(temp, {recursive: true, force: true}));
   const calls = [], logs = [], used = {}, minted = [], pauses = [];
@@ -101,11 +110,7 @@ async function attempt(t, current) {
   };
   const options = {repository: current.repository ?? 'romaine-life/at-update', tag: current.tag ?? 'v1.2.3', server, env: current.env ?? identity,
     spawn, fetch, pause: async ms => { pauses.push(ms); }, log: line => logs.push(line), temp};
-  let failures, error;
-  try { failures = await (current.releases ? deliverReleases({...options, releases: current.releases}) : deliverRelease(options)); } catch (caught) { error = caught; }
-  // Nothing of the run (keys, certificates, host keys) is left behind.
-  assert.deepEqual(fs.readdirSync(temp), [], `${current.name}: the run's folder is removed`);
-  return {calls, logs, minted, failures, error, pauses};
+  return {options, calls, logs, minted, pauses, temp};
 }
 
 test("each PC's delivery waits for its result, and only a checked-out PC may be absent", async t => {
@@ -377,3 +382,38 @@ test("a batch delivers what published, says each release's outcome, and fails wh
     assert.deepEqual([pruned.length, failed, process.exitCode], [3, ['romaine-life/fzt-terminal'], 1]);
   } finally { process.env = old; process.exitCode = saved; }
 });
+
+// The batch end to end (ATT-55 M7): the deliver.yml input anvil dispatched for a prepared landing
+// of a crate with two Rust apps among its users, and for a prepared set (MQ-13), each written by
+// merge-queue's own test of it (batchflow_test.go, ANVIL_PT_FIXTURES), run through deliver.mjs's
+// batch as the deliver job runs it: every draft published in its own repository, then each home PC
+// asked once, one SSH request naming every release of the batch.
+for (const name of ['cargo', 'set']) {
+  test(`anvil's ${name} batch is published and delivered in one request to each PC`, async t => {
+    const {batch: input} = JSON.parse(fs.readFileSync(new URL(`./fixtures/anvil-batch-${name}.json`, import.meta.url), 'utf8'));
+    const {releases} = parseBatch(input);
+    const drafts = Object.fromEntries(releases.map(({repository, tag}) => [repository, {tag_name: tag, body: draftBody(tag)}]));
+    const forgejo = releasesOf(drafts), pcs = harness(t, {name});
+    const saved = process.exitCode, old = {...process.env};
+    const env = {GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', DEFAULT_BRANCH: 'main'};
+    Object.assign(process.env, env);
+    let result;
+    try {
+      process.exitCode = undefined;
+      result = await batch({...env, ...identity, GITHUB_SERVER_URL: server, TOKEN: 'write-token', BATCH: input}, {
+        publish: options => publishBatch({...options, fetch: forgejo.fetch, log: () => {}, prune: async () => {}, sync: async () => {}}),
+        deliver: options => deliverReleases({...pcs.options, ...options, env: {...options.env, ...identity}}),
+        log: () => {}, error: () => {}});
+      assert.equal(process.exitCode, undefined);
+    } finally { process.env = old; process.exitCode = saved; }
+    assert.deepEqual([result.failed, result.failures], [false, []]);
+    // Each draft published in its own repository.
+    assert.deepEqual(forgejo.done.filter(call => call.startsWith('PATCH')), releases.map(({repository}) => `PATCH ${repository}`));
+    // One request to each PC, the same for all, naming every release of the batch.
+    const requests = pcs.calls.map(args => args.at(-1));
+    assert.deepEqual(pcs.calls.map(dest).sort(), machines.map(pc => `${pc.user}@${pc.host ?? pc.name}`).sort());
+    assert.equal(new Set(requests.map(text => text.split(' since ')[0])).size, 1, 'every PC is asked the same');
+    assert.equal(requests[0].split(' since ')[0], releaseRequest(releases, 'x').split(' since ')[0]);
+    assert.equal(fs.readdirSync(pcs.temp).length, 0, "the run's folder is removed");
+  });
+}

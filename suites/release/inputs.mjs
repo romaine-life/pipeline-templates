@@ -18,7 +18,8 @@ export function settings(cfg) {
 }
 const locks={go:['**/go.mod','**/go.sum','go.work','go.work.sum'],rust:['**/Cargo.lock','rust-toolchain*','.cargo/**','**/.cargo/**'],dotnet:['**/packages.lock.json','global.json','NuGet.Config','**/*.*proj','**/*.props','**/*.targets'],cmake:['vcpkg.json','vcpkg-configuration.json','CMakePresets.json','**/CMakeLists.txt','**/*.cmake']};
 export function packagingInputs(cfg,read) {
-  const patterns=[...(cfg.release?.toolchains || []).flatMap(kind=>locks[kind] || []),...(cfg.release?.dependencies?.length ? [downloadsFile] : []),...(cfg.release?.dependencies || []).flatMap(item=>item.lock ? [item.lock] : [])],metadata=[];
+  // A Rust build that runs Go (ordos's Go roles) is packaged by Go's locks too.
+  const patterns=[...(cfg.release?.toolchains || []).flatMap(kind=>locks[kind] || []),...(cfg.rust?.go && !cfg.release?.toolchains?.includes('go') ? locks.go : []),...(cfg.release?.dependencies?.length ? [downloadsFile] : []),...(cfg.release?.dependencies || []).flatMap(item=>item.lock ? [item.lock] : [])],metadata=[];
   // The npm package a release publishes is what its package.json lists (packages.mjs).
   if(ownPackage(undefined,read))patterns.push('package.json');
   // The root's npm packages from Forgejo, which a release that embeds them installs first (build.mjs).

@@ -59,8 +59,11 @@ export function validate(value, where = 'repository') {
 
 // The settings a repository runs with: its entry, resolved with its topics.
 function settings(value) {
-  // A Go library that is also a cluster service (fzt-frontend) releases both under one tag.
-  if (value.release?.module && (['toolchains', 'external', 'assets'].some(f => value.release[f] !== undefined) || ![undefined, 'cluster'].includes(value.release.image))) throw new Error('release.module tags a Go library and publishes its source, with at most its cluster image; it builds nothing else');
+  // A library (Go module or Cargo crate) that is also a cluster service (fzt-frontend) releases both under one tag.
+  if (value.release?.module && (['toolchains', 'external', 'assets'].some(f => value.release[f] !== undefined) || ![undefined, 'cluster'].includes(value.release.image))) throw new Error('release.module tags a library (Go module or Cargo crate) and publishes its source, with at most its cluster image; it builds nothing else');
+  // A library is built into what uses it, never installed on a PC itself: a component that joins
+  // ordos (ATT-55) leaves app as it takes release-module, and its programs ship in ordos's release.
+  if (value.release?.module && value.release.app) throw new Error('release.module tags a library, which no PC installs: drop app (an in-world component ships inside ordos)');
   // A provider's versions are tofu's, X.Y.Z, and it ships programs.
   if (value.release?.tofuProvider && (value.release.suffix || value.release.module || !value.release.toolchains?.length)) throw new Error('release.tofuProvider builds a provider program with a release toolchain, versioned X.Y.Z');
   if (value.release?.image && !['cluster','web'].includes(value.release.image)) throw new Error('release.image must be cluster or web');

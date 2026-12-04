@@ -2,7 +2,12 @@ import {capture, run} from '../lib.mjs';
 import {config} from '../config.mjs';
 import {goReleaserBuilds, goReleaserConfig, unreleasedCommands, unstampedBuilds} from './goreleaser.mjs';
 import {goEnvironment, tofuAcceptance} from './environment.mjs';
+import {goCompanions} from './companions.mjs';
 goEnvironment();
+// A pull request's upstream companions (companions.mjs) are built in a go.work with its module,
+// where its go.mod requires them; `./...` still names only its own packages.
+const work = await goCompanions();
+if (work) process.env.GOWORK = work;
 const builds = goReleaserBuilds();
 // A program added under cmd/ without its build fails the release (build.mjs); checking here
 // fails its pull request instead, since a new cmd/ folder doesn't start the release check.

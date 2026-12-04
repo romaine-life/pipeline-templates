@@ -1,0 +1,261 @@
+name: Suite group
+# A library's change tested with everything downstream of it before it lands (MQ-5, RLMQ-6, ATT-55):
+# anvil (merge-queue) dispatches this on the tested pull request's head branch (a library's, or in a
+# line any pull request behind a library change, MQ-10) with the group it read from its graph of Go
+# modules and Cargo crates, and gates landing on the run. The default suite reaches every repository,
+# so a Rust-only library has it too. The plan (default/group.mjs) turns on each language's jobs that
+# have members on a platform: the Go jobs build one Go workspace (go/group.mjs), the Rust jobs each
+# member's Cargo workspace with the group patched in (rust/group.mjs).
+'on':
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: The tested pull request's number
+        type: string
+        required: true
+      group:
+        description: 'The group as JSON: {"version":3,"repo","sha","libraries":[{"repo","sha","module","dir","kind"}],"members":[{"repo","sha","topics","modules":[{"path","dir","kind","root"}]}]}, kind go or cargo, root (a Cargo entry''s workspace folder) on Cargo entries alone; or versions 1 and 2, all Go (go/group.mjs parseGroup)'
+        type: string
+        required: true
+# A newer dispatch for the same pull request replaces the run still going.
+concurrency:
+  group: suite-group-${{ github.repository }}-${{ inputs.pr }}
+  cancel-in-progress: true
+env:
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+  GOMAXPROCS: '4'
+  CARGO_BUILD_JOBS: '4'
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    steps:
+    # The tested pull request's checkout, which the suite scripts' setup reads (packages.mjs sign-in).
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ vars.CI_SUITES_REF || 'main' }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+    - run: node _ci/suites/default/group.mjs plan
+      id: plan
+      env:
+        GROUP: ${{ inputs.group }}
+        PR: ${{ inputs.pr }}
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      suite-sha: ${{ steps.plan.outputs.suite-sha }}
+      go-linux: ${{ steps.plan.outputs.go-linux }}
+      go-windows: ${{ steps.plan.outputs.go-windows }}
+      rust-linux: ${{ steps.plan.outputs.rust-linux }}
+      rust-windows: ${{ steps.plan.outputs.rust-windows }}
+      tofu-linux: ${{ steps.plan.outputs.tofu-linux }}
+      tofu-windows: ${{ steps.plan.outputs.tofu-windows }}
+      cargo-linux: ${{ steps.plan.outputs.cargo-linux }}
+      cargo-windows: ${{ steps.plan.outputs.cargo-windows }}
+      go-services: ${{ steps.plan.outputs.go-services }}
+      rust-services: ${{ steps.plan.outputs.rust-services }}
+      tofu: ${{ steps.plan.outputs.tofu }}
+  go-linux:
+    enable-openid-connect: true
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.plan.outputs.sha }}
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ needs.plan.outputs.suite-sha }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+    - uses: ./_ci/actions/home-cache
+    - id: forgejo-clone
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/go/group.mjs prepare linux
+      env:
+        GROUP: ${{ inputs.group }}
+        TOKEN: ${{ steps.forgejo-clone.outputs.token }}
+    - uses: ./_ci/actions/setup-go
+      with:
+        go-version-file: _group/go.work
+    - uses: ./_ci/actions/rust-toolchain
+      if: needs.plan.outputs.cargo-linux == 'true'
+    - uses: ./_ci/actions/setup-opentofu
+      if: needs.plan.outputs.tofu-linux == 'true'
+      with:
+        tofu-version: ${{ needs.plan.outputs.tofu }}
+    - run: node _ci/suites/go/group.mjs services
+      if: needs.plan.outputs.go-services == 'true'
+      env:
+        GROUP: ${{ inputs.group }}
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/go/group.mjs test linux
+      env:
+        GROUP: ${{ inputs.group }}
+        PRIVATE_GO_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+    - name: Remove job services
+      if: always()
+      run: node _ci/suites/services.mjs stop
+    needs: plan
+    if: needs.plan.outputs.go-linux == 'true'
+  go-windows:
+    enable-openid-connect: true
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.plan.outputs.sha }}
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ needs.plan.outputs.suite-sha }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+    - uses: ./_ci/actions/home-cache
+    - id: forgejo-clone
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/go/group.mjs prepare windows
+      env:
+        GROUP: ${{ inputs.group }}
+        TOKEN: ${{ steps.forgejo-clone.outputs.token }}
+    - uses: ./_ci/actions/setup-go
+      with:
+        go-version-file: _group/go.work
+    - uses: ./_ci/actions/rust-toolchain
+      if: needs.plan.outputs.cargo-windows == 'true'
+    - uses: ./_ci/actions/setup-opentofu
+      if: needs.plan.outputs.tofu-windows == 'true'
+      with:
+        tofu-version: ${{ needs.plan.outputs.tofu }}
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/go/group.mjs test windows
+      env:
+        GROUP: ${{ inputs.group }}
+        PRIVATE_GO_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+    needs: plan
+    if: needs.plan.outputs.go-windows == 'true'
+    defaults:
+      run:
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
+  rust-linux:
+    enable-openid-connect: true
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.plan.outputs.sha }}
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ needs.plan.outputs.suite-sha }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+    - uses: ./_ci/actions/home-cache
+    - uses: ./_ci/actions/rust-toolchain
+      with:
+        toolchain: project
+        components: clippy
+    - id: forgejo-clone
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/rust/group.mjs prepare linux
+      id: prepare
+      env:
+        GROUP: ${{ inputs.group }}
+        TOKEN: ${{ steps.forgejo-clone.outputs.token }}
+    # A member whose Rust build runs Go (ordos's Go roles) builds with the Go its go.mod names.
+    - uses: ./_ci/actions/setup-go
+      if: steps.prepare.outputs.go != ''
+      with:
+        go-version-file: ${{ steps.prepare.outputs.go }}
+    # A member whose build makes files (ordos: music-core's model through uv) gets uv.
+    - uses: ./_ci/actions/setup-uv
+      if: steps.prepare.outputs.make == 'true'
+    - run: node _ci/suites/rust/group.mjs services
+      if: needs.plan.outputs.rust-services == 'true'
+      env:
+        GROUP: ${{ inputs.group }}
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/rust/group.mjs test linux
+      env:
+        GROUP: ${{ inputs.group }}
+        PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+    - name: Remove job services
+      if: always()
+      run: node _ci/suites/services.mjs stop
+    needs: plan
+    if: needs.plan.outputs.rust-linux == 'true'
+  rust-windows:
+    enable-openid-connect: true
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.plan.outputs.sha }}
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ needs.plan.outputs.suite-sha }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+    - uses: ./_ci/actions/home-cache
+    - uses: ./_ci/actions/rust-toolchain
+      with:
+        toolchain: project
+        components: clippy
+    - id: forgejo-clone
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/rust/group.mjs prepare windows
+      id: prepare
+      env:
+        GROUP: ${{ inputs.group }}
+        TOKEN: ${{ steps.forgejo-clone.outputs.token }}
+    # A member whose Rust build runs Go (ordos's Go roles) builds with the Go its go.mod names.
+    - uses: ./_ci/actions/setup-go
+      if: steps.prepare.outputs.go != ''
+      with:
+        go-version-file: ${{ steps.prepare.outputs.go }}
+    # A member whose build makes files (ordos: music-core's model through uv) gets uv.
+    - uses: ./_ci/actions/setup-uv
+      if: steps.prepare.outputs.make == 'true'
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/rust/group.mjs test windows
+      env:
+        GROUP: ${{ inputs.group }}
+        PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+    needs: plan
+    if: needs.plan.outputs.rust-windows == 'true'
+    defaults:
+      run:
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"

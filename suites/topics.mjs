@@ -27,15 +27,22 @@ export const serviceNames = Object.keys(serviceImages);
 // infra-bootstrap's list sets besides `ci-` (tofu/forgejo-repositories.tf).
 // no-take-up is read by the npm take-ups (packages.mjs) and by merge-queue, which writes no Go
 // bump onto its default branch (MQ-8); the suites dispatch no Go take-up of their own.
+// anvil-cargo is read by merge-queue alone: only in a repository carrying it are its crates
+// nodes of anvil's graph, group-tested with their Rust users and bumped by tag (ATT-55). A
+// repository without it is read as Go modules only, as before Cargo support.
+// anvil-sets has a repository's pull requests read for sets (MQ-13): merge-queue reads their
+// dependency links, and the go and rust suites' scope jobs read their companions (companions.mjs).
+// A repository without it makes no such read: each pull request is tested and lands alone.
+export const setsTopic = 'anvil-sets';
 export const settingTopics = [
   ...testTools.flatMap(tool => [`${tool}-test-linux`, `${tool}-test-windows`]),
-  'go-race', ...lints.map(lint => `rust-${lint}`), 'windows-powershell',
+  'go-race', 'go-cargo', ...lints.map(lint => `rust-${lint}`), 'windows-powershell',
   ...serviceNames.map(name => `service-${name}`),
   'cluster-image', 'web-image', 'web-static', 'web-history',
   'release-source', 'release-module', ...releaseToolchains.map(kind => `release-${kind}`),
   'version-from-manifest', 'version-four-part', 'app',
   ...Object.keys(rustBuilds).map(platform => `rust-build-${platform}`),
-  'release-external', 'release-tofu-provider', 'no-take-up',
+  'release-external', 'release-tofu-provider', 'no-take-up', 'anvil-cargo', setsTopic,
 ];
 const known = new Set(settingTopics);
 // What applies a repository where it runs, which strip-owner waits for before a merge is
@@ -66,6 +73,9 @@ export function resolve(entry, topics, repo = 'owner/repo') {
     if (linux || windows) section(tool).platforms = [...(linux || !windows ? ['ubuntu-latest'] : []), ...(windows ? ['windows-latest'] : [])];
   }
   if (on.has('go-race')) section('go').race = ['./...'];
+  // Go code whose tests run cargo (merge-queue's Cargo bumps): its test jobs set up the pinned Rust
+  // toolchain (actions/rust-toolchain), as release-tofu-provider's set up tofu.
+  if (on.has('go-cargo')) section('go').cargo = true;
   const rustLints = lints.filter(lint => on.has(`rust-${lint}`));
   if (rustLints.length) section('rust').lints = rustLints;
   if (on.has('windows-powershell')) section('powershell').windowsPowerShell = true;
