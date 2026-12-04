@@ -31,7 +31,7 @@ test('the main tag\'s commit is its revision annotation, null when nothing is ta
 
 // A repository of two commits, each with the files the tree must hold; runs main() in it with
 // docker and oras recorded, git and tar real.
-function publish(t, mode, tagged, at = 'second') {
+function publish(t, mode, tagged, at = 'second', served = true) {
   const cwd = process.cwd(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-action-'));
   t.after(() => { process.chdir(cwd); fs.rmSync(dir, {recursive: true, force: true}); });
   process.chdir(dir);
@@ -57,6 +57,14 @@ function publish(t, mode, tagged, at = 'second') {
       return;
     }
     calls.push([path.basename(cmd), args, options.input]);
+    // oras pull unpacks the artifact's one layer, the folder action, into -o.
+    if (path.basename(cmd) === 'oras' && args[0] === 'pull' && served) {
+      const out = args[args.indexOf('-o') + 1];
+      for (const file of ['actions/home-cache/action.yml', 'suites/default/ci.yml']) {
+        fs.mkdirSync(path.join(out, 'action', path.dirname(file)), {recursive: true});
+        fs.writeFileSync(path.join(out, 'action', file), 'x');
+      }
+    }
   };
   const read = (cmd, args) => {
     calls.push([path.basename(cmd), args]);
@@ -89,7 +97,13 @@ test('a push publishes the commit\'s tree and tags it main, signed in with the p
   assert.ok(push.includes(artifactType));
   assert.ok(push.includes(`org.opencontainers.image.revision=${commits.second}`));
   assert.equal(push.at(-1), 'action');
-  assert.deepEqual(calls.at(-1).slice(0, 2), ['oras', ['tag', '--registry-config', login[1][2], `${artifact}@sha256:${'d'.repeat(64)}`, 'main']]);
+  const tag = calls.find(([cmd, args]) => cmd === 'oras' && args[0] === 'tag');
+  assert.deepEqual(tag.slice(0, 2), ['oras', ['tag', '--registry-config', login[1][2], `${artifact}@sha256:${'d'.repeat(64)}`, 'main']]);
+  // Then reads what it published back signed in to nothing, as the runner will.
+  const pull = calls.at(-1)[1];
+  assert.equal(pull[0], 'pull');
+  assert.notEqual(pull[2], login[1][2]);
+  assert.equal(pull.at(-1), `${artifact}@sha256:${'d'.repeat(64)}`);
 });
 
 test('an older commit finishing late is published by its commit, and main stays', async t => {
@@ -104,4 +118,14 @@ test('a plan signs in to nothing and pushes nothing', async t => {
   assert.equal(result.moves, true);
   assert.equal(asked, undefined);
   assert.ok(!calls.some(([cmd, args]) => cmd === 'oras' && ['login', 'push', 'tag'].includes(args[0])));
+});
+
+test('a plan reads the published main back anonymously', async t => {
+  const {calls} = await publish(t, 'plan', 'first');
+  assert.equal(calls.at(-1)[1][0], 'pull');
+  assert.equal(calls.at(-1)[1].at(-1), `${artifact}:main`);
+});
+
+test('a publish whose artifact, read anonymously, lacks the files fails', async t => {
+  await assert.rejects(publish(t, 'publish', 'first', 'second', false), /read anonymously, has no action\/actions\/home-cache\/action\.yml/);
 });

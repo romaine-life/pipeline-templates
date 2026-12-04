@@ -79,6 +79,18 @@ export function packTree(commit, dir, exec = run) {
   return tree;
 }
 
+// Reads a published reference back as the runner will: signed in to nothing (a registry
+// config never written), unpacked, holding the files every workflow needs.
+export const needed = ['actions/home-cache/action.yml', 'suites/default/ci.yml'];
+export function readsAnonymously(oras, reference, dir, exec = run) {
+  const out = fs.mkdtempSync(path.join(dir, 'pulled-'));
+  exec(oras, ['pull', '--registry-config', path.join(dir, 'anonymous.json'), '-o', out, reference]);
+  for (const file of needed) {
+    if (!fs.existsSync(path.join(out, 'action', file))) throw new Error(`${reference}, read anonymously, has no action/${file}`);
+  }
+  console.log(`read ${reference} anonymously: action/${needed.join(' and action/')} are there`);
+}
+
 export async function main(mode, env = process.env, {exec = run, read = capture, spawn = spawnSync, token = jobToken} = {}) {
   if (mode !== 'plan' && mode !== 'publish') throw new Error('mode is plan or publish');
   const commit = env.GITHUB_SHA;
@@ -87,8 +99,8 @@ export async function main(mode, env = process.env, {exec = run, read = capture,
   try {
     const oras = installOras(dir, exec, read);
     const tree = packTree(commit, dir, exec);
-    for (const needed of ['actions/home-cache/action.yml', 'suites/default/ci.yml']) {
-      if (!fs.existsSync(path.join(tree, needed))) throw new Error(`the tree at ${commit} has no ${needed}`);
+    for (const file of needed) {
+      if (!fs.existsSync(path.join(tree, file))) throw new Error(`the tree at ${commit} has no ${file}`);
     }
     // The run's own sign-in, never the runner's shared Docker config.
     const config = ['--registry-config', path.join(dir, 'auth.json')];
@@ -99,6 +111,7 @@ export async function main(mode, env = process.env, {exec = run, read = capture,
     console.log(`main holds ${tagged || 'nothing yet'}; ${commit} ${moves ? 'takes main' : 'is older, so main stays'}`);
     if (mode === 'plan') {
       console.log(`would push ${artifact}:${commit}${moves ? ' and tag it main' : ''}`);
+      if (tagged) readsAnonymously(oras, `${artifact}:main`, dir, exec);
       return {commit, tagged, moves};
     }
     exec(oras, ['login', ...config, registry, '--username', 'nelson', '--password-stdin'],
@@ -114,6 +127,7 @@ export async function main(mode, env = process.env, {exec = run, read = capture,
       exec(oras, ['tag', ...config, `${artifact}@${pushed.digest}`, 'main']);
       console.log(`tagged ${artifact}@${pushed.digest} main`);
     }
+    readsAnonymously(oras, `${artifact}@${pushed.digest}`, dir, exec);
     return {commit, tagged, moves, digest: pushed.digest};
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});

@@ -62,8 +62,11 @@ repository's tree at that commit, without `.git`, as the OCI artifact
 - Runs go one at a time, and `main` moves only forward: a run whose commit comes before the
   one `main` holds publishes its commit's tag and leaves `main` alone, so a run finishing late
   never takes it back.
+- It then reads what it published back as the runner will, signed in to nothing, and fails
+  unless `actions/home-cache/action.yml` and `suites/default/ci.yml` are in it.
 
-A PR that changes how it does this shows what a push would publish, signed in to nothing.
+A PR that changes how it does this shows what a push would publish, signed in to nothing, and
+reads the published `main` back the same way.
 
 ### What applies a repository
 
