@@ -141,7 +141,7 @@ export async function readTopics(repo, {token = process.env.TOKEN, get = request
 // The owners' live repositories, as Forgejo's search returns them, each with its topics:
 // archived ones and mirrors aside. What acts on every repository (take-ups, suite upkeep) finds
 // them here and chooses by their topics, never by a list.
-export const owners = ['romaine-life', 'nelsong6'];
+export const owners = ['romaine-life', 'nelsong6', 'ordos'];
 export async function ownedRepositories({token = process.env.TOKEN, base = server(), get = request, archived = false} = {}) {
   const found = [];
   for (let page = 1; ; page++) {

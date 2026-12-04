@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {config, suitesOf, validate} from '../config.mjs';
-import {currentTopics, isSettingTopic, resolve, settingTopics, validTopic} from '../topics.mjs';
+import {currentTopics, isSettingTopic, ownedRepositories, resolve, settingTopics, validTopic} from '../topics.mjs';
 import {checkVariants} from '../fingerprints.mjs';
 import {serviceImages} from '../conventions.mjs';
 import {rustTargets} from '../layout.mjs';
@@ -179,4 +179,11 @@ test('Suite upkeep reads only what each repository carries: a gone CI_SUITES_REF
   assert.equal(await upkeep('apply', {repos, get, log: () => {}}), 2);
   assert.ok(calls.includes('DELETE romaine-life/piloted/actions/variables/CI_SUITES_REF'));
   assert.ok(calls.some(call => call.startsWith('POST romaine-life/pinned/actions/workflows/release%2Fdependencies.yml/')), 'the first pin is taken');
+});
+
+test("upkeep and take-ups act on the ordos organization's repositories as on romaine-life's and nelsong6's (ORD-23)", async () => {
+  const repo = (owner, name, more = {}) => ({full_name: `${owner}/${name}`, owner: {login: owner}, ...more});
+  const data = [repo('romaine-life', 'kb'), repo('nelsong6', 'tuner'), repo('ordos', 'sessions'), repo('someone', 'else'), repo('ordos', 'old', {archived: true})];
+  const found = await ownedRepositories({token: 't', base: 'https://forgejo.example', get: async () => ({data})});
+  assert.deepEqual(found.map(r => r.full_name), ['romaine-life/kb', 'nelsong6/tuner', 'ordos/sessions']);
 });

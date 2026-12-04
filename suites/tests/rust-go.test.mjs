@@ -217,9 +217,10 @@ test("a Go-building Rust build reaches our Go modules as the go suite does, afte
   const {goBuildEnvironment} = await import('../rust/environment.mjs');
   const given = {GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'url.x.insteadOf', GIT_CONFIG_VALUE_0: 'y'};
   const env = goBuildEnvironment('module forgejo.romaine.life/romaine-life/ordos\n\nrequire forgejo.romaine.life/romaine-life/kb v1.0.40\n', 'tok', given);
-  assert.equal(env.GOPRIVATE, 'forgejo.romaine.life/romaine-life/*,github.com/romaine-life/*');
-  assert.equal(env.GIT_CONFIG_COUNT, '3');
+  assert.equal(env.GOPRIVATE, 'forgejo.romaine.life/romaine-life/*,forgejo.romaine.life/ordos/*,github.com/romaine-life/*');
+  assert.equal(env.GIT_CONFIG_COUNT, '4');
   assert.equal(env.GIT_CONFIG_KEY_1, 'url.https://forgejo.romaine.life/romaine-life/.insteadOf');
   assert.equal(env.GIT_CONFIG_KEY_2, 'http.https://forgejo.romaine.life/romaine-life/.extraheader');
+  assert.equal(env.GIT_CONFIG_KEY_3, 'http.https://forgejo.romaine.life/ordos/.extraheader');
   assert.deepEqual(goBuildEnvironment('module x\n\nrequire golang.org/x/sys v0.1.0\n', 'tok', given), {});
 });

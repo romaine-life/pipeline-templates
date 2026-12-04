@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import {capture} from '../lib.mjs';
-// Our Go modules' prefixes. A module is named for where it lives, forgejo.romaine.life/romaine-life/
-// (AGT-85); github.com/romaine-life/ is the older name, after the GitHub push mirrors, which the
-// modules named before it keep. Both come from Forgejo.
-export const prefixes = ['forgejo.romaine.life/romaine-life/', 'github.com/romaine-life/'];
+// Our Go modules' prefixes. A module is named for where it lives, forgejo.romaine.life/<owner>/
+// (AGT-85), its owner romaine-life or the ordos organization (ORD-23); github.com/romaine-life/ is
+// the older name, after the GitHub push mirrors, which the modules named before it keep. All come
+// from Forgejo.
+export const moduleOwners = ['romaine-life', 'ordos'];
+export const prefixes = [...moduleOwners.map(owner => `forgejo.romaine.life/${owner}/`), 'github.com/romaine-life/'];
 export const ours = path => prefixes.some(prefix => path.startsWith(prefix));
 // Our Go modules come from Forgejo through git, never through a Go
 // proxy: a new tag is on Forgejo the moment it's pushed, while the home proxy (Artifact Keeper,
@@ -14,10 +16,10 @@ export function goPrivate(goMod, token, server = process.env.GITHUB_SERVER_URL |
   const requirements = goMod.split(/\r?\n/).filter(line => !line.startsWith('module ')).join('\n');
   if (!prefixes.some(prefix => requirements.includes(prefix))) return null;
   // A github.com name is rewritten to Forgejo; a forgejo.romaine.life one is fetched there as
-  // named. The sign-in covers both, being for Forgejo's romaine-life/.
-  const base = `${server.replace(/\/$/, '')}/romaine-life/`;
-  const git = [[`url.${base}.insteadOf`, 'https://github.com/romaine-life/']];
-  if (token) git.push([`http.${base}.extraheader`, `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`]);
+  // named. The sign-in covers both, being for each owner's folder on Forgejo.
+  const base = owner => `${server.replace(/\/$/, '')}/${owner}/`;
+  const git = [[`url.${base('romaine-life')}.insteadOf`, 'https://github.com/romaine-life/']];
+  if (token) for (const owner of moduleOwners) git.push([`http.${base(owner)}.extraheader`, `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`]);
   const privateModules = prefixes.map(prefix => `${prefix}*`).join(',');
   return {env: {GOPRIVATE: privateModules, GONOSUMDB: privateModules}, git};
 }
