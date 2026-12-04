@@ -33,8 +33,10 @@ function library({jobs: byRun = {}, artifacts = {}, logs = {}, runs, files = []}
   };
   return {get, calls};
 }
-// A release/group.yml run anvil dispatched at head.
-const dispatched = (id, over = {}) => ({id, workflow_id: 'release/group.yml', commit_sha: head, event: 'workflow_dispatch', trigger_user: {login: 'merge-queue'}, ...over});
+// A release/group.yml run anvil dispatched at head, as Forgejo's API lists it: its event is empty,
+// since Forgejo names no webhook event for a dispatch (modules/webhook/type.go Event), and the
+// dispatch is its trigger_event.
+const dispatched = (id, over = {}) => ({id, workflow_id: 'release/group.yml', commit_sha: head, event: '', trigger_event: 'workflow_dispatch', trigger_user: {login: 'merge-queue'}, ...over});
 // anvil's plan p1: o/lib at head, with o/app prebuilt at v0.3.7.
 const anvilPlan = (over = {}) => ({version: 1, id: 'p1', repo: 'o/lib', head, members: [{repo: 'o/app', prebuild: true, tag: 'v0.3.7'}, {repo: 'o/mod', prebuild: false}], ...over});
 const plans = (over = {}) => async id => { assert.equal(id, 'p1'); return Buffer.from(JSON.stringify(anvilPlan(over))); };
@@ -71,7 +73,8 @@ test('a release builds when no prebuild run proves it', async () => {
   // Only a run anvil dispatched: merge-queue's workflow_dispatch.
   await refused({...good, runs: [dispatched(9, {trigger_user: {login: 'nelson'}})]}, 'a run someone else dispatched');
   await refused({...good, runs: [dispatched(9, {trigger_user: null})]}, 'a run with no trigger user');
-  await refused({...good, runs: [dispatched(9, {event: 'push'})]}, 'a push run of a workflow named release/group.yml');
+  await refused({...good, runs: [dispatched(9, {event: 'push', trigger_event: 'push'})]}, 'a push run of a workflow named release/group.yml');
+  await refused({...good, runs: [dispatched(9, {event: 'pull_request', trigger_event: 'workflow_dispatch'})]}, 'a pull request run claiming a dispatch');
   // A library whose head holds a workflow of its own that would run as release/group.yml.
   for (const file of ['.forgejo/workflows/release/group.yml', '.gitea/workflows/release/group.yml', '.github/workflows/release/group.yml']) await refused({...good, files: [file]}, `the library holds ${file}`);
   // The attested plan must be anvil's, for the trailer's library and head, with this app prebuilt at this tag.
@@ -90,6 +93,30 @@ test('a release builds when no prebuild run proves it', async () => {
   assert.deepEqual(untouched.calls, []);
   // Files the read token can't download fail the lookup, which the release takes as building.
   await assert.rejects(find(library(good), {probe: async () => false}), /can't be downloaded/);
+});
+
+test('a dispatch is taken whether Forgejo lists its event empty, as it does, or named, as GitHub does', async () => {
+  const good = {runs: [dispatched(9)], jobs: {9: jobs(9)}, artifacts: {9: kept(9)}, logs: {90: attest()}};
+  assert.equal((await find(library(good))).run, 9);
+  assert.equal((await find(library({...good, runs: [dispatched(9, {event: 'workflow_dispatch'})]}))).run, 9);
+});
+
+test('a miss says, for each prebuild run, why it was refused, and on another fingerprint which inputs differ', async () => {
+  const miss = async (setup, over = {}) => { const logs = []; assert.equal(await find(library({runs: [dispatched(9)], ...setup}), {log: line => logs.push(line), ...over}), null); return logs.join('\n'); };
+  const good = {jobs: {9: jobs(9)}, artifacts: {9: kept(9)}, logs: {90: attest()}};
+  const said = (text, pattern) => { assert.match(text, /No prebuild run at o\/lib@bbbbbbbbbbbb built these exact inputs as this release; building/); assert.match(text, pattern); };
+  said(await miss({...good, runs: [dispatched(9, {event: 'push', trigger_event: 'push'})]}), /run 9: not a dispatch \(event "push", trigger_event "push"\)/);
+  said(await miss({...good, runs: [dispatched(9, {trigger_user: {login: 'nelson'}})]}), /run 9: dispatched by nelson, not merge-queue/);
+  said(await miss({...good, jobs: {9: jobs(9, {linux: 'failure'})}}), /run 9: build-linux failure/);
+  said(await miss({...good, artifacts: {9: []}}), /run 9: keeps no prebuilt-o\.app-go for an hour more/);
+  said(await miss({...good, logs: {90: attest({repo: 'o/other'})}}), /run 9: its plan job attests no build of o\/app/);
+  said(await miss({...good, logs: {90: attest({tag: 'v0.3.8'})}}), /run 9: its plan job attests o\/app at v0\.3\.8, not v0\.3\.7/);
+  // Another fingerprint: the inputs whose digests differ, named.
+  const inputs = {files: 'aaa', suite: 'bbb', stamp: 'ccc', topics: 'ddd'};
+  said(await miss({...good, logs: {90: attest({fingerprint: 'g', inputs: {...inputs, files: 'zzz', topics: 'yyy'}})}}, {inputs}), /run 9: its plan job attests fingerprint g, not this release's f: the inputs that differ are files, topics/);
+  said(await miss({...good, logs: {90: attest({fingerprint: 'g'})}}, {inputs}), /run 9: its plan job attests fingerprint g, not this release's f, and names no inputs to compare/);
+  said(await miss(good, {readPlan: async () => { throw new Error('HTTP 410'); }}), /run 9: plan p1 can't be read from anvil \(HTTP 410\)/);
+  said(await miss(good, {readPlan: plans({members: [{repo: 'o/app', prebuild: true, tag: 'v0.3.8'}]})}), /run 9: plan p1 doesn't prebuild o\/app at v0\.3\.7 for o\/lib@bbbbbbbbbbbb/);
 });
 
 test('the trailer names one library repository and head, or nothing', () => {
@@ -126,6 +153,12 @@ test("the merged pull request's build comes first, then the landing's prebuild, 
     assert.deepEqual(seen.splice(0), ['pull']);
     assert.deepEqual(await all({pull: null, anvil: {run: 9, repo: 'o/lib'}}), {local: 9, repo: 'o/lib', external: ''});
     assert.deepEqual(seen.splice(0), ['pull', 'anvil']);
+    // The release says its fingerprint and its inputs' digests, and the prebuild lookup gets the digests.
+    assert.match(logs.join('\n'), /This release's build fingerprint is [0-9a-f]{64} \(v0\.3\.7; its inputs' digests \{"files":"[0-9a-f]{12}"/);
+    let given;
+    await all({pull: null, extra: {findPrebuilt: async args => { given = args.inputs; return null; }}});
+    assert.deepEqual(Object.keys(given), ['files', 'parts', 'patterns', 'repository', 'settings', 'stamp', 'suite', 'topics', 'version']);
+    seen.splice(0);
     assert.deepEqual(await all({pull: null, throws: true}), {local: '', repo: '', external: ''});
     assert.match(logs.at(-1), /landing's prebuild failed, so the release builds: down/);
     // A commit with no trailer never looks for a prebuild.

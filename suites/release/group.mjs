@@ -48,10 +48,10 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {output, suites, hash, safePath, suiteCommit} from '../lib.mjs';
 import {config} from '../config.mjs';
 import {validTopic} from '../topics.mjs';
-import {tree} from '../fingerprints.mjs';
+import {canonical, tree} from '../fingerprints.mjs';
 import {audiences, jobToken} from '../forgejo-token.mjs';
 import {artifactClient, zipFolder} from '../artifacts.mjs';
-import {anvil, buildFingerprint, fetchPlan, prebuiltName, suiteInputs} from './prior-build.mjs';
+import {anvil, buildInputs, fetchPlan, inputDigests, prebuiltName, suiteInputs} from './prior-build.mjs';
 import {shape} from './predict.mjs';
 import {addGitConfig} from '../rust/environment.mjs';
 export {anvil, fetchPlan};
@@ -363,8 +363,10 @@ export function memberRelease(member) {
   const other = [...new Set(release.parts.map(part => part.toolchain))].filter(kind => !toolchains.includes(kind));
   if (other.length) return {skip: `its release builds with ${other.join(', ')}, which the prebuild doesn't set up`};
   const plan = {matrix: {include: release.parts}};
-  const fingerprint = buildFingerprint({cfg, version: member.tag, entries: tree(), plan, suite: suiteInputs([...new Set(release.parts.map(part => part.toolchain))]), repository: member.repo});
-  return {parts: release.parts, fingerprint, go: release.parts.some(part => part.toolchain === 'go' || part.go) ? goToolchain('.') : null, rust: release.parts.some(part => part.toolchain === 'rust') ? rustToolchain('.') : null};
+  const inputs = buildInputs({cfg, version: member.tag, entries: tree(), plan, suite: suiteInputs([...new Set(release.parts.map(part => part.toolchain))]), repository: member.repo});
+  // The fingerprint and its inputs' digests, which a release whose fingerprint differs compares
+  // with its own to name what differs (prior-build.mjs findAnvil).
+  return {parts: release.parts, fingerprint: hash(canonical(inputs)), inputs: inputDigests(inputs), go: release.parts.some(part => part.toolchain === 'go' || part.go) ? goToolchain('.') : null, rust: release.parts.some(part => part.toolchain === 'rust') ? rustToolchain('.') : null};
 }
 // The most common of a list (the first of the most common).
 const commonest = values => [...values.reduce((counts, value) => counts.set(value, (counts.get(value) || 0) + 1), new Map())].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
@@ -403,7 +405,7 @@ export function assign(releases) {
 }
 // A message on one line, its line breaks spaces.
 export const oneLine = text => String(text).replace(/\s*[\r\n]+\s*/g, ' ');
-export const attestation = (plan, member, release) => `${marker} ${JSON.stringify({repo: member.repo, commit: member.commit, tag: member.tag, fingerprint: release.fingerprint, parts: release.parts.map(part => part.id), plan: plan.id})}`;
+export const attestation = (plan, member, release) => `${marker} ${JSON.stringify({repo: member.repo, commit: member.commit, tag: member.tag, fingerprint: release.fingerprint, parts: release.parts.map(part => part.id), plan: plan.id, ...(release.inputs ? {inputs: release.inputs} : {})})}`;
 
 // Each member's release, read in its checkout under root, one at a time (the suites read the
 // working directory).

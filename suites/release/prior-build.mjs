@@ -98,13 +98,18 @@ export const readTemplate=oid=>packaged.has(oid) ? fs.readFileSync(packaged.get(
 // What a release build reads: the files a merge's release reads (release.build, tests and
 // documentation aside), the version it stamps, the suite files that build it, the repository's
 // settings and the parts it builds. BUILD_TIME is left out: the release says when it was built.
-export function buildFingerprint({cfg,version,entries=tree(),plan=releasePlan(cfg),suite=suiteInputs([...new Set(plan.matrix.include.map(part=>part.toolchain))]),repository=process.env.GITHUB_REPOSITORY}) {
+export function buildInputs({cfg,version,entries=tree(),plan=releasePlan(cfg),suite=suiteInputs([...new Set(plan.matrix.include.map(part=>part.toolchain))]),repository=process.env.GITHUB_REPOSITORY}) {
   if(!/^[\w.+-]+$/.test(version || ''))throw new Error('a build fingerprint needs the version it stamps');
   const read=file=>{const entry=entries.find(entry=>entry.path===file);return entry?capture('git',['show',entry.oid]):null;};
   const patterns=[...new Set(releaseInputs(cfg,read))].sort();
   const files=entries.filter(entry=>input(entry.path,'release.build',patterns,releaseOwn(cfg))).sort((a,b)=>a.path.localeCompare(b.path));
-  return hash(canonical({version:2,repository,suite,stamp:version,topics:cfg.topics || [],settings:settings(cfg),parts:plan.matrix.include,patterns,files}));
+  return {version:2,repository,suite,stamp:version,topics:cfg.topics || [],settings:settings(cfg),parts:plan.matrix.include,patterns,files};
 }
+export const buildFingerprint=options=>hash(canonical(buildInputs(options)));
+// Each input's own digest (its first 12 hex digits), printed beside a fingerprint: two builds
+// whose fingerprints differ compare these to name what differs (PIPT-104).
+export const inputDigests=inputs=>Object.fromEntries(Object.keys(inputs).sort().map(key=>[key,hash(canonical(inputs[key] ?? null)).slice(0,12)]));
+export const differing=(a,b)=>[...new Set([...Object.keys(a || {}),...Object.keys(b || {})])].sort().filter(key=>a?.[key]!==b?.[key]);
 // An external part's: the same files, stamp and settings, with the part itself as the build's
 // one part and the suite files its workflow runs in place of check-build's.
 export function externalFingerprint({cfg,part,version,entries=tree(),repository=process.env.GITHUB_REPOSITORY,suite}) {
@@ -129,16 +134,26 @@ export async function attested(run,job,fingerprint,get,url,mark=marker) {
 // (that JSON), else null.
 export async function logProof(job,mark,get,url,accept) {
   for(let attempt=job.attempt || 1;attempt>=1;attempt--) {
-    const log=await get(`${url}/actions/jobs/${job.id}/logs?attempt=${attempt}&q=${encodeURIComponent(mark)}&format=ndjson`,{text:true,allow404:true});
-    for(const line of (log || '').split('\n').filter(Boolean)) {
-      const content=JSON.parse(line).content || '';
-      if(!content.startsWith(mark))continue;
-      let proof;
-      try {proof=JSON.parse(content.slice(mark.length));} catch {continue;}
-      if(accept(proof))return proof;
-    }
+    const proof=(await attemptProofs(job,attempt,mark,get,url)).find(accept);
+    if(proof)return proof;
   }
   return null;
+}
+// Every line of a job's log, at every attempt, marked mark, as its JSON.
+export async function logProofs(job,mark,get,url) {
+  const proofs=[];
+  for(let attempt=job.attempt || 1;attempt>=1;attempt--)proofs.push(...await attemptProofs(job,attempt,mark,get,url));
+  return proofs;
+}
+async function attemptProofs(job,attempt,mark,get,url) {
+  const log=await get(`${url}/actions/jobs/${job.id}/logs?attempt=${attempt}&q=${encodeURIComponent(mark)}&format=ndjson`,{text:true,allow404:true});
+  const proofs=[];
+  for(const line of (log || '').split('\n').filter(Boolean)) {
+    const content=JSON.parse(line).content || '';
+    if(!content.startsWith(mark))continue;
+    try {proofs.push(JSON.parse(content.slice(mark.length)));} catch {}
+  }
+  return proofs;
 }
 
 // merge-queue's attestation of a run it started (MQ-12): a commit status on the run's head,
@@ -294,14 +309,18 @@ export const shadowingWorkflows=['.forgejo','.gitea','.github'].map(dir=>`${dir}
 // at the head the trailer names), newest first: a run anvil dispatched (workflow_dispatch, by
 // merge-queue), whose plan job and every build job this release's parts ran on succeeded, which
 // keeps each part's files for an hour or more, and whose plan job's log attests this repository,
-// this tag and this build's fingerprint (CI_PREBUILT_V1) for exactly these parts. The plan job
+// this tag and this build's fingerprint (CI_PREBUILT_V1) for exactly these parts. Forgejo lists a
+// dispatched run with an empty event (it names no webhook event for a dispatch, modules/webhook
+// Event) and the dispatch as its trigger_event, which is what says a run was dispatched (PIPT-104). The plan job
 // runs no repository code, and its log is the run's own, as a scope job's is: the library's pull
 // request can't write it. The attested plan must be anvil's, for this library and head, with
 // this app prebuilt at this tag: the trailer names a landing anvil planned, not any repository.
 // A library whose head holds a workflow of its own that would run as release/group.yml proves
 // nothing: the run could be that file's. Another repository's runs and files, and the plan, are
-// read with a read token (actions/forgejo-token).
-export async function findAnvil({source,fingerprint,parts,version=process.env.VERSION,repository=process.env.GITHUB_REPOSITORY,server=process.env.GITHUB_SERVER_URL,token,get,readPlan,now=Date.now(),probe=zipReadable,log=console.log}) {
+// read with a read token (actions/forgejo-token). A miss says, for each run, why it was refused,
+// and for an attestation of another fingerprint, which of inputs (inputDigests) differ.
+export const dispatchedRun=run=>run.trigger_event==='workflow_dispatch' && ['','workflow_dispatch'].includes(run.event ?? '');
+export async function findAnvil({source,fingerprint,inputs,parts,version=process.env.VERSION,repository=process.env.GITHUB_REPOSITORY,server=process.env.GITHUB_SERVER_URL,token,get,readPlan,now=Date.now(),probe=zipReadable,log=console.log}) {
   if(!source)return null;
   const where=`${source.repo}@${source.head.slice(0,12)}`;
   if(!token){log(`This commit names the prebuild at ${where}, but the job has no read token for it; building`);return null;}
@@ -317,30 +336,53 @@ export async function findAnvil({source,fingerprint,parts,version=process.env.VE
     if(await get(`${url}/contents/${file}?ref=${source.head}`,{allow404:true})){log(`${where} holds ${file}, a workflow of its own that would run as release/group.yml, so no run there proves a prebuild; building`);return null;}
   }
   const plans=new Map();
-  const planned=async proof=>{
+  // Why the plan an attestation names doesn't stand behind it, or '' when it does.
+  const unplanned=async proof=>{
     if(!plans.has(proof.plan))plans.set(proof.plan,(async()=>{
-      try {return JSON.parse(Buffer.from(await readPlan(proof.plan)).toString('utf8'));}
-      catch(error){log(`Plan ${proof.plan} can't be read from anvil (${error.message})`);return null;}
+      try {return {plan:JSON.parse(Buffer.from(await readPlan(proof.plan)).toString('utf8'))};}
+      catch(error){return {error:error.message};}
     })());
-    const plan=await plans.get(proof.plan);
-    return plan?.version===1 && plan.id===proof.plan && plan.repo===source.repo && plan.head===source.head && Array.isArray(plan.members) && plan.members.some(member=>member?.prebuild===true && member.repo===repository && member.tag===version);
+    const {plan,error}=await plans.get(proof.plan);
+    if(error)return `plan ${proof.plan} can't be read from anvil (${error})`;
+    if(plan?.version!==1 || plan.id!==proof.plan)return `plan ${proof.plan} isn't a version 1 plan of that id`;
+    if(plan.repo!==source.repo || plan.head!==source.head || !Array.isArray(plan.members) || !plan.members.some(member=>member?.prebuild===true && member.repo===repository && member.tag===version))return `plan ${proof.plan} doesn't prebuild ${repository} at ${version} for ${where}`;
+    return '';
   };
+  const sameParts=proof=>Array.isArray(proof.parts) && [...proof.parts].sort().join('\0')===[...ids].sort().join('\0');
+  const covers=proof=>proof.repo===repository && proof.tag===version && proof.fingerprint===fingerprint && sameParts(proof) && typeof proof.plan==='string';
+  // Why none of a plan job's attestations covers this release.
+  const uncovered=proofs=>{
+    const mine=proofs.filter(proof=>proof.repo===repository);
+    if(!mine.length)return `its plan job attests no build of ${repository}`;
+    const proof=mine.find(proof=>proof.tag===version) || mine[0];
+    if(proof.tag!==version)return `its plan job attests ${repository} at ${proof.tag}, not ${version}`;
+    if(!sameParts(proof))return `its plan job attests the parts ${JSON.stringify(proof.parts)}, not ${JSON.stringify(ids)}`;
+    if(typeof proof.plan!=='string')return 'its plan job attests no plan';
+    const differ=proof.inputs && inputs ? differing(proof.inputs,inputs) : null;
+    return `its plan job attests fingerprint ${proof.fingerprint}, not this release's ${fingerprint}${differ ? `: the inputs that differ are ${differ.join(', ') || 'none of those named'}` : ', and names no inputs to compare'}`;
+  };
+  const refused=[];
   for(const run of runs) {
-    if(run.event!=='workflow_dispatch' || run.trigger_user?.login!==anvilUser)continue;
+    const refuse=why=>refused.push(`run ${run.id}: ${why}`);
+    if(!dispatchedRun(run)){refuse(`not a dispatch (event ${JSON.stringify(run.event)}, trigger_event ${JSON.stringify(run.trigger_event)})`);continue;}
+    if(run.trigger_user?.login!==anvilUser){refuse(`dispatched by ${run.trigger_user?.login ?? 'nobody'}, not ${anvilUser}`);continue;}
     const jobs=await get(`${url}/actions/runs/${run.id}/jobs`),planJob=jobs.find(job=>job.name==='plan');
-    if(planJob?.status!=='success' || needed.some(name=>jobs.find(job=>job.name===name)?.status!=='success'))continue;
+    const unfinished=['plan',...needed].filter(name=>jobs.find(job=>job.name===name)?.status!=='success');
+    if(unfinished.length){refuse(unfinished.map(name=>`${name} ${jobs.find(job=>job.name===name)?.status ?? 'absent'}`).join(', '));continue;}
     const artifacts=await get(`${url}/actions/runs/${run.id}/artifacts`);
     const kept=ids.map(id=>artifacts.find(artifact=>artifact.name===prebuiltName(repository,id) && !artifact.expired && Date.parse(artifact.expires_at)>now+3600e3));
-    if(kept.some(artifact=>!artifact))continue;
-    const covers=proof=>proof.repo===repository && proof.tag===version && proof.fingerprint===fingerprint && Array.isArray(proof.parts) && [...proof.parts].sort().join('\0')===[...ids].sort().join('\0') && typeof proof.plan==='string';
-    const proof=await logProof(planJob,prebuiltMarker,get,url,covers);
-    if(!proof || !await planned(proof))continue;
+    if(kept.some(artifact=>!artifact)){refuse(`keeps no ${ids.filter((id,i)=>!kept[i]).map(id=>prebuiltName(repository,id)).join(', ')} for an hour more`);continue;}
+    const proofs=await logProofs(planJob,prebuiltMarker,get,url),proof=proofs.find(covers);
+    if(!proof){refuse(uncovered(proofs));continue;}
+    const why=await unplanned(proof);
+    if(why){refuse(why);continue;}
     // The finalize job downloads with the same kind of token: proven here, while building is still the fallback.
     if(!await probe(`${url}/actions/artifacts/${kept[0].id}/zip`,token))throw new Error(`prebuild run ${run.id}'s files can't be downloaded with a read token`);
     log(`Prebuild run ${run.html_url || run.id} at ${where} built these exact inputs as this release; publishing its files`);
     return {run:run.id,repo:source.repo,artifacts:kept};
   }
   log(`No prebuild run at ${where} built these exact inputs as this release; building`);
+  for(const line of refused)log(`  ${line}`);
   return null;
 }
 
@@ -353,11 +395,16 @@ export async function findAll({cfg,plan,version,find=findPrior,findExternal=find
   // A release whose own part is only its joined image builds nothing here: the image's PR build
   // is found by its own fingerprint (cluster-service/prior-image.mjs).
   if(localBuilds(plan)) {
-    let fingerprint;
-    try {fingerprint=buildFingerprint({cfg,version,plan});local=await find({fingerprint,parts:plan.matrix.include.map(part=>part.id)});}
+    let fingerprint,inputs;
+    try {
+      const read=buildInputs({cfg,version,plan});
+      fingerprint=hash(canonical(read));inputs=inputDigests(read);
+      log(`This release's build fingerprint is ${fingerprint} (${version}; its inputs' digests ${JSON.stringify(inputs)})`);
+      local=await find({fingerprint,parts:plan.matrix.include.map(part=>part.id)});
+    }
     catch(error){log(`::warning::Looking for the pull request's build failed, so the release builds: ${error.message}`);}
     if(!local && source && fingerprint) {
-      try {local=await findPrebuilt({source,fingerprint,parts:plan.matrix.include,version,token,log});repo=local?.repo ?? '';}
+      try {local=await findPrebuilt({source,fingerprint,inputs,parts:plan.matrix.include,version,token,log});repo=local?.repo ?? '';}
       catch(error){log(`::warning::Looking for the landing's prebuild failed, so the release builds: ${error.message}`);}
     }
   }

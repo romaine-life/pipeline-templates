@@ -8,7 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {hash} from '../lib.mjs';
 import {config} from '../config.mjs';
 import {releasePlan} from '../release/plan.mjs';
-import {buildFingerprint} from '../release/prior-build.mjs';
+import {buildFingerprint, buildInputs, differing, inputDigests} from '../release/prior-build.mjs';
 import {anvil, assign, attestation, oneLine, buildAll, buildEnvironment, cargoRoutes, fetchPlan, goProxy, lockSources, memberRelease, parseInput, parsePlan, planRepo, planRepoDir, planRepos, readReleases, readToken, recreate, recreateAll, sourceRepo, spawnWith, takenCrates} from '../release/group.mjs';
 import {addGitConfig} from '../rust/environment.mjs';
 
@@ -238,6 +238,11 @@ test("a member's attested fingerprint is the one its release run computes at the
     const cfg = config('o/app', member.topics);
     assert.equal(read.release.fingerprint, buildFingerprint({cfg, version: 'v0.3.7', plan: releasePlan(cfg)}));
     assert.notEqual(read.release.fingerprint, buildFingerprint({cfg, version: 'v0.3.8', plan: releasePlan(cfg)}));
+    // Its inputs' digests are the release's own, so a release that misses can name what differs.
+    const inputs = buildInputs({cfg, version: 'v0.3.7', plan: releasePlan(cfg)});
+    assert.deepEqual(read.release.inputs, inputDigests(inputs));
+    assert.deepEqual(Object.keys(read.release.inputs), ['files', 'parts', 'patterns', 'repository', 'settings', 'stamp', 'suite', 'topics', 'version']);
+    assert.deepEqual(differing(read.release.inputs, inputDigests(buildInputs({cfg, version: 'v0.3.8', plan: releasePlan(cfg)}))), ['stamp']);
     // A module builds nothing; a release that can't be read builds after landing, saying why.
     assert.match(memberRelease({...member, topics: ['ci-go', 'ci-release', 'release-module']}).skip, /module/);
     process.chdir(from);
@@ -265,6 +270,8 @@ test('each runner builds what its members need there, with one Go and one Rust, 
   assert.equal(oneLine('bad yaml:\r\nCI_PREBUILT_V1 {}\n  at line 2'), 'bad yaml: CI_PREBUILT_V1 {} at line 2');
   const line = attestation({id: 'p1'}, {repo: 'o/a', commit: sha(5), tag: 'v0.3.7'}, chosen[0].release);
   assert.equal(line, `CI_PREBUILT_V1 ${JSON.stringify({repo: 'o/a', commit: sha(5), tag: 'v0.3.7', fingerprint: 'fa', parts: ['go', 'go-windows-amd64-c-shared'], plan: 'p1'})}`);
+  // With its inputs' digests, which a release whose fingerprint differs compares with its own.
+  assert.equal(attestation({id: 'p1'}, {repo: 'o/a', commit: sha(5), tag: 'v0.3.7'}, {...chosen[0].release, inputs: {files: 'aaa'}}), `CI_PREBUILT_V1 ${JSON.stringify({repo: 'o/a', commit: sha(5), tag: 'v0.3.7', fingerprint: 'fa', parts: ['go', 'go-windows-amd64-c-shared'], plan: 'p1', inputs: {files: 'aaa'}})}`);
 });
 
 test("each part builds with the release build job's environment, as its app, through anvil's module proxy and a module cache of its own", async () => {
