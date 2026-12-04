@@ -17,8 +17,11 @@ export const forgejoTokenScopes=['write:organization','write:repository','write:
 // Forgejo on SQLite, set up as upstream's provider tests expect (svalabs/terraform-provider-forgejo's
 // docker/app.ini), its administrator made before the server starts. Its ROOT_URL is the address
 // the tests reach it at, which the container learns only once it runs on the network, so the
-// script writes the configuration itself.
+// script writes the configuration itself. It stands in for the image's entrypoint, whose
+// docker-setup.sh makes GITEA_TEMP, the folder Forgejo makes a repository in first, so it makes
+// that too: without it every repository create answers 500 (stat /tmp/gitea).
 export const forgejoScript=String.raw`set -eu
+mkdir -p "$GITEA_TEMP"
 ip=$(hostname -i)
 w=/tmp/ci-forgejo
 mkdir -p "$w/data" "$w/repos"

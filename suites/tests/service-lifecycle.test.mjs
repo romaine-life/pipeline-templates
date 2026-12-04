@@ -117,6 +117,9 @@ test('Forgejo starts as its script, makes its administrator, and hands the tests
     assert.equal(run[run.indexOf('--entrypoint')+1],'sh');
     assert.deepEqual(run.slice(run.indexOf(image)+1),['-c',forgejoScript]);
     assert.match(forgejoScript,/ROOT_URL = http:\/\/\$ip:3000\//);
+    // The image's entrypoint (docker-setup.sh), which the script stands in for, makes GITEA_TEMP, where
+    // Forgejo makes a repository first: without it every repository create answers 500.
+    assert.match(forgejoScript,/^mkdir -p "\$GITEA_TEMP"$/m);
     assert.deepEqual(asked,{host:'172.18.0.4',password});
     assert.deepEqual(env,{CI_SERVICE_NETWORK:env.CI_SERVICE_NETWORK,FORGEJO_HOST:'http://172.18.0.4:3000',FORGEJO_USERNAME:'tfadmin',FORGEJO_PASSWORD:password,FORGEJO_API_TOKEN:'f'.repeat(40)});
     stopServices({read:()=>'',execute:()=>{}});
