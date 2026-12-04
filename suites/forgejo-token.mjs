@@ -16,6 +16,9 @@ export const audiences = {
   write: 'u:1:a9240048-3b8f-42a0-b7ce-e592cd75d441',
   // write:repository, for pipeline-templates' suite-upkeep.yml, tofu-providers.yml and home-sync.yml.
   'romaine-life/pipeline-templates': 'u:1:ea00c132-73be-459f-ab1f-f0c02dba494d',
+  // write:package, for pipeline-templates' publish-action.yml on main (push or dispatch), which
+  // publishes the repository's tree as the action artifact (suites/publish-action.mjs, FRUN-5).
+  actionPublish: 'u:1:bbe8378d-188e-4699-ace6-07c532917c8c',
 };
 
 // The audience for an access level in a repository. Write is the suites' integration, which

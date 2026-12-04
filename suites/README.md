@@ -45,6 +45,26 @@ owners' live repositories on the suites, found by their own topics as a take-up 
 
 A PR that changes how it does this shows what it would do.
 
+### The action artifact
+
+Actions reach a runner as a versioned artifact, never a git checkout (FRUN-5). After each push
+to main here, the `Publish action` workflow (`suites/publish-action.mjs`) publishes the
+repository's tree at that commit, without `.git`, as the OCI artifact
+`forgejo.romaine.life/romaine-life/pipeline-templates/action`, tagged with the commit and
+`main`: `uses: romaine-life/pipeline-templates/actions/<x>@main` is the `main` tag, path
+`actions/<x>` inside it. It is one gzip tar layer titled `action`, of artifact type
+`application/vnd.romaine-life.action.v1`, with the commit as its
+`org.opencontainers.image.revision`; anyone reads it without signing in.
+
+- oras, which pushes it, is copied out of its image, pinned by digest through Artifact Keeper.
+- The run signs in with its own token for the integration `pipeline-templates-action-publish`
+  (`write:package`, on a push or dispatch of main only).
+- Runs go one at a time, and `main` moves only forward: a run whose commit comes before the
+  one `main` holds publishes its commit's tag and leaves `main` alone, so a run finishing late
+  never takes it back.
+
+A PR that changes how it does this shows what a push would publish, signed in to nothing.
+
 ### What applies a repository
 
 Two kinds of setting topic name what applies the repository where it runs, when something
