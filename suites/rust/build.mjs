@@ -8,6 +8,7 @@ import {buildRoms, gbaTarget} from './gba.mjs';
 import {mingwRuntimeImports} from '../mingw.mjs';
 import {zipDirectory} from '../release/zip.mjs';
 import {assetName} from '../release/assets.mjs';
+import {checkManifest} from '../release/manifest.mjs';
 import {compileEnvironment, rustBuildsGo, rustMakes, rustPublishesPdb, rustStampsAtRun} from '../layout.mjs';
 import {rustBuilds} from '../topics.mjs';
 
@@ -96,8 +97,14 @@ for (const pkg of packages) {
     }
   }
 }
-// A build that makes files (ordos) also publishes what its generated at-app.json names.
-if (rustMakes(manifest)) publishMade({target, dist: 'dist', repoManifest: 'at-app.json', folders: [process.env.CARGO_BUILD_BUILD_DIR, process.env.CARGO_TARGET_DIR]});
+// A build that makes files (ordos) also publishes what its generated at-app.json names, which
+// at-update reads as it would at an install, refusing the release before it publishes.
+if (rustMakes(manifest)) {
+  const generated = publishMade({target, dist: 'dist', repoManifest: 'at-app.json', folders: [process.env.CARGO_BUILD_BUILD_DIR, process.env.CARGO_TARGET_DIR]});
+  const {ok, message} = await checkManifest({file: generated});
+  if (!ok) throw new Error(`at-update refuses the at-app.json the build generated (${generated}), which the program carries: ${message}`);
+  console.log(message);
+}
 }
 
 // A build that makes files (ordos, Cargo.toml's make) leaves its generated at-app.json, and the
@@ -106,19 +113,16 @@ if (rustMakes(manifest)) publishMade({target, dist: 'dist', repoManifest: 'at-ap
 // there is published under the name the manifest gives it, a folder as a .zip of its contents
 // (at-update installs a .zip asset as a folder); the executables published under their platform
 // (assetName) and files the release adds itself (release/assets, release/dependencies.json) are
-// left to those steps. The manifest at-update reads is the repository's at-app.json at the tag,
-// so the build's must match it: a release whose committed manifest differs from the one its
-// build generated fails here rather than installing the wrong thing.
+// left to those steps. The program carries the manifest (`version --manifest`), and at-update
+// asks a release's program for it (at-update's carried package), so the repository commits
+// none: a committed copy is the same record twice and fails here (ORD-23). It returns the
+// generated manifest's path, for at-update's check of it.
 export function publishMade({target = '', dist, repoManifest, folders}) {
   const dirs = folders.filter(Boolean).map(folder => path.join(folder, ...(target ? [target] : []), 'release'));
   const dir = dirs.find(candidate => fs.existsSync(path.join(candidate, 'at-app.json')));
   if (!dir) throw new Error(`the build made no at-app.json (looked in ${dirs.join(', ')})`);
   const generated = fs.readFileSync(path.join(dir, 'at-app.json'), 'utf8');
-  const committed = fs.existsSync(repoManifest) ? fs.readFileSync(repoManifest, 'utf8') : null;
-  if (committed === null) throw new Error(`${repoManifest} isn't in the repository: commit the one the build generated, which at-update reads at the tag`);
-  const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
-  if (JSON.stringify(canonical(JSON.parse(committed))) !== JSON.stringify(canonical(JSON.parse(generated))))
-    throw new Error(`${repoManifest} in the repository isn't the one the build generated (${path.join(dir, 'at-app.json')}): commit the generated one`);
+  if (fs.existsSync(repoManifest)) throw new Error(`${repoManifest} is in the repository, but the program carries the manifest its build generated, which at-update reads from it: remove the committed copy`);
   const published = new Set(fs.readdirSync(dist).map(name => assetName(name, {kind: 'rust', target}) || name));
   const apps = JSON.parse(generated).apps || {};
   for (const app of Object.values(apps)) {
@@ -133,4 +137,5 @@ export function publishMade({target = '', dist, repoManifest, folders}) {
       published.add(name);
     }
   }
+  return path.join(dir, 'at-app.json');
 }
