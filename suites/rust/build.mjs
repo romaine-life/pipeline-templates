@@ -8,7 +8,6 @@ import {buildRoms, gbaTarget} from './gba.mjs';
 import {mingwRuntimeImports} from '../mingw.mjs';
 import {zipDirectory} from '../release/zip.mjs';
 import {assetName} from '../release/assets.mjs';
-import {checkManifest} from '../release/manifest.mjs';
 import {compileEnvironment, rustBuildsGo, rustMakes, rustPublishesPdb, rustStampsAtRun} from '../layout.mjs';
 import {rustBuilds} from '../topics.mjs';
 
@@ -97,14 +96,10 @@ for (const pkg of packages) {
     }
   }
 }
-// A build that makes files (ordos) also publishes what its generated at-app.json names, which
-// at-update reads as it would at an install, refusing the release before it publishes.
-if (rustMakes(manifest)) {
-  const generated = publishMade({target, dist: 'dist', repoManifest: 'at-app.json', folders: [process.env.CARGO_BUILD_BUILD_DIR, process.env.CARGO_TARGET_DIR]});
-  const {ok, message} = await checkManifest({file: generated});
-  if (!ok) throw new Error(`at-update refuses the at-app.json the build generated (${generated}), which the program carries: ${message}`);
-  console.log(message);
-}
+// A build that makes files (ordos) also publishes what its generated at-app.json names. Its
+// build checks that manifest by at-update's own rules (the at-app crate, ORD-43), so nothing
+// here downloads at-update to check it again.
+if (rustMakes(manifest)) publishMade({target, dist: 'dist', repoManifest: 'at-app.json', folders: [process.env.CARGO_BUILD_BUILD_DIR, process.env.CARGO_TARGET_DIR]});
 }
 
 // A build that makes files (ordos, Cargo.toml's make) leaves its generated at-app.json, and the
@@ -115,8 +110,7 @@ if (rustMakes(manifest)) {
 // (assetName) and files the release adds itself (release/assets, release/dependencies.json) are
 // left to those steps. The program carries the manifest (`version --manifest`), and at-update
 // asks a release's program for it (at-update's carried package), so the repository commits
-// none: a committed copy is the same record twice and fails here (ORD-23). It returns the
-// generated manifest's path, for at-update's check of it.
+// none: a committed copy is the same record twice and fails here (ORD-23).
 export function publishMade({target = '', dist, repoManifest, folders}) {
   const dirs = folders.filter(Boolean).map(folder => path.join(folder, ...(target ? [target] : []), 'release'));
   const dir = dirs.find(candidate => fs.existsSync(path.join(candidate, 'at-app.json')));
@@ -137,5 +131,4 @@ export function publishMade({target = '', dist, repoManifest, folders}) {
       published.add(name);
     }
   }
-  return path.join(dir, 'at-app.json');
 }

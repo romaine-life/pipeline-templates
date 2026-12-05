@@ -26,7 +26,7 @@ function world(committed) {
 
 test('a made build publishes the files its manifest names, the data folder zipped', () => {
   const w = world();
-  assert.equal(publishMade(w), path.join(w.root, 'build', w.target, 'release', 'at-app.json'));
+  publishMade(w);
   assert.deepEqual(fs.readdirSync(w.dist).sort(), ['ordos-data.zip', 'ordos-wer.dll', 'ordos-x86_64-pc-windows-msvc.exe']);
   assert.equal(fs.readFileSync(path.join(w.dist, 'ordos-data.zip')).subarray(0, 2).toString(), 'PK');
 });
