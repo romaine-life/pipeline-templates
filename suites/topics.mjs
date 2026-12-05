@@ -8,7 +8,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {request} from './lib.mjs';
-import {serviceImages} from './conventions.mjs';
+import {serviceImages, testToolDefs} from './conventions.mjs';
 
 const testTools = ['go', 'rust', 'cmake', 'dotnet', 'python', 'android'];
 export const releaseToolchains = ['go', 'rust', 'npm', 'python', 'dotnet', 'cmake', 'powershell', 'android'];
@@ -22,6 +22,7 @@ export const rustBuilds = {
 };
 const lints = ['typos', 'machete', 'audit'];
 export const serviceNames = Object.keys(serviceImages);
+export const testToolNames = Object.keys(testToolDefs);
 
 // Every topic the suites read: with nas and the applier- topics below, every topic
 // infra-bootstrap's list sets besides `ci-` (tofu/forgejo-repositories.tf).
@@ -38,6 +39,7 @@ export const settingTopics = [
   ...testTools.flatMap(tool => [`${tool}-test-linux`, `${tool}-test-windows`]),
   'go-race', 'go-cargo', ...lints.map(lint => `rust-${lint}`), 'windows-powershell',
   ...serviceNames.map(name => `service-${name}`),
+  ...testToolNames.map(name => `test-tool-${name}`),
   'cluster-image', 'web-image', 'web-static', 'web-history',
   'release-source', 'release-module', ...releaseToolchains.map(kind => `release-${kind}`),
   'version-from-manifest', 'version-four-part', 'app',
@@ -88,6 +90,9 @@ export function resolve(entry, topics, repo = 'owner/repo') {
   if (on.has('web-image')) section('web').image = `romainecr.azurecr.io/${name}`;
   // A service- topic starts that service for the tests, from the image every repository uses.
   for (const service of serviceNames) if (on.has(`service-${service}`)) section('service')[service] = serviceImages[service];
+  // A test-tool- topic sets that tool up before the Rust tests on Linux (rust/tools.mjs).
+  const tools = testToolNames.filter(name => on.has(`test-tool-${name}`));
+  if (tools.length) section('rust').testTools = tools;
   // A repository that releases and builds an image releases them together, under one version.
   if (cfg.suites?.includes('release') && (on.has('cluster-image') || on.has('web-image'))) section('release').image = on.has('cluster-image') ? 'cluster' : 'web';
   if (on.has('web-static')) Object.assign(section('web'), {staticApp: `${name}-app`, resourceGroup: `${name}-rg`});

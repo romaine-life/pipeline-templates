@@ -18,6 +18,20 @@ export const serviceImages = {
   forgejo: 'artifacts.home.romaine.life/data-forgejo/forgejo/forgejo:17.0.1-rootless@sha256:5ef02fbcf22beef56b8c844952ffad58cfe177b6f98e46e6abb5df90b88dc8d3',
 };
 
+// Tools a repository's Linux tests need beyond the runner's image, each selected by a
+// test-tool-<name> topic (topics.mjs) and set up before its tests (rust/tools.mjs): apt packages
+// through Artifact Keeper, or a source tarball from Artifact Keeper's /general, checked by its
+// sha256 and built once per runner into its tool cache, with `env` naming the variable that
+// points the tests at its `program`.
+export const testToolDefs = {
+  // hexdump, which brush's bash-comparison cases call to show bytes (ordos/shell, ORD-45).
+  hexdump: {apt: ['bsdextrautils']},
+  // The bash brush targets: its comparison suite judges every case against BASH_PATH's bash
+  // and refuses one older than 5.3 (ordos/shell, ORD-45). GNU's tarball, the sha256 GNU
+  // publishes and Homebrew's formula pins.
+  bash: {version: '5.3', source: 'gnu/bash/bash-5.3.tar.gz', sha256: '0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba', program: 'bin/bash', env: 'BASH_PATH'},
+};
+
 // The cluster-service smoke test's own containers (cluster-service/smoke.mjs): each pod's network
 // holder, its HTTP and TCP probes, and the one that lays out its volumes on the Docker host.
 export const smokeHelperImage = 'artifacts.home.romaine.life/dockerhub/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f';

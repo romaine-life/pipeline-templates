@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {config, suitesOf, validate} from '../config.mjs';
 import {currentTopics, isSettingTopic, ownedRepositories, resolve, settingTopics, validTopic} from '../topics.mjs';
 import {checkVariants} from '../fingerprints.mjs';
-import {serviceImages} from '../conventions.mjs';
+import {serviceImages, testToolDefs} from '../conventions.mjs';
 import {rustTargets} from '../layout.mjs';
 import {missingPins, upkeep} from '../upkeep.mjs';
 
@@ -186,4 +186,19 @@ test("upkeep and take-ups act on the ordos organization's repositories as on rom
   const data = [repo('romaine-life', 'kb'), repo('nelsong6', 'tuner'), repo('ordos', 'sessions'), repo('someone', 'else'), repo('ordos', 'old', {archived: true})];
   const found = await ownedRepositories({token: 't', base: 'https://forgejo.example', get: async () => ({data})});
   assert.deepEqual(found.map(r => r.full_name), ['romaine-life/kb', 'nelsong6/tuner', 'ordos/sessions']);
+});
+
+// A test-tool- topic sets that tool up before the Rust tests on Linux (rust/tools.mjs, ORD-45).
+test("the Rust tests' tools are the convention's, as the topics select them", () => {
+  assert.equal(resolve({suites: ['rust']}, []).rust?.testTools, undefined);
+  assert.deepEqual(resolve({suites: ['rust']}, ['test-tool-hexdump', 'test-tool-bash']).rust.testTools, ['hexdump', 'bash']);
+  assert.ok(isSettingTopic('test-tool-bash') && validTopic('test-tool-hexdump'));
+  for (const tool of Object.values(testToolDefs)) {
+    assert.ok(tool.apt || tool.source, 'each tool is apt packages or a source');
+    if (tool.source) {
+      assert.match(tool.sha256, /^[0-9a-f]{64}$/);
+      assert.match(tool.env, /^[A-Z_]+$/);
+      assert.ok(tool.version && tool.program);
+    }
+  }
 });
