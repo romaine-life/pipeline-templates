@@ -82,8 +82,8 @@ export const tools = {
   // Forgejo with a read token. It moves when at-update's manifest rules do, so a manifest using
   // a new field passes here once the PCs' at-update reads it.
   atUpdate: {
-    linux:['v0.1.63', `${forgejo}/romaine-life/at-update/releases/download/v0.1.63/at-update-linux-amd64`, '65d568b0872ca68ae49e3a668fb0e3e234f200f3b580e8730744e50b6e840aa9', 'at-update', {executable: true}],
-    win32:['v0.1.63', `${forgejo}/romaine-life/at-update/releases/download/v0.1.63/at-update-windows-amd64.exe`, '33715fb3f67f388cccd73a2a865c897f8f022badf5f1284d2298db44abdea489', 'at-update.exe', {executable: true}]
+    linux:['v0.1.85', `${forgejo}/romaine-life/at-update/releases/download/v0.1.85/at-update-linux-amd64`, '95769fe9fcdebe0243ddce7127cf86fcf8109e95dba040c7cfd55fd4d99fc1ad', 'at-update', {executable: true}],
+    win32:['v0.1.85', `${forgejo}/romaine-life/at-update/releases/download/v0.1.85/at-update-windows-amd64.exe`, 'ad70009eb24457e7320869eefa513d0fd9beb902fd0d0b151dd5aa6827eef703', 'at-update.exe', {executable: true}]
   }
 };
 // Windows' own tar (bsdtar) reads zips and tarballs; a GNU tar earlier on PATH, as in Git
