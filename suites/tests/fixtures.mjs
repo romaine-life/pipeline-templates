@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {run, suites, templates, kept} from '../lib.mjs';
+import {signingCertificate} from '../openbao.mjs';
 import {carriedTopics, currentEntry} from './repo-topics.mjs';
 const root = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(),'suite-fixtures-'));
 const previous = process.cwd();
@@ -89,7 +90,9 @@ builds:
   if (process.platform === 'win32') {
     run('pwsh',['-NoProfile','-NonInteractive','-File',path.join(suites,'powershell/parse.ps1')]);
     run('powershell',['-NoProfile','-NonInteractive','-File',path.join(suites,'powershell/parse.ps1')]);
-    run('pwsh',['-NoProfile','-NonInteractive','-File',path.join(suites,'release/sign-windows.ps1')]);
+    // sign-windows.ps1 takes the certificate OpenBao gives this job (../openbao.mjs) in its environment.
+    const key=await signingCertificate();
+    run('pwsh',['-NoProfile','-NonInteractive','-File',path.join(suites,'release/sign-windows.ps1')],{env:{AT_TERMINAL_PFX:key.pfx,AT_TERMINAL_PFX_PASSWORD:key.password}});
   }
   if (process.platform === 'linux') {
     // A WebAssembly part (rust-build-wasm), built on Linux as its release builds it: the cdylib

@@ -407,8 +407,6 @@ jobs:
       if: '!inputs.release-tag && needs.scope.outputs.has-local == ''true'''
     - run: node _ci/suites/release/sign-linux.mjs
       env:
-        AT_TERMINAL_PFX: ${{ secrets.AT_TERMINAL_PFX }}
-        AT_TERMINAL_PFX_PASSWORD: ${{ secrets.AT_TERMINAL_PFX_PASSWORD }}
         VERSION: ${{ needs.reserve.outputs.tag }}
       if: '!inputs.release-tag && needs.scope.outputs.has-local == ''true'''
     # An Android app's APK, signed with its key from OpenBao, which only this job reads.
@@ -666,8 +664,6 @@ jobs:
     - run: node _ci/suites/release/sign-linux.mjs
       if: (github.event.plan.outputs.has-local == 'true' || needs.scope.outputs.has-local == 'true')
       env:
-        AT_TERMINAL_PFX: ${{ secrets.AT_TERMINAL_PFX }}
-        AT_TERMINAL_PFX_PASSWORD: ${{ secrets.AT_TERMINAL_PFX_PASSWORD }}
         VERSION: ${{ github.event.plan.outputs.check-version || needs.scope.outputs.check-version }}
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token

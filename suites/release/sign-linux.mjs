@@ -7,20 +7,24 @@ import {zipSync,unzipSync} from 'fflate';
 import {createPrivateKey,sign,verify,X509Certificate,constants} from 'node:crypto';
 import {hash} from '../lib.mjs';
 import {zipDirectory} from './zip.mjs';
+import {signingCertificate} from '../openbao.mjs';
 export const archiveSignatureName=name=>`${name}.signature.json`;
 export async function signLinux(directory='dist') {
   // A signature binds the archive to its repository and tag; one without them is refused
   // by every consumer, so signing without them is an error here (PIPT-37).
   if (!/^[\w.+-]+$/.test(process.env.VERSION || '') || !process.env.GITHUB_REPOSITORY) throw new Error('signing needs VERSION (the release tag) and GITHUB_REPOSITORY');
   const temp=fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(),'sign-'));
-  const pfx=Buffer.from(process.env.AT_TERMINAL_PFX || '','base64');
+  // The at-terminal certificate, from OpenBao the first time a file needs it (../openbao.mjs).
+  let pfx=Buffer.alloc(0);
   let executable;
   try {
-    function certificate() {
-      if (!pfx.length) throw new Error('AT_TERMINAL_PFX is missing');
+    async function certificate() {
       if (fs.existsSync(path.join(temp,'cert.pem'))) return;
+      const key=await signingCertificate();
+      pfx=Buffer.from(key.pfx || '','base64');
+      if (!pfx.length) throw new Error('OpenBao secret/home/at-terminal-signing has no pfx');
       fs.writeFileSync(path.join(temp,'cert.pfx'),pfx,{mode:0o600});
-      fs.writeFileSync(path.join(temp,'password'),process.env.AT_TERMINAL_PFX_PASSWORD || '',{mode:0o600});
+      fs.writeFileSync(path.join(temp,'password'),key.password || '',{mode:0o600});
       run('openssl',['pkcs12','-in',path.join(temp,'cert.pfx'),'-passin',`file:${path.join(temp,'password')}`,'-clcerts','-nokeys','-out',path.join(temp,'cert.pem')]);
     }
     async function visit(dir,depth=0) {
@@ -42,7 +46,7 @@ export async function signLinux(directory='dist') {
           if (await visit(unpack,depth+1)) {
             fs.writeFileSync(input,zipDirectory(unpack));
           }
-          certificate();
+          await certificate();
           const keyFile=path.join(temp,'key.pem');
           if (!fs.existsSync(keyFile)) {
             fs.writeFileSync(keyFile,'',{mode:0o600});
@@ -68,9 +72,8 @@ export async function signLinux(directory='dist') {
             run('tar',['-czf',packed,'-C',unpack,'.']);fs.copyFileSync(packed,input);changed=true;
           }
         } else if (/\.(exe|dll|msi|cab)$/i.test(entry.name)) {
-          if (!pfx.length) throw new Error('AT_TERMINAL_PFX is missing');
           if (!executable) {
-            certificate();
+            await certificate();
             executable=await tool('osslsigncode');
           }
           const output=path.join(temp,'signed-output');

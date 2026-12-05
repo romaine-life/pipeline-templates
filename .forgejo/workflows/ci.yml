@@ -385,6 +385,7 @@ jobs:
   # astral-sh/setup-uv, setup-node actions/setup-node, setup-go actions/setup-go.
   setup-linux:
     needs: changes
+    enable-openid-connect: true
     if: github.event_name == 'pull_request' && needs.changes.outputs.setup == 'true'
     runs-on:
       - ubuntu-latest
@@ -487,13 +488,13 @@ jobs:
       - name: Execute suite scripts on real fixture projects
         run: node suites/tests/fixtures.mjs
         env:
-          AT_TERMINAL_PFX: ${{ secrets.AT_TERMINAL_PFX }}
-          AT_TERMINAL_PFX_PASSWORD: ${{ secrets.AT_TERMINAL_PFX_PASSWORD }}
           CI_FIXTURE_DOCKER: '1'
+          SIGNING_ROLE: pipeline-templates-signing
     name: setup-linux (cluster)
 
   setup-windows:
     needs: changes
+    enable-openid-connect: true
     if: github.event_name == 'pull_request' && needs.changes.outputs.setup == 'true'
     runs-on: windows-latest
     steps:
@@ -586,9 +587,8 @@ jobs:
       - name: Execute suite scripts on real fixture projects
         run: node suites/tests/fixtures.mjs
         env:
-          AT_TERMINAL_PFX: ${{ secrets.AT_TERMINAL_PFX }}
-          AT_TERMINAL_PFX_PASSWORD: ${{ secrets.AT_TERMINAL_PFX_PASSWORD }}
           CI_FIXTURE_DOCKER: '1'
+          SIGNING_ROLE: pipeline-templates-signing
         shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
 
   service-runtime:

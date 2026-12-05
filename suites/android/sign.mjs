@@ -10,32 +10,13 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {capture, run} from '../lib.mjs';
 import {currentRepository} from '../config.mjs';
-import {jobToken} from '../forgejo-token.mjs';
+import {readSecret} from '../openbao.mjs';
 import {androidToolchain} from './toolchain.mjs';
 import {apkName, certificatePin, normalizeCertificate} from './app.mjs';
 
-const bao = 'https://bao.home.romaine.life';
-
-async function call(url, {method = 'GET', token, body, what}) {
-  const response = await fetch(url, {method, headers: {...(token ? {'X-Vault-Token': token} : {}), ...(body ? {'Content-Type': 'application/json'} : {})},
-    body: body && JSON.stringify(body), signal: AbortSignal.timeout(30000)});
-  if (!response.ok) throw new Error(`OpenBao ${what}: HTTP ${response.status}`);
-  return response.status === 204 ? null : response.json();
-}
-
 // The app's signing key: {keystore (the PKCS12 file's bytes), store_password, key_password,
 // key_alias, cert_sha256}, read with an OpenBao token given back at once.
-export async function signingKey(app, {env = process.env} = {}) {
-  const jwt = await jobToken('openbao', env);
-  const login = await call(`${bao}/v1/auth/forgejo/login`, {method: 'POST', body: {role: `${app}-release`, jwt}, what: `sign-in as ${app}-release`});
-  const token = login.auth.client_token;
-  try {
-    const secret = await call(`${bao}/v1/secret/data/ci/${app}/apk-signing`, {token, what: `read of secret/ci/${app}/apk-signing`});
-    return secret.data.data;
-  } finally {
-    await call(`${bao}/v1/auth/token/revoke-self`, {method: 'POST', token, what: 'token revoke'}).catch(error => console.log(`${error.message}; it expires in five minutes`));
-  }
-}
+export const signingKey = (app, {env = process.env} = {}) => readSecret(`${app}-release`, `ci/${app}/apk-signing`, {env});
 
 // The SHA-256 of each certificate apksigner verifies the APK carries.
 export const signerCertificates = text => [...text.matchAll(/^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]+)$/gm)].map(match => match[1]);

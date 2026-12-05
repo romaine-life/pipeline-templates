@@ -53,7 +53,9 @@ test('PR packaging signs and verifies assembled assets with the merge signer, wi
   const smoke=steps.findIndex(step=>step.run==='node _ci/suites/release/image.mjs check');
   assert.ok(assemble>=0 && assemble<sign && sign<smoke);
   const merge=workflow.jobs.finalize.steps.find(step=>step.run==='node _ci/suites/release/sign-linux.mjs');
-  for(const key of ['AT_TERMINAL_PFX','AT_TERMINAL_PFX_PASSWORD'])assert.equal(steps[sign].env[key],merge.env[key]);
+  // Both read the certificate from OpenBao with the job's own identity, never an Actions secret.
+  for(const [name,j] of [['check-package',job],['finalize',workflow.jobs.finalize]])assert.equal(j['enable-openid-connect'],true,name);
+  for(const step of [steps[sign],merge])assert.equal(Object.values(step.env || {}).some(v=>/secrets\./.test(String(v))),false);
   assert.equal(steps[sign].env.VERSION,either('check-version'));
   assert.equal(workflow.jobs['check-build'].steps.find(step=>step.run==='node _ci/suites/release/build.mjs').env.VERSION,steps[sign].env.VERSION);
   assert.equal(steps.some(step=>/\bpublish\b|protocol\.mjs/.test(step.run || '')),false);
