@@ -615,15 +615,15 @@ jobs:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.suites == 'true'
     runs-on: ubuntu-latest
+    enable-openid-connect: true
     steps:
       - uses: actions/checkout@v4
       - uses: ./actions/suite
       # The fixture runs our runner image, which is private on Forgejo's registry, and the
-      # runner's Docker keeps no image across restarts (nelsong6/forgejo PR 83).
+      # runner's Docker keeps no image across restarts (nelsong6/forgejo PR 83). The job reads
+      # it with its own token, nothing stored (SES-470).
       - name: Sign in to Forgejo's registry
-        env:
-          TOKEN: ${{ secrets.REGISTRY_READ_TOKEN }}
-        run: printf '%s' "$TOKEN" | docker login forgejo.romaine.life --username nelson --password-stdin
+        run: node suites/cluster-service/registry.mjs read
       - run: node suites/tests/cancel-services.mjs
       - if: always()
         run: node suites/tests/cancel-services.mjs cleanup
