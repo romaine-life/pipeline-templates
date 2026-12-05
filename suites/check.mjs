@@ -1,4 +1,4 @@
-// pull-request check (romaine-life/pull-request) runs this from a repository's worktree before a push: the
+// pull-request check (ordos/pull-request) runs this from a repository's worktree before a push: the
 // checks its suites' pull-request run would start for the commits since the default
 // branch, through the same scripts. Each suite's ci.yml is read for its check jobs, their
 // conditions and their commands, so nothing here lists what a suite runs; the repository's

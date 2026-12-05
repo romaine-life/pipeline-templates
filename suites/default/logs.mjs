@@ -26,7 +26,8 @@ const lineOf = (text, index) => text.slice(0, index).split('\n').length;
 const uncommented = (text, marker) => text.split('\n').map(line => marker.test(line) ? '' : line).join('\n');
 // A file that writes through logline (a backend handing the log crate's records to it, a
 // run log of logline.Format lines appended in one write) is a bridge to it, not around it.
-const usesLogline = {go: /"github\.com\/romaine-life\/logline"/, rust: /\blogline::/, js: /['"]@romaine-life\/logline['"]/};
+// logline moved into the ordos organization (ORD-23): its old spelling holds until every user has taken the new one.
+const usesLogline = {go: /"(?:github\.com\/romaine-life|forgejo\.romaine\.life\/ordos)\/logline"/, rust: /\blogline::/, js: /['"]@(?:romaine-life|ordos)\/logline['"]/};
 const logFile = /["'`][^"'`\n]*\.log(?:\.old)?["'`]/;
 
 function goFindings(file, text) {
@@ -130,11 +131,11 @@ function jsFindings(file, text, server) {
   const found = [];
   const code = uncommented(text, /^\s*(?:\/\/|\*|\/\*)/);
   if (server) {
-    for (const m of code.matchAll(/\bconsole\.(log|error|warn|info|debug|trace)\s*\(/g)) found.push({line: lineOf(code, m.index), what: `console.${m[1]} in the service: write the line with @romaine-life/logline (Logger.stream(process.stdout))`});
-    for (const m of code.matchAll(/(?:\bfrom\s+|\brequire\s*\(\s*|\bimport\s*\(\s*)['"](morgan|winston|pino|pino-http|bunyan|log4js)['"]/g)) found.push({line: lineOf(code, m.index), what: `uses ${m[1]}: write the line with @romaine-life/logline`});
+    for (const m of code.matchAll(/\bconsole\.(log|error|warn|info|debug|trace)\s*\(/g)) found.push({line: lineOf(code, m.index), what: `console.${m[1]} in the service: write the line with @ordos/logline (Logger.stream(process.stdout))`});
+    for (const m of code.matchAll(/(?:\bfrom\s+|\brequire\s*\(\s*|\bimport\s*\(\s*)['"](morgan|winston|pino|pino-http|bunyan|log4js)['"]/g)) found.push({line: lineOf(code, m.index), what: `uses ${m[1]}: write the line with @ordos/logline`});
   }
   if (logFile.test(code) && !usesLogline.js.test(code)) {
-    for (const m of code.matchAll(/\bappendFile(?:Sync)?\s*\(|\bcreateWriteStream\s*\([^)]*flags\s*:\s*['"]a/g)) found.push({line: lineOf(code, m.index), what: 'appends to a .log file by hand: write it with @romaine-life/logline, or the logline command from a script'});
+    for (const m of code.matchAll(/\bappendFile(?:Sync)?\s*\(|\bcreateWriteStream\s*\([^)]*flags\s*:\s*['"]a/g)) found.push({line: lineOf(code, m.index), what: 'appends to a .log file by hand: write it with @ordos/logline, or the logline command from a script'});
   }
   return found;
 }

@@ -47,7 +47,7 @@ export const settingTopics = [
 const known = new Set(settingTopics);
 // What applies a repository where it runs, which strip-owner waits for before a merge is
 // delivered (agent-tools): `nas` is homesvc on the NAS applying the merged default branch there
-// (romaine-life/homesvc, AHT-177); `applier-<service>.<where>` is another service that applies
+// (ordos/homesvc, AHT-177); `applier-<service>.<where>` is another service that applies
 // it and reports so on ntfy's activity topic as the source <service>/<where> (avatar-pack's is
 // applier-avatars.home, home's avatars service loading each of its releases, AVATARS-6). homesvc
 // reads nas itself, so a repository it applies says nas, never applier-homesvc.nas. The suites

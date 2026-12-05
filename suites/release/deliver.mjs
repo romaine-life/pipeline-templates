@@ -13,7 +13,7 @@
 // the PC reports that run (the one the treadmill's wake starts) rather than a second.
 //
 // No SSH key is stored anywhere. The job makes a key here and auth signs it a ten-minute
-// certificate from this job's own Forgejo token (romaine-life/auth README, A release job's
+// certificate from this job's own Forgejo token (ordos/auth README, A release job's
 // certificate): the job names a purpose, and auth fixes the certificate's principal and the
 // one command a login with it runs. Forgejo gives that token to a job of the suite's own
 // workflow, never to a called workflow's job, so this runs in the suite's deliver job.
