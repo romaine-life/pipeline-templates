@@ -20,16 +20,17 @@ export const serviceImages = {
 
 // Tools a repository's Linux tests need beyond the runner's image, each selected by a
 // test-tool-<name> topic (topics.mjs) and set up before its tests (rust/tools.mjs): apt packages
-// through Artifact Keeper, or a source tarball from Artifact Keeper's /general, checked by its
-// sha256 and built once per runner into its tool cache, with `env` naming the variable that
-// points the tests at its `program`.
+// of the runner's Ubuntu, or a prebuilt package pinned by its path in Artifact Keeper's Ubuntu
+// cache and its sha256, unpacked into the job's own temporary folder, with `env` naming the
+// variable that points the tests at its `program`. Nothing is built, and nothing is kept.
 export const testToolDefs = {
   // hexdump, which brush's bash-comparison cases call to show bytes (ordos/shell, ORD-45).
   hexdump: {apt: ['bsdextrautils']},
   // The bash brush targets: its comparison suite judges every case against BASH_PATH's bash
-  // and refuses one older than 5.3 (ordos/shell, ORD-45). GNU's tarball, the sha256 GNU
-  // publishes and Homebrew's formula pins.
-  bash: {version: '5.3', source: 'gnu/bash/bash-5.3.tar.gz', sha256: '0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba', program: 'bin/bash', env: 'BASH_PATH'},
+  // and refuses one older than 5.3 (ordos/shell, ORD-45). Ubuntu 26.04's package (Pre-Depends
+  // libc6 >= 2.38; the runner's Ubuntu 24.04 has 2.39): unpacked on Ubuntu 24.04 it runs as
+  // 5.3.9(1)-release. The sha256 is the archive index's.
+  bash: {version: '5.3.9', deb: 'debian/ubuntu/pool/main/b/bash/bash_5.3-2ubuntu1_amd64.deb', sha256: '82d4aba3490578089d399921bf6444ad848468a23f2cb37262625b28e3615a76', program: 'usr/bin/bash', env: 'BASH_PATH'},
 };
 
 // The cluster-service smoke test's own containers (cluster-service/smoke.mjs): each pod's network

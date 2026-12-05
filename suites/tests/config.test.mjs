@@ -194,8 +194,9 @@ test("the Rust tests' tools are the convention's, as the topics select them", ()
   assert.deepEqual(resolve({suites: ['rust']}, ['test-tool-hexdump', 'test-tool-bash']).rust.testTools, ['hexdump', 'bash']);
   assert.ok(isSettingTopic('test-tool-bash') && validTopic('test-tool-hexdump'));
   for (const tool of Object.values(testToolDefs)) {
-    assert.ok(tool.apt || tool.source, 'each tool is apt packages or a source');
-    if (tool.source) {
+    assert.ok(tool.apt || tool.deb, 'each tool is apt packages or a prebuilt package');
+    if (tool.deb) {
+      assert.match(tool.deb, /^debian\/ubuntu\/pool\/[\w./+-]+\.deb$/);
       assert.match(tool.sha256, /^[0-9a-f]{64}$/);
       assert.match(tool.env, /^[A-Z_]+$/);
       assert.ok(tool.version && tool.program);
