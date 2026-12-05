@@ -52,6 +52,11 @@ runs:
           '  network_mirror {' "    url     = \"$cache/terraform/tofu-providers/\"" '    include = ["artifacts.home.romaine.life/*/*"]' '  }' \
           '}' > "$RUNNER_TEMP/tofu.tfrc"
         echo "TF_CLI_CONFIG_FILE=$RUNNER_TEMP/tofu.tfrc" >> "$GITHUB_ENV"
+        # The OpenTofu cache asks registry.opentofu.org on every request (Artifact Keeper's
+        # caches.txt: ask), about 3.5 s each, and tofu gives a mirror request 10 s by default:
+        # a slow upstream failed CI (pipeline-templates PR 365's setup-windows). The same
+        # setting governs mirror requests (tested: 1 s fails a 3.5 s mirror, 30 s installs).
+        echo "TF_REGISTRY_CLIENT_TIMEOUT=60" >> "$GITHUB_ENV"
 
     - name: Fetch cargo, NuGet and OpenTofu packages through Artifact Keeper
       if: runner.os == 'Windows'
@@ -96,3 +101,6 @@ runs:
           '  network_mirror {', "    url     = `"$cache/terraform/tofu-providers/`"", '    include = ["artifacts.home.romaine.life/*/*"]', '  }',
           '}')
         "TF_CLI_CONFIG_FILE=$tofu" >> $env:GITHUB_ENV
+        # As on Linux: the OpenTofu cache asks its upstream on every request, so a mirror
+        # request gets 60 s, not tofu's 10.
+        "TF_REGISTRY_CLIENT_TIMEOUT=60" >> $env:GITHUB_ENV
