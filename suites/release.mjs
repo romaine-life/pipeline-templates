@@ -11,6 +11,7 @@ import {changedFor} from './comments.mjs';
 import {releaseOwn} from './release/inputs.mjs';
 import {clusterImages, imagePins} from './layout.mjs';
 import {zipDirectory} from './release/zip.mjs';
+import {metadataFiles} from './release/metadata.mjs';
 import {dispatchConsumers, publishPackage} from './packages.mjs';
 import {publishProvider} from './release/tofu-provider.mjs';
 const require = createRequire(import.meta.url);
@@ -113,7 +114,17 @@ export async function sourceRelease() {
   const file = path.resolve('dist/source.zip');
   fs.mkdirSync(path.dirname(file), {recursive: true});
   capture('git', ['archive', '--format=zip', '-o', file, 'HEAD']);
-  await stage({files: [file, ...(fs.existsSync('dist/image.txt') ? ['dist/image.txt'] : [])]});
+  const files = [file, ...(fs.existsSync('dist/image.txt') ? ['dist/image.txt'] : [])];
+  // A module's programs for its cluster image's pod (release/programs.mjs), with SHA256SUMS over
+  // every file, which the pod's stager checks a program by (spotify-player's).
+  const programs = path.resolve('dist/programs');
+  if (fs.existsSync(programs)) {
+    files.push(...fs.readdirSync(programs).sort().map(name => path.join(programs, name)));
+    const sums = path.resolve('dist/SHA256SUMS');
+    fs.writeFileSync(sums, metadataFiles(files.map(item => ({name: path.basename(item), sha256: hash(fs.readFileSync(item))}))).SHA256SUMS);
+    files.push(sums);
+  }
+  await stage({files});
 }
 export async function publish() {
   requirePublish();

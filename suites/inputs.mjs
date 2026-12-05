@@ -108,6 +108,8 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
   output('source-release', cfg.docs?.release === true);
   output('joined-image', cfg.release?.image || '');
   output('module', cfg.release?.module === true);
+  // A module's Linux programs for its cluster image's pod (config.mjs), the targets its module job builds.
+  output('module-programs', cfg.release?.module === true ? (cfg.release.rustTargets || []).map(part => part.target).join(',') : '');
   // A Rust build that runs Go (layout.mjs rustBuildsGo): the rust test jobs install it.
   if (suite === 'rust') output('go', cfg.rust?.go === true);
   // The cluster suite checks the image on a PR unless a joined release's package check does;

@@ -1,9 +1,13 @@
 import test from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import {validate} from '../config.mjs';
 import {resolve} from '../topics.mjs';
 import {checkVariants} from '../fingerprints.mjs';
 import {matrixOutput, releasePlan} from '../release/plan.mjs';
+import {collectPrograms} from '../release/programs.mjs';
 
 // A library, a Go module or a Cargo crate, releases its tag and source (release-module):
 // nothing is built, so the asset protocol's matrix is empty and its build settings are refused.
@@ -37,4 +41,26 @@ test("a module's joined cluster image is a PR check, reuse included", () => {
   assert.ok(checkVariants('cluster-service', module).some(c => c.check === 'cluster-service.image'));
   const joined = {suites: ['cluster-service', 'release'], cluster: {image: 'forgejo.romaine.life/romaine-life/app'}, release: {toolchains: ['go'], image: 'cluster'}};
   assert.ok(!checkVariants('cluster-service', joined).some(c => c.check === 'cluster-service.image'));
+});
+
+// A module with a joined cluster image builds the Linux programs that image's pod stages from
+// its release (spotify-player's session, ORD-23), and no other target.
+test("a module with a cluster image builds its pod's Linux programs, and no other", () => {
+  const entry = {suites: ['cluster-service', 'rust', 'release'], topics: ['cluster-image', 'release-module', 'rust-build-linux-amd64']};
+  validate(entry, 'test/lib');
+  assert.deepEqual(releasePlan(resolve(entry, entry.topics)).matrix.include, []);
+  assert.throws(() => validate({...entry, topics: ['cluster-image', 'release-module', 'rust-build-windows-amd64']}, 'test/lib'), /only for its cluster image's pod/);
+  assert.throws(() => validate({suites: ['rust', 'release'], topics: ['release-module', 'rust-build-linux-amd64']}, 'test/lib'), /only for its cluster image's pod/);
+});
+
+test("a module's programs move under their platform names, and a build leaving none fails", () => {
+  const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'programs-'));
+  fs.writeFileSync(path.join(dist, 'image.txt'), 'x');
+  const before = new Set(fs.readdirSync(dist));
+  fs.writeFileSync(path.join(dist, 'spotify_player_session-x86_64-unknown-linux-gnu'), 'elf');
+  assert.deepEqual(collectPrograms('x86_64-unknown-linux-gnu', before, dist), ['spotify_player_session-linux-amd64']);
+  assert.ok(fs.existsSync(path.join(dist, 'programs', 'spotify_player_session-linux-amd64')));
+  assert.ok(fs.existsSync(path.join(dist, 'image.txt')));
+  assert.throws(() => collectPrograms('x86_64-unknown-linux-gnu', new Set(fs.readdirSync(dist)), dist), /left no program/);
+  fs.rmSync(dist, {recursive: true, force: true});
 });

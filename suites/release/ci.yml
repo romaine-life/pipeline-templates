@@ -122,6 +122,7 @@ jobs:
       has-local: ${{ steps.plan.outputs.has-local }}
       local-part: ${{ steps.plan.outputs.local-part }}
       module: ${{ steps.scope.outputs.module }}
+      module-programs: ${{ steps.scope.outputs.module-programs }}
       manifest: ${{ steps.scope.outputs.manifest }}
   # A Go library (release-module): the next tag, released with its source, when its code
   # changed since the last one. merge-queue writes the bump onto the default branch of each
@@ -162,6 +163,27 @@ jobs:
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
         VERSION: ${{ steps.version.outputs.version }}
         IMAGE_BUILD: ${{ needs.scope.outputs.image-build }}
+    # The Linux programs its cluster image's pod stages from the release (config.mjs,
+    # release/programs.mjs): spotify-player's session.
+    - uses: ./_ci/actions/home-cache
+      if: needs.scope.outputs.module-programs != ''
+    - uses: ./_ci/actions/rust-toolchain
+      if: needs.scope.outputs.module-programs != ''
+      with:
+        toolchain: project
+        targets: ${{ needs.scope.outputs.module-programs }}
+    - id: forgejo-read-programs
+      uses: ./_ci/actions/forgejo-token
+      if: needs.scope.outputs.module-programs != ''
+      with:
+        access: read
+    - run: node _ci/suites/release/programs.mjs
+      if: needs.scope.outputs.module-programs != ''
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
+        DEPENDENCY_TOKEN: ${{ steps.forgejo-read-programs.outputs.token }}
+        PRIVATE_GO_TOKEN: ${{ steps.forgejo-read-programs.outputs.token }}
+        PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read-programs.outputs.token }}
     - run: node _ci/suites/release.mjs source
       env:
         TOKEN: ${{ secrets.GITHUB_TOKEN }}

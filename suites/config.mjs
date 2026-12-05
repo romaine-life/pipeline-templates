@@ -64,6 +64,10 @@ function settings(value) {
   // A library is built into what uses it, never installed on a PC itself: a component that joins
   // ordos (ATT-55) leaves app as it takes release-module, and its programs ship in ordos's release.
   if (value.release?.module && value.release.app) throw new Error('release.module tags a library, which no PC installs: drop app (an in-world component ships inside ordos)');
+  // A module with a joined cluster image also publishes the Linux programs that image's pod stages
+  // from its release (spotify-player's session, PIPT-18, ORD-23), built on the module job's Linux
+  // runner (release/programs.mjs). Nothing else of a module's is built: its PC programs ship in ordos.
+  if (value.release?.module && value.release.rustTargets && (value.release.image !== 'cluster' || value.release.rustTargets.some(part => !part.target.endsWith('-unknown-linux-gnu')))) throw new Error("release.module builds Rust targets only for its cluster image's pod: rust-build-linux- topics, with a joined cluster image");
   // A provider's versions are tofu's, X.Y.Z, and it ships programs.
   if (value.release?.tofuProvider && (value.release.suffix || value.release.module || !value.release.toolchains?.length)) throw new Error('release.tofuProvider builds a provider program with a release toolchain, versioned X.Y.Z');
   if (value.release?.image && !['cluster','web'].includes(value.release.image)) throw new Error('release.image must be cluster or web');
