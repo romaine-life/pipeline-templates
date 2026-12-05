@@ -8,7 +8,7 @@ import {buildRoms, gbaTarget} from './gba.mjs';
 import {mingwRuntimeImports} from '../mingw.mjs';
 import {zipDirectory} from '../release/zip.mjs';
 import {assetName} from '../release/assets.mjs';
-import {rustBuildsGo, rustMakes, rustPublishesPdb} from '../layout.mjs';
+import {compileEnvironment, rustBuildsGo, rustMakes, rustPublishesPdb, rustStampsAtRun} from '../layout.mjs';
 import {rustBuilds} from '../topics.mjs';
 
 // The files a workspace member's program or DLL publishes as, from its target folder: the file,
@@ -58,8 +58,12 @@ if(target==='aarch64-pc-windows-msvc' && !process.env.CC_aarch64_pc_windows_msvc
   if(!fs.existsSync(clang))throw new Error(`Windows ARM64 needs LLVM's clang on the runner, at ${clang}`);
   process.env.CC_aarch64_pc_windows_msvc=clang;
 }
+// A build that stamps its components at run time (ordos) compiles without the release stamps.
+const compiled = process.env;
+if (rustStampsAtRun(manifest)) process.env = compileEnvironment(compiled, true);
 run('cargo', [build, '-j', '4', '--locked', '--release', ...(part?.package ? ['-p', part.package] : ['--workspace']), ...(target ? ['--target',buildTarget] : []),
   ...(noDefault ? ['--no-default-features'] : []), ...(features?.length ? ['--features', features.join(',')] : [])]);
+process.env = compiled;
 const metadata = JSON.parse(capture('cargo', ['metadata', '--no-deps', '--format-version', '1']));
 fs.mkdirSync('dist', {recursive: true});
 const packages = metadata.packages.filter(p => metadata.workspace_members.includes(p.id) && (!part?.package || p.name === part.package));

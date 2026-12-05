@@ -199,6 +199,25 @@ export const rustPublishesPdb = text => rustFlag(text, 'pdb');
 // pwsh; browser-test's Linux file through cargo-zigbuild), so the jobs that build it set up uv
 // and put zig and cargo-zigbuild on PATH (rust/environment.mjs makeTools), on Windows as on Linux.
 export const rustMakes = text => rustFlag(text, 'make');
+// Whether a Rust build holds other repositories' components and hands each its own stamp when
+// it runs: the same table's `stamp-at-run = true`. ordos builds every component into one
+// program and stamps each role from its record (buildinfo::use_stamp), so its compile gets no
+// release stamp: a VERSION, BUILD_TIME or SOURCE_SHA there recompiled every crate reading it on
+// every release, and named ordos's release, not the component's (ORD-23).
+export const rustStampsAtRun = text => rustFlag(text, 'stamp-at-run');
+// The release stamps a build's compile would read, and the one name it gets the tag by instead
+// when it stamps at run time (rust/build.mjs compileEnvironment).
+export const releaseStamps = ['VERSION', 'BUILD_TIME', 'SOURCE_SHA'];
+
+// The environment the compile runs in: env itself, or for a build that stamps at run time, env
+// less the release stamps, with the tag as RELEASE_TAG, which only that build's own script reads.
+export function compileEnvironment(env, stampsAtRun) {
+  if (!stampsAtRun) return env;
+  const out = {...env};
+  for (const name of releaseStamps) delete out[name];
+  if (env.VERSION) out.RELEASE_TAG = env.VERSION;
+  return out;
+}
 
 export function layout(cfg, repo, {files, read = readFile} = {}) {
   if (cfg.release?.rustTargets) cfg.release.rustTargets = rustTargets(cfg.release.rustTargets, read('Cargo.toml'));
