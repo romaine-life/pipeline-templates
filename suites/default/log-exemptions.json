@@ -3,6 +3,7 @@
   "exemptions": [
     {"repo": "ordos/logline", "reason": "The standard's own implementation: it writes the line by hand, so every other program doesn't."},
     {"repo": "ordos/spotify-player", "reason": "A fork of spotify-player: its tracing and env_logger set-up, and its log file, are upstream's."},
+    {"repo": "ordos/shell", "paths": ["brush-shell/Cargo.toml", "brush-shell/src/events.rs"], "reason": "A fork of brush (ordos-shell, ORD-45): its tracing_subscriber set-up is upstream's: the shell's error messages and --debug diagnostics, written to stderr for the person at the prompt, never to a log file."},
     {"repo": "ordos/window", "paths": ["Cargo.toml", "frontends/rioterm/Cargo.toml", "frontends/rioterm/src/lib.rs", "rio-window/**"], "reason": "Rio's own tracing and env_logger (upstream, the terminal's fork); at-terminal's own log is frontends/rioterm/src/atlog.rs, on logline."},
     {"repo": "ordos/window", "paths": ["rio-backend/src/config/mod.rs"], "reason": "Rio's config module (upstream), where at-terminal also names its log files (window.log and sessions.log, which atlog.rs and the sessions role write through logline): so the check takes every File::create in it for a log, but each writes a config .toml (the default config, and its tests' configs), never a log line."},
     {"repo": "ordos/window", "paths": ["misc/windows-desktop-test.ps1"], "reason": "A hand-run desktop test, whose log is its own report for the person running it."},
