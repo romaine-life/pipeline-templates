@@ -565,6 +565,12 @@ path stands for any one name there, such as an archive's one top folder named fo
 A lock file is exactly `<tag> <sha256>`, its tag filling the url's `{tag}`. The release
 downloads each once, checks its SHA-256, and fails on a mismatch.
 
+The Rust suite's Windows tests get the same downloads: when the release builds a
+`-pc-windows-msvc` target, `cargo test` on Windows runs with that target's downloads fetched and
+their folders first on `Path` (`suites/rust/downloads.mjs`), so a test that loads one (shows'
+player tests, which drive a real libmpv) runs in CI, and in `pull-request check`, against the
+file the release ships. Linux tests get none.
+
 A release that builds nothing (no release toolchain and no `release-external`) is its
 downloads: they and its `release/assets/files/` are its one part, on Linux, signed and
 published like a build's.

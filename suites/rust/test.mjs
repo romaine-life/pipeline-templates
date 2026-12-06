@@ -7,6 +7,7 @@ import {gbaFolders} from './gba.mjs';
 import {rustBuildsGo, rustMakes} from '../layout.mjs';
 import {config} from '../config.mjs';
 import {testToolEnvironment} from './tools.mjs';
+import {testDownloadEnvironment} from './downloads.mjs';
 // A build that runs Go (ordos) reaches our Go modules first; the Cargo sign-in is added after it.
 const manifest = fs.existsSync('Cargo.toml') ? fs.readFileSync('Cargo.toml', 'utf8') : null;
 if (rustBuildsGo(manifest)) Object.assign(process.env, goBuildEnvironment(fs.readFileSync('go.mod', 'utf8')));
@@ -23,8 +24,9 @@ const patch = folder => patches.has(folder) ? ['--config', patches.get(folder)] 
 for (const [folder, file] of patches) run('cargo', ['fetch', '--config', file], {cwd: folder});
 if (!gba.includes('.')) {
   run('cargo', ['clippy', '-j', '4', ...args, ...patch('.'), '--all-targets', '--', '-D', 'warnings']);
-  // The tools its test-tool- topics select, set up for the tests on Linux (tools.mjs).
-  const tools = testToolEnvironment(config().rust?.testTools);
+  // The tools its test-tool- topics select, set up for the tests on Linux (tools.mjs), and on
+  // Windows what its release downloads for its Windows build, on PATH (downloads.mjs).
+  const tools = {...testToolEnvironment(config().rust?.testTools), ...await testDownloadEnvironment(config())};
   run('cargo', ['test', '-j', '4', ...args, ...patch('.')], {env: tools});
 }
 // A GBA crate (gba.mjs) is linted in its own folder, for the GBA, as its release builds it; its
