@@ -290,6 +290,22 @@ function goModsOf(work) {
   return dirs.map(dir => fs.readFileSync(path.join(path.resolve(path.dirname(work), dir), 'go.mod'), 'utf8')).join('\n');
 }
 
+// A workspace's patch, also put in its own .cargo/config.toml (ORD-48): `--config` reaches only the
+// cargo the test runs, while a cargo the build itself starts (ordos's build script runs
+// `cargo metadata --locked --offline`; a test that builds a second workspace) reads the config files
+// above its folder, and without the patch it resolves the members' old mains. The checkout is the
+// job's own, so the file goes with it. A config that already patches is left alone and said so:
+// a second table of one URL is a TOML error.
+export function patchIntoConfig(dir, text, log = console.log) {
+  if (!text.trim()) return false;
+  const file = path.join(dir, '.cargo', 'config.toml');
+  const had = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  if (/^\s*\[patch[.\]]/m.test(had)) { log(`${file} patches already, so only --config carries the group's patch`); return false; }
+  fs.mkdirSync(path.dirname(file), {recursive: true});
+  fs.writeFileSync(file, `${had}${had && !had.endsWith('\n') ? '\n' : ''}\n# The group test's patch (rust/group.mjs patchIntoConfig), for every cargo under this folder.\n${text}`);
+  return true;
+}
+
 // jobs is cargo's -j: 4 in the job, as every suite job builds.
 export async function test(group, plan, platform, {root = '.', clones = defaultClones(), jobs = 4} = {}) {
   const all = workspaces(group, plan, platform, root, clones).filter(workspace => fs.existsSync(workspace.patch));
@@ -309,6 +325,7 @@ export async function test(group, plan, platform, {root = '.', clones = defaultC
     const env = !buildsGo ? shared : go ? {...shared, GOWORK: work, ...goBuildEnvironment(goModsOf(work), token, shared)}
       : {...shared, ...goBuildEnvironment(fs.readFileSync(path.join(cwd, 'go.mod'), 'utf8'), token, shared)};
     const {nodes: patched} = patchFile(fs.readFileSync(path.join(cwd, 'Cargo.lock'), 'utf8'), nodes, workspace.repo);
+    patchIntoConfig(cwd, fs.readFileSync(workspace.patch, 'utf8'));
     console.log(`== ${where}: cargo fetch with the group in place (rewrites only the patched entries of its Cargo.lock)`);
     if (cargoRun(['fetch', ...patch], {cwd, env}).status !== 0) { add(failed, workspace.repo, [`${workspace.root || '.'}: cargo fetch`]); continue; }
     const listed = cargoRun(['metadata', '--format-version', '1', '--locked', ...patch], {cwd, env, capture: true});

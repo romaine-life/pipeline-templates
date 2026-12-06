@@ -8,7 +8,7 @@ import {pathToFileURL} from 'node:url';
 import YAML from 'yaml';
 import {suites} from '../lib.mjs';
 import {marker, parseGroup, planGroup, workspaceModules} from '../go/group.mjs';
-import {cargoCanonical, defaultClones, lockSources, patchFile, planRust, prepare, repoOf, results, rustNodes, selectPackages, workspaces} from '../rust/group.mjs';
+import {cargoCanonical, defaultClones, lockSources, patchFile, patchIntoConfig, planRust, prepare, repoOf, results, rustNodes, selectPackages, workspaces} from '../rust/group.mjs';
 import {planOutputs} from '../default/group.mjs';
 
 const sha = n => String(n).repeat(40).slice(0, 40);
@@ -280,4 +280,29 @@ test('a package reaching the change through a cycle is selected', () => {
     resolve: {nodes: [node('foo', 'foo-testkit', 'lib'), node('foo-testkit', 'foo'), node('lib'), node('other')]},
   };
   assert.deepEqual(selectPackages(metadata, [lib]).map(p => p.name), ['foo', 'foo-testkit']);
+});
+
+test("a workspace's own .cargo/config.toml carries the group's patch, for a cargo its build starts", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'patch-config-'));
+  const patch = '[patch."https://forgejo.romaine.life/ordos/language"]\nat-language = { path = "/clones/language" }\n';
+  const logs = [];
+  assert.equal(patchIntoConfig(dir, patch, line => logs.push(line)), true);
+  assert.ok(fs.readFileSync(path.join(dir, '.cargo', 'config.toml'), 'utf8').includes(patch));
+  // A config the workspace keeps (ordos's rustflags) stays, with the patch after it.
+  const kept = fs.mkdtempSync(path.join(os.tmpdir(), 'patch-config-'));
+  fs.mkdirSync(path.join(kept, '.cargo'));
+  const own = '[target.x86_64-pc-windows-msvc]\nrustflags = ["-C", "target-feature=+crt-static"]';
+  fs.writeFileSync(path.join(kept, '.cargo', 'config.toml'), own);
+  assert.equal(patchIntoConfig(kept, patch), true);
+  const text = fs.readFileSync(path.join(kept, '.cargo', 'config.toml'), 'utf8');
+  assert.ok(text.startsWith(own + '\n'));
+  assert.ok(text.endsWith(patch));
+  // One that patches already is left as it is: a second table of a URL is a TOML error.
+  assert.equal(patchIntoConfig(kept, patch, line => logs.push(line)), false);
+  assert.equal(fs.readFileSync(path.join(kept, '.cargo', 'config.toml'), 'utf8'), text);
+  assert.match(logs.at(-1), /patches already/);
+  // An empty patch file (a workspace the test builds with nothing in place) writes nothing.
+  const none = fs.mkdtempSync(path.join(os.tmpdir(), 'patch-config-'));
+  assert.equal(patchIntoConfig(none, ''), false);
+  assert.equal(fs.existsSync(path.join(none, '.cargo')), false);
 });
