@@ -21,9 +21,10 @@ export const companionReaders = [...companionSuites, 'release'];
 // requests' companions read, and the scope job gets the read token it reads them with.
 export const inSets = cfg => (cfg.topics || []).includes(setsTopic);
 // The suites whose scope reads, on a pull request, whether the repository is in a world
-// (world.mjs): a member's rust suite builds and tests nothing of its own, and its release suite
-// builds no release on the pull request (suiteScope).
-export const worldReaders = ['rust', 'release'];
+// (world.mjs): a member's rust suite builds and tests nothing of its own, its release suite
+// builds no release on the pull request, and its cluster-service suite builds no image
+// (suiteScope).
+export const worldReaders = ['rust', 'release', 'cluster-service'];
 export function changed(base = process.env.BASE, head = 'HEAD') {
   if (!/^[0-9a-f]{40,64}$/i.test(base || '')) throw new Error('BASE must name the exact PR base commit; no run-everything fallback');
   return capture('git', ['diff', '--name-only', '-z', '--no-renames', `${base}...${head}`]).split('\0').filter(Boolean);
@@ -110,6 +111,13 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
   if (suite === 'release' && world && event === 'pull_request') {
     output('build', false);
     output('package', false);
+  }
+  // Nor an image of its own (check-image, and check-smoke, which builds it too): the image is
+  // built when its merge's release delivers it (PIPT-110; kb no-pointless-ci-world-batch).
+  // check-manifests, which builds nothing, still runs.
+  if (suite === 'cluster-service' && world && event === 'pull_request') {
+    output('image', false);
+    output('smoke', false);
   }
   if (suite === 'tofu') {
     const pushed = event === 'push' ? pushFiles() : null;

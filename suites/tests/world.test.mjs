@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import YAML from 'yaml';
 import {config} from '../config.mjs';
-import {suiteScope} from '../inputs.mjs';
+import {suites} from '../lib.mjs';
+import {suiteScope, worldReaders} from '../inputs.mjs';
 import {declaresWorld, lockRepositories, worldOf} from '../world.mjs';
 
 const base = 'https://forgejo.romaine.life';
@@ -113,4 +117,25 @@ test("a world member's pull request builds no release of its own; its merge's re
   assert.deepEqual([inside.world, inside.build, inside.package], ['ordos/ordos', 'false', 'false']);
   // A push (the batch's landing) releases as before, world or not.
   assert.equal((await scope('ordos/ordos', 'push')).build, outside.build);
+});
+
+test("a world member's pull request builds no image of its own; its merge's release still builds it", async () => {
+  const tuimail = config('ordos/tuimail', ['ci-cluster-service', 'ci-release', 'ci-rust', 'cluster-image', 'release-module'], {files: [], read: () => null});
+  const scope = async (world, event) => (await suiteScope('cluster-service', {cfg: tuimail, files: ['Dockerfile', 'k8s/deployment.yaml', 'ci/smoke/run.sh'], base: 'HEAD', repository: 'ordos/tuimail', event, world, passed: () => false})).outputs;
+  const outside = await scope('', 'pull_request');
+  assert.deepEqual([outside.image, outside.manifests], ['true', 'true']);
+  const inside = await scope('ordos/ordos', 'pull_request');
+  // check-manifests builds nothing, so it still runs.
+  assert.deepEqual([inside.world, inside.image, inside.smoke, inside.manifests], ['ordos/ordos', 'false', 'false', 'true']);
+  assert.equal((await scope('ordos/ordos', 'push')).image, outside.image);
+});
+
+test("the cluster-service suite's scope job reads world membership with a read token on a pull request", () => {
+  const workflow = YAML.parse(fs.readFileSync(path.join(suites, 'cluster-service', 'ci.yml'), 'utf8')), scope = workflow.jobs.scope;
+  const at = id => scope.steps.findIndex(step => step.id === id);
+  assert.ok(at('forgejo-read') >= 0 && at('forgejo-read') < at('scope'));
+  assert.deepEqual(scope.steps[at('forgejo-read')], {id: 'forgejo-read', if: "github.event_name == 'pull_request'", uses: './_ci/actions/forgejo-token', with: {access: 'read'}});
+  assert.equal(scope.steps[at('scope')].env.READ_TOKEN, "${{ github.event_name == 'pull_request' && steps.forgejo-read.outputs.token || '' }}");
+  assert.equal(scope.outputs.world, '${{ steps.scope.outputs.world }}');
+  assert.ok(worldReaders.includes('cluster-service'));
 });

@@ -32,11 +32,19 @@ jobs:
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
+    # A pull request reads whether its repository is in a world (world.mjs), whose member builds
+    # no image of its own on a pull request (inputs.mjs), with this read token.
+    - id: forgejo-read
+      if: github.event_name == 'pull_request'
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
     - run: node _ci/suites/inputs.mjs cluster-service
       id: scope
       env:
         BASE: ${{ github.event.pull_request.base.sha }}
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        READ_TOKEN: ${{ github.event_name == 'pull_request' && steps.forgejo-read.outputs.token || '' }}
     # A PR's image check stamps the tag its merge would take, and the scope attests what that
     # build reads, so a merge that reserves the tag with the same inputs publishes the PR's
     # image (cluster-service/prior-image.mjs).
@@ -77,6 +85,7 @@ jobs:
       parse-legacy: ${{ steps.scope.outputs.parse-legacy }}
       manifests: ${{ steps.scope.outputs.manifests }}
       image: ${{ steps.scope.outputs.image }}
+      world: ${{ steps.scope.outputs.world }}
       smoke: ${{ steps.scope.outputs.smoke }}
       platforms: ${{ steps.scope.outputs.platforms }}
       windows-powershell: ${{ steps.scope.outputs.windows-powershell }}
