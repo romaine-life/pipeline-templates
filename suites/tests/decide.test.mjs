@@ -69,9 +69,14 @@ test('decide names every suite the topics give, each check with its fingerprint,
 test("a check whose inputs the change didn't touch is unchanged and its output false; a topic change decides another suite set", async () => {
   const repo = fixture(goFiles, {'README.md': '# Probe\n\nMore.\n', 'notes.txt': 'notes\n'});
   try {
+    // notes.txt is no Go input, nor named by any source: no check reads it (PIPT-109).
     const decided = await decide({dir: repo.dir, base: repo.base, head: repo.head, repository: 'test/decide', topics});
-    assert.deepEqual(changedChecks(decided).go, {'go.format/ubuntu-latest': false, 'go.test/ubuntu-latest': true, 'go.test/windows-latest': true});
+    assert.deepEqual(changedChecks(decided).go, {'go.format/ubuntu-latest': false, 'go.test/ubuntu-latest': false, 'go.test/windows-latest': false});
     assert.equal(decided.suites.go.outputs.format, 'false');
+    // A file a test names, as it reads a fixture, is an input of the tests.
+    const named = fixture({...goFiles, 'main_test.go': 'package main\n\nconst fixture = "notes.txt"\n', 'notes.txt': 'notes\n'}, {'notes.txt': 'changed\n'});
+    try { assert.deepEqual(changedChecks(await decide({dir: named.dir, base: named.base, head: named.head, repository: 'test/decide', topics})).go, {'go.format/ubuntu-latest': false, 'go.test/ubuntu-latest': true, 'go.test/windows-latest': true}); }
+    finally { named.remove(); }
     const readme = fixture(goFiles, {'README.md': '# Probe\n\nMore.\n'});
     try {
       const docs = await decide({dir: readme.dir, base: readme.base, head: readme.head, repository: 'test/decide', topics});

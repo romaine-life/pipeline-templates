@@ -797,10 +797,24 @@ it (`tofu/providers.mjs`). A new provider or version is a change to `providers.t
    A cluster or web app's image check does the same, a release's joined image included: the
    merge pushes the PR's image, the same digest, under its tag ([An image's PR
    build](#an-images-pr-build)).
-2. A check runs only when files it reads changed (`input-patterns.mjs`). The tests, and
-   whether a merge cuts a release, read every file but documentation (Markdown, `docs/`,
-   `LICENSE`, `COPYING`, `NOTICE`), `k8s/` (an image-pin PR changes it, and a pin must never
-   cut a release) and `tofu/`; a release (a static app's deploy included) also ignores the
+2. A check runs only when files it reads changed (`input-patterns.mjs`). The Rust, Go, .NET and
+   CMake tests, and whether a merge of a release built with those (or PowerShell) cuts one,
+   read what the toolchain's build reads (`build-inputs.mjs`, PIPT-109): the files its rules
+   build from (`toolchainInputs`: Cargo's sources, manifests, lock and configuration; Go's
+   sources, module files and `testdata/`; a project's items; CMake's lists and C sources) and
+   every file or folder the repository's sources, build scripts, project files and CMake lists
+   name in a string (an `include_str!`, a `go:embed`, a build script's `rerun-if-changed`, the
+   fixtures a test reads); a package whose build script reruns on any change counts whole. So a
+   change to anything else (Markdown, the app's manifest, scripts, workflows) builds and tests
+   nothing. After the Rust tests, Cargo's records of what the run compiled (its dep-info and its
+   build scripts' `rerun-if-changed` lines) must name no file of the repository these miss
+   (`rust/inputs-proof.mjs`): one that does fails the job, naming it. The app's manifest is
+   built into nothing: a merge that changed only it since the last release publishes that
+   release's files again under the new tag, each archive signed for it, and compiles nothing
+   (`release/carry.mjs`). The other toolchains' tests, and
+   whether a merge cuts their release, read every file but documentation (Markdown, `docs/`,
+   `LICENSE`, `COPYING`, `NOTICE`), the app's manifest, `k8s/` (an image-pin PR changes it, and
+   a pin must never cut a release) and `tofu/`; a release (a static app's deploy included) also ignores the
    tests (`*_test.go`, `testdata/`, `tests/`, `test/`, `Tests/`, `benches/`, `*.test.*`,
    `*.spec.*`, Gradle's `src/test/` and `src/androidTest/`), `.gitignore` and `.forgejo/workflows/`, which can't change what it ships (a
    workflow an external release part builds with counts).

@@ -104,8 +104,8 @@ export const readTemplate=oid=>packaged.has(oid) ? fs.readFileSync(packaged.get(
 export function buildInputs({cfg,version,entries=tree(),plan=releasePlan(cfg),suite=suiteInputs([...new Set(plan.matrix.include.map(part=>part.toolchain))]),repository=process.env.GITHUB_REPOSITORY,companions=[]}) {
   if(!/^[\w.+-]+$/.test(version || ''))throw new Error('a build fingerprint needs the version it stamps');
   const read=file=>{const entry=entries.find(entry=>entry.path===file);return entry?capture('git',['show',entry.oid]):null;};
-  const patterns=[...new Set(releaseInputs(cfg,read))].sort();
-  const files=entries.filter(entry=>input(entry.path,'release.build',patterns,releaseOwn(cfg))).sort((a,b)=>a.path.localeCompare(b.path));
+  const paths=entries.map(entry=>entry.path),patterns=[...new Set(releaseInputs(cfg,read,paths))].sort(),own=releaseOwn(cfg,{files:paths,read});
+  const files=entries.filter(entry=>input(entry.path,'release.build',patterns,own)).sort((a,b)=>a.path.localeCompare(b.path));
   return {version:2,repository,suite,stamp:version,topics:cfg.topics || [],settings:settings(cfg),parts:plan.matrix.include,patterns,files,
     ...(companions.length ? {companions:companions.map(({repo,sha})=>({repo,sha}))} : {})};
 }

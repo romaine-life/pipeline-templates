@@ -1,30 +1,48 @@
-// A broad check (a toolchain's tests, whether a merge cuts a release) reads the whole
-// repository except `ignored`: documentation, the cluster manifests an image-pin PR changes
-// (a pin must never cut a release, or releases loop) and infrastructure. The other checks
-// read only the files their tool reads.
+// A toolchain's tests read the files its build reads (toolchainInputs, and what the
+// repository's files name, build-inputs.mjs, PIPT-109). A broad check (the tests of a toolchain
+// with no such rules, whether a merge cuts a release of one) reads the whole repository except
+// `ignored`: documentation, the cluster manifests an image-pin PR changes (a pin must never
+// cut a release, or releases loop) and infrastructure. The other checks read only the files
+// their tool reads.
 export const ignored = ['**/*.md', 'docs/**', 'LICENSE', 'LICENSE.*', 'LICENSE-*', 'COPYING', 'COPYING.*', 'NOTICE', 'NOTICE.*', 'k8s/**', 'tofu/**'];
-// An app's manifest, at the repository's root: at-update reads it at the release's tag, so a
-// change to it cuts a release whatever the toolchain builds from (at's PowerShell release reads
-// only commands/, and an image only what its Dockerfile copies). It is an input to every check
-// that decides a release (fingerprints.mjs, found).
+// An app's manifest, at the repository's root: at-update reads it at the release's tag, and no
+// build reads it, so a change to it alone builds and tests nothing: the release publishes the
+// previous release's files again beside it (release.mjs releaseScope, PIPT-109). An image's
+// checks still read it (fingerprints.mjs, found).
 export const appManifest = 'at-app.json';
+export const appManifests = [appManifest];
 const everything = ['**'];
+// The files each toolchain's own rules make part of its build and tests, wherever they are:
+// Cargo's sources, manifests, lock and configuration, and clippy's, which the test job runs;
+// Go's sources, module files, vendored modules, test data and .syso objects, and the
+// .goreleaser.yaml its tests check (go/test.mjs); a .NET build's project, solution and MSBuild
+// files, its locks and its analyzers' settings; CMake's lists, presets and vcpkg manifest and
+// the C and C++ sources and headers. What else a build reads, the repository's files name
+// (build-inputs.mjs).
+export const toolchainInputs = {
+  rust: ['**/*.rs', '**/Cargo.toml', '**/Cargo.lock', 'rust-toolchain', 'rust-toolchain.toml', '.cargo/**', '**/.cargo/**', '**/clippy.toml', '**/.clippy.toml'],
+  go: ['**/*.go', '**/go.mod', '**/go.sum', 'go.work', 'go.work.sum', 'vendor/**', '**/testdata/**', '**/*.syso', '.goreleaser.yaml'],
+  dotnet: ['**/*.csproj', '**/*.fsproj', '**/*.vbproj', '**/*.sln', '**/*.slnx', '**/*.props', '**/*.targets', 'global.json', '**/NuGet.Config', '**/NuGet.config', '**/nuget.config', '**/packages.lock.json', '**/.editorconfig', '**/*.ruleset', '**/*.runsettings'],
+  cmake: ['**/CMakeLists.txt', '**/*.cmake', 'CMakePresets.json', 'CMakeUserPresets.json', 'vcpkg.json', 'vcpkg-configuration.json', '**/*.c', '**/*.cc', '**/*.cpp', '**/*.cxx', '**/*.h', '**/*.hh', '**/*.hpp', '**/*.hxx', '**/*.inl', '**/*.ipp'],
+  // A PowerShell release zips commands/ (powershell/build.mjs).
+  powershell: ['commands/**']
+};
 export const inputs = {
   'default.fetches': ['.forgejo/workflows/**', '**/action.yml', '**/action.yaml', '**/Dockerfile*', '**/Containerfile*', '**/*.Dockerfile', '**/Cargo.toml', '**/Cargo.lock'],
   // The logging standard's check (default/logs.mjs) reads the sources its languages write logs from.
   'default.logs': ['**/*.go', '**/*.rs', '**/Cargo.toml', '**/*.js', '**/*.mjs', '**/*.cjs', '**/*.ts', '**/*.cs', '**/*.csproj', '**/*.ps1', '**/*.psm1', '**/*.sh', '**/*.bash', '**/Dockerfile*', '**/*.Dockerfile'],
   'default.rules': ['.forgejo/workflows/**', '.forgejo/actions/**', 'go.mod', '*.go', 'cmd/*/*.go'],
   'go.format': ['**/*.go', 'go.mod'],
-  'go.test': everything,
+  'go.test': toolchainInputs.go,
   'rust.format': ['**/*.rs', '**/Cargo.toml', 'rustfmt.toml', '.rustfmt.toml', 'rust-toolchain*'],
   'rust.typos': ['**/*.rs','**/*.md','**/*.toml','.typos.toml','rust-toolchain*'],
   'rust.machete': ['**/*.rs','**/Cargo.toml','**/Cargo.lock','rust-toolchain*','.cargo/**','**/.cargo/**'],
   'rust.audit': ['**/Cargo.lock','audit.toml','.cargo/audit.toml'],
-  'cmake.test': everything,
-  'dotnet.test': everything,
+  'cmake.test': toolchainInputs.cmake,
+  'dotnet.test': toolchainInputs.dotnet,
   'python.test': everything,
   'android.test': everything,
-  'rust.test': everything,
+  'rust.test': toolchainInputs.rust,
   'cluster-service.manifests': ['k8s/**'],
   'cluster-service.image': ['Dockerfile', '.dockerignore'],
   // The smoke test reads what the cluster runs and its scripts; with an image of its own, what
@@ -42,9 +60,13 @@ export const inputs = {
   'release.package': ['.goreleaser.yaml','release/assets/**','ci/build/**','ci/package/**','scripts/build*','scripts/package*','packaging/**','installer/**','**/*.manifest','**/*.appxmanifest','**/*.syso','**/*.rc','**/*.ico','**/*.wxs','**/*.wxi','**/*.nsi','**/*.iss'],
   // The app's manifest alone, read by at-update's own parser as an install reads it
   // (release/manifest.mjs, PIPT-72).
-  'release.manifest': [appManifest]
+  'release.manifest': appManifests
 };
 export const broad = Object.keys(inputs).filter(check => inputs[check] === everything);
+// The checks that build and test a toolchain by its rules (build-inputs.mjs): their own
+// patterns, like a broad check's, leave out documentation and the app's manifest, which only
+// what the repository's files name brings back.
+export const built = {'rust.test': 'rust', 'go.test': 'go', 'dotnet.test': 'dotnet', 'cmake.test': 'cmake'};
 // The checks whose tools read comments: a formatter lays them out, typos spells them, the
 // fetches and rules checks read their `# internet:` and `// waits:` lines, the smoke test its
 // scripts' `# reads:` lines, the logs check
@@ -61,8 +83,13 @@ export const packageInputs = (dir, references = []) => dir === '.' ? everything 
 // can't change a shipped binary, so a merge that changes only those cuts no release. A
 // workflow that builds a release part itself counts (releaseInputs).
 export const unshipped = ['**/*_test.go', '**/testdata/**', 'tests/**', 'test/**', '**/tests/**', 'Tests/**', '**/Tests/**', 'benches/**', '**/*.test.*', '**/*.spec.*', '**/src/test/**', '**/src/androidTest/**', '**/.gitignore', '.forgejo/workflows/**'];
-export const ignoredBy = job => !broad.includes(job) ? [] : job === 'release.build' ? [...ignored, ...unshipped] : ignored;
-export function matches(file, glob) {
+// What a check's own patterns leave out: for a broad or built check, documentation,
+// infrastructure and the app's manifest, and for a release, the tests too.
+export const ignoredBy = job => !broad.includes(job) && !built[job] ? [] : job === 'release.build' ? [...ignored, ...appManifests, ...unshipped] : [...ignored, ...appManifests];
+const globs = new Map();
+// A glob as the regular expression matches tests it with, made once.
+export function globPattern(glob) {
+  if (globs.has(glob)) return globs.get(glob);
   let pattern = '';
   for (let i = 0; i < glob.length; i++) {
     if (glob.slice(i, i + 3) === '**/') { pattern += '(?:.*/)?'; i += 2; }
@@ -71,12 +98,18 @@ export function matches(file, glob) {
     else if (glob[i] === '?') pattern += '[^/]';
     else pattern += glob[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
-  return new RegExp(`^${pattern}$`).test(file);
+  const result = new RegExp(`^${pattern}$`);
+  globs.set(glob, result);
+  return result;
+}
+export function matches(file, glob) {
+  return globPattern(glob).test(file);
 }
 // Whether a file is an input to a check: one its patterns name, outside `ignored` for a broad
-// check, or one of `found`, the inputs read from the repository (a Go embed, a linked doc, a
-// Dockerfile's COPY source, a render path), which count wherever they are. `own` stands for the
-// check's patterns where its variant reads less (an npm package's folder, packageInputs).
+// or built check, or one of `found`, the inputs read from the repository (a Go embed, a linked
+// doc, a Dockerfile's COPY source, a render path, a file a source names), which count wherever
+// they are. `own` stands for the check's patterns where they are worked out per repository (a
+// built check's, build-inputs.mjs; an npm package's folder, packageInputs).
 export function input(file, job, found = [], own = inputs[job]) {
   if (!inputs[job]) throw new Error(`unknown check: ${job}`);
   if (found.some(p => matches(file, p))) return true;

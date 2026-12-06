@@ -31,10 +31,12 @@ test('fingerprints follow code, linked/embedded inputs, configuration, patterns 
     const directory=await fp('docs.validate');fs.unlinkSync('linked/data.txt');commit();assert.notEqual(await fp('docs.validate'),directory);
     let source=await fp();
     fs.writeFileSync('settings.json','{"version":1}');commit();const json=await fp('powershell.files');
-    // A test reads any file but docs, cluster manifests and infrastructure.
-    assert.notEqual(await fp(),source);source=await fp();
+    // A test reads what its build reads and what its sources name, nothing else (PIPT-109).
+    assert.equal(await fp(),source);
     fs.writeFileSync('settings.json','{"version":1,"docs":{"required":["README.md"]}}');commit();
-    assert.notEqual(await fp('powershell.files'),json);assert.notEqual(await fp(),source);source=await fp();
+    assert.notEqual(await fp('powershell.files'),json);assert.equal(await fp(),source);
+    fs.writeFileSync('main_test.go','package main\nconst settings = "settings.json"\n');commit();source=await fp();
+    fs.writeFileSync('settings.json','{"version":2}');commit();assert.notEqual(await fp(),source);source=await fp();
     fs.mkdirSync('k8s');fs.writeFileSync('k8s/values.yaml','tag: v1\n');fs.mkdirSync('tofu');fs.writeFileSync('tofu/main.tf','');fs.mkdirSync('docs');fs.writeFileSync('docs/notes.txt','notes');fs.writeFileSync('LICENSE','MIT');commit();
     assert.equal(await fp(),source);
     // An embedded file counts even among the docs.

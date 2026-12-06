@@ -142,7 +142,9 @@ test("every suite's push run reports exactly one outcome, whatever its scope dec
 test("a release run that reserve hands on reaches exactly one outcome", () => {
   const jobs = jobsOf('release');
   // After reserve: none, or the run goes on to build and finalize.
-  for (const values of combinations({published: bool, 'has-local': bool, 'prior-run': ['', '7']}).filter(v => v.published === 'false' || v['prior-run'] === '')) {
+  // A release whose manifest alone changed carries the last one's files (assets-from), and reserve
+  // looks for no prior run.
+  for (const values of combinations({published: bool, 'has-local': bool, 'prior-run': ['', '7'], 'assets-from': ['', 'v0.1.0']}).filter(v => (v.published === 'false' || v['prior-run'] === '') && (v['assets-from'] === '' || v['prior-run'] === ''))) {
     const run = {...values, event: 'push', 'scope.result': 'success', 'reserve.result': 'success'};
     const builds = holds(jobs.build.if, run), on = builds || holds(jobs.finalize.if, {...run, 'build.result': builds ? 'success' : 'skipped'});
     assert.notEqual(holds(step(jobs.reserve, 'delivered').if, run), on, `reserve ${JSON.stringify(values)}`);

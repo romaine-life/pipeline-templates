@@ -63,8 +63,11 @@ test('the real PR scope process plans independent native Windows and Linux-servi
 test("a PR that changes only docs and manifests doesn't run the tests, and any other change does",async()=>{
   const outputs=await prScope(root=>{fs.writeFileSync(path.join(root,'README.md'),'changed\n');fs.mkdirSync(path.join(root,'k8s'));fs.writeFileSync(path.join(root,'k8s/values.yaml'),'tag: v1\n');});
   for(const name of ['format','test','service-test','test-linux','test-windows'])assert.equal(outputs[name],'false',name);
+  // A file no Go build reads runs nothing either (PIPT-109); a Go source does.
   const other=await prScope(root=>fs.writeFileSync(path.join(root,'notes.txt'),'changed\n'));
-  assert.equal(other.format,'false');assert.equal(other.test,'true');assert.equal(other['test-windows'],'true');
+  for(const name of ['format','test','test-windows'])assert.equal(other[name],'false',name);
+  const code=await prScope(root=>fs.writeFileSync(path.join(root,'util.go'),'package main\n\nvar y = 2\n'));
+  assert.equal(code.test,'true');assert.equal(code['test-windows'],'true');
 });
 // site-login's README and doc comment compiled it, tested it on Windows and released it (SES-359).
 test("a PR that edits only comments runs the formatter, which reads them, and no build or test",async()=>{

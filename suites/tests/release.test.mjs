@@ -158,3 +158,32 @@ test("a merge that changed only comments since the release cuts none", async () 
     Object.assign(process.env,oldEnv);fs.rmSync(dir,{recursive:true,force:true});
   }
 });
+// A merge that changed only the app's manifest since the release builds nothing: it publishes that
+// release's files again under the new tag (release/carry.mjs, PIPT-109). Nelson, 2026-12-05.
+test("a merge that changed only the manifest since the release carries its files", async () => {
+  const cwd=process.cwd(),dir=fs.mkdtempSync(path.join(os.tmpdir(),'release-manifest-')),oldEnv={...process.env},originalFetch=globalThis.fetch;
+  try {
+    process.chdir(dir);
+    carriedTopics(({version:1,release:{toolchains:['rust']}}),'test/manifest');
+    const commit=()=>{run('git',['add','-A']);run('git',['-c','user.name=test','-c','user.email=test@example.invalid','commit','-qm','x']);};
+    fs.mkdirSync('src');fs.writeFileSync('Cargo.toml','[package]\nname = "x"\n');fs.writeFileSync('src/main.rs','fn main() {}\n');fs.writeFileSync('at-app.json','{"apps":{}}\n');
+    run('git',['init','-q','-b','main']);commit();run('git',['tag','v0.1.0']);
+    Object.assign(process.env,{GITHUB_EVENT_NAME:'push',GITHUB_SERVER_URL:'https://forgejo.romaine.life',GITHUB_REPOSITORY:'test/manifest',TOKEN:'t',GITHUB_OUTPUT:path.join(dir,'outputs')});
+    globalThis.fetch=async url=>String(url).endsWith('/releases/latest') ? Response.json({tag_name:'v0.1.0'}) : new Response('{}',{status:404});
+    const scope=async()=>{fs.writeFileSync('outputs','');await releaseScope('release');return fs.readFileSync('outputs','utf8');};
+    fs.writeFileSync('at-app.json','{"apps":{"x":{}}}\n');fs.writeFileSync('README.md','# x\n');commit();
+    assert.equal(await scope(),'build=true\nassets-from=v0.1.0\n');
+    // With a source changed too, it builds.
+    fs.writeFileSync('src/main.rs','fn main() { println!(); }\n');commit();
+    assert.equal(await scope(),'build=true\nassets-from=\n');
+    // A module's release is its source, which holds the manifest: it releases as before.
+    carriedTopics(({version:1,release:{module:true}}),'test/manifest');run('git',['tag','v0.1.1']);
+    globalThis.fetch=async url=>String(url).endsWith('/releases/latest') ? Response.json({tag_name:'v0.1.1'}) : new Response('{}',{status:404});
+    fs.writeFileSync('at-app.json','{"apps":{"y":{}}}\n');commit();
+    assert.equal(await scope(),'build=true\nassets-from=\n');
+  } finally {
+    globalThis.fetch=originalFetch;process.chdir(cwd);
+    for (const key of Object.keys(process.env)) if (!(key in oldEnv)) delete process.env[key];
+    Object.assign(process.env,oldEnv);fs.rmSync(dir,{recursive:true,force:true});
+  }
+});

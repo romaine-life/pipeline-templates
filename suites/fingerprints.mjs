@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import {capture,hash,suites} from './lib.mjs';
-import {appManifest,inputs,input,ignoredBy,matches,packageInputs} from './input-patterns.mjs';
+import {appManifest,built,inputs,input,ignoredBy,matches,packageInputs} from './input-patterns.mjs';
+import {testToolchains,toolchainsInputs} from './build-inputs.mjs';
+import {downloadsFile} from './layout.mjs';
 import {embedded,imageInputs,docLinks,packageReferences} from './dependencies.mjs';
 import {packagingInputs,packagingMetadata,releaseInputs,releaseOwn,settings} from './release/inputs.mjs';
 import {pythonProjects,requiredDocs,tofuVersion} from './conventions.mjs';
@@ -15,16 +17,29 @@ export function tree(ref='HEAD') {
     return {path:line.slice(split+1),mode,type,oid};
   });
 }
+// A built check's inputs (input-patterns.mjs built): what its toolchain's build reads, and the
+// other toolchain's where its build runs one (build-inputs.mjs testToolchains), and on Windows
+// a Rust test reads the release's downloads list (rust/downloads.mjs).
+function builtInputs(check,cfg,read,files) {
+  const suite=built[check],inputs=toolchainsInputs(testToolchains(suite,cfg),{...(files ? {files} : {}),...(read ? {read} : {})});
+  if(suite==='rust' && cfg.release?.dependencies?.length)inputs.found.push(downloadsFile);
+  return inputs;
+}
+// A check's own patterns (input-patterns.mjs input): its inputs[] entry, or for a built check
+// those its toolchain's rules give in this repository.
+export function ownPatterns(check,cfg,read,files) {
+  return built[check] ? builtInputs(check,cfg,read,files).own : inputs[check];
+}
 // The inputs a check reads that the repository names rather than its patterns (rule 2): the
 // same list decides whether the check runs (relevant) and what its fingerprint covers.
-export async function found(check,cfg,read) {
-  if(check==='go.test' || check==='rust.test')return embedded()[check.split('.')[0]];
+export async function found(check,cfg,read,files) {
+  if(built[check])return builtInputs(check,cfg,read,files).found;
   if(check==='docs.validate')return [...docLinks().flatMap(target=>[target,`${target.replace(/\/+$/,'')}/**`]),...requiredDocs];
   if(check==='default.rules'){const {dependencies}=await import('./default/rules.mjs');return dependencies();}
   if(check.endsWith('.image'))return [appManifest,...imageInputs((check==='cluster-service.image'?cfg.cluster:cfg.web) || {},read)];
   // The smoke test runs the PR's build of the repository's own images (cluster-service/smoke.mjs).
   if(check==='cluster-service.smoke')return [...smokeReads(cfg.cluster?.smokeScripts || [],read),...(cfg.cluster?.image && cfg.cluster.build!==false ? imageInputs(cfg.cluster,read) : [])];
-  if(check==='release.build')return releaseInputs(cfg,read);
+  if(check==='release.build')return releaseInputs(cfg,read,files);
   if(check==='release.package')return packagingInputs(cfg,read).patterns;
   return [];
 }
@@ -60,11 +75,12 @@ export async function fingerprint(check,variant,cfg,suite,entries=tree(),reposit
   if(companions.length && (check==='go.test' || check==='rust.test' || check==='release.package'))configuration={...configuration,companions:companions.map(({repo,sha})=>({repo,sha}))};
   if(variant==='services' || check==='web-app.test' || check.endsWith('.image') || check==='release.package' && cfg.release?.image)configuration={...configuration,services:cfg.service || {}};
   const read=file=>{const entry=entries.find(entry=>entry.path===file);return entry?capture('git',['show',entry.oid],{maxBuffer:1<<30}):null;};
-  const npm=check==='web-app.test'?packageCheck(variant,entries.map(entry=>entry.path),read):null;
-  const own=npm?.own || inputs[check];
-  const patterns=[...new Set(npm?.found || await found(check,cfg,read))].sort();
+  const paths=entries.map(entry=>entry.path);
+  const npm=check==='web-app.test'?packageCheck(variant,paths,read):null;
+  const own=npm?.own || ownPatterns(check,cfg,read,paths);
+  const patterns=[...new Set(npm?.found || await found(check,cfg,read,paths))].sort();
   // A PR's release build also covers what the merge's release reads (PIPT-70).
-  const release=check==='release.package'?{own:releaseOwn(cfg) || inputs['release.build'],found:[...new Set(await found('release.build',cfg,read))].sort()}:undefined;
+  const release=check==='release.package'?{own:releaseOwn(cfg,{files:paths,read}) || inputs['release.build'],found:[...new Set(await found('release.build',cfg,read,paths))].sort()}:undefined;
   const files=entries.filter(entry=>input(entry.path,check,patterns,own) || release && input(entry.path,'release.build',release.found,release.own)).sort((a,b)=>a.path.localeCompare(b.path));
   // The repository's setting topics are its configuration too: a topic change never reuses a pass.
   return hash(canonical({version:1,repository,check,variant,suite,ignored:ignoredBy(check),patterns:[...own,...patterns],release,configuration,topics:cfg.topics || [],metadata,files}));

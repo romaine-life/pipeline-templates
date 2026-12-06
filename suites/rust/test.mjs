@@ -8,6 +8,9 @@ import {rustBuildsGo, rustMakes} from '../layout.mjs';
 import {config} from '../config.mjs';
 import {testToolEnvironment} from './tools.mjs';
 import {testDownloadEnvironment} from './downloads.mjs';
+import {proveInputs} from './inputs-proof.mjs';
+// What this run compiles is written from here on: Cargo's records of it prove the suite's inputs.
+const start = Date.now();
 // A build that runs Go (ordos) reaches our Go modules first; the Cargo sign-in is added after it.
 const manifest = fs.existsSync('Cargo.toml') ? fs.readFileSync('Cargo.toml', 'utf8') : null;
 if (rustBuildsGo(manifest)) Object.assign(process.env, goBuildEnvironment(fs.readFileSync('go.mod', 'utf8')));
@@ -32,3 +35,5 @@ if (!gba.includes('.')) {
 // A GBA crate (gba.mjs) is linted in its own folder, for the GBA, as its release builds it; its
 // programs run only on the console, so there are no host tests to run.
 for (const folder of gba) run('cargo', ['clippy', '-j', '4', ...args, ...patch(folder), '--release', '--', '-D', 'warnings'], {cwd: folder});
+// Cargo's records of what this run compiled name no file the scope wouldn't count (inputs-proof.mjs).
+await proveInputs({start, cfg: config()});

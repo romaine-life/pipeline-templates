@@ -9,7 +9,9 @@ import {hash} from '../lib.mjs';
 import {zipDirectory} from './zip.mjs';
 import {signingCertificate} from '../openbao.mjs';
 export const archiveSignatureName=name=>`${name}.signature.json`;
-export async function signLinux(directory='dist') {
+// archivesOnly signs each archive for this tag and leaves its contents and the programs alone:
+// a carried release's files were signed when they were built (release/carry.mjs).
+export async function signLinux(directory='dist',{archivesOnly=false}={}) {
   // A signature binds the archive to its repository and tag; one without them is refused
   // by every consumer, so signing without them is an error here (PIPT-37).
   if (!/^[\w.+-]+$/.test(process.env.VERSION || '') || !process.env.GITHUB_REPOSITORY) throw new Error('signing needs VERSION (the release tag) and GITHUB_REPOSITORY');
@@ -35,16 +37,18 @@ export async function signLinux(directory='dist') {
         if (entry.isDirectory()) {changed=await visit(input,depth) || changed;continue;}
         if (!entry.isFile()) throw new Error('release packages contain only regular files and directories');
         if (entry.name.endsWith('.zip')) {
-          const unpack=fs.mkdtempSync(path.join(temp,'zip-'));
-          const entries=unzipSync(fs.readFileSync(input));
-          for (const [name,data] of Object.entries(entries)) {
-            if (name.startsWith('/') || name.includes('\\') || /^[A-Za-z]:/.test(name) || name.split('/').includes('..')) throw new Error('ZIP contains an unsafe path');
-            const file=path.join(unpack,name);
-            if (name.endsWith('/'))fs.mkdirSync(file,{recursive:true});
-            else {fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,data);}
-          }
-          if (await visit(unpack,depth+1)) {
-            fs.writeFileSync(input,zipDirectory(unpack));
+          if (!archivesOnly) {
+            const unpack=fs.mkdtempSync(path.join(temp,'zip-'));
+            const entries=unzipSync(fs.readFileSync(input));
+            for (const [name,data] of Object.entries(entries)) {
+              if (name.startsWith('/') || name.includes('\\') || /^[A-Za-z]:/.test(name) || name.split('/').includes('..')) throw new Error('ZIP contains an unsafe path');
+              const file=path.join(unpack,name);
+              if (name.endsWith('/'))fs.mkdirSync(file,{recursive:true});
+              else {fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,data);}
+            }
+            if (await visit(unpack,depth+1)) {
+              fs.writeFileSync(input,zipDirectory(unpack));
+            }
           }
           await certificate();
           const keyFile=path.join(temp,'key.pem');
@@ -61,6 +65,8 @@ export async function signLinux(directory='dist') {
             fs.writeFileSync(archiveSignatureName(input),JSON.stringify({repo:process.env.GITHUB_REPOSITORY,tag:process.env.VERSION,sha256:digest,certificate:cert.raw.toString('base64'),signature:signature.toString('base64')}));
           }finally{keyBytes.fill(0);}
           changed=true;
+        } else if (archivesOnly) {
+          continue;
         } else if (entry.name.endsWith('.tar.gz')) {
           const names=capture('tar',['-tzf',input]).split('\n');
           const types=capture('tar',['-tvzf',input]).split('\n');

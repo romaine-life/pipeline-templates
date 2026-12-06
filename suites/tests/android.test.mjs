@@ -75,7 +75,7 @@ test("the merge's finalize signs an Android release's APK after the archives and
   const steps = workflow.jobs.finalize.steps, at = run => steps.findIndex(step => step.run === run);
   const sign = at('node _ci/suites/android/sign.mjs');
   assert.ok(at('node _ci/suites/release/sign-linux.mjs') < sign && sign < at('node _ci/suites/release/protocol.mjs stage'));
-  assert.match(steps[sign].if, /^!inputs\.release-tag && needs\.scope\.outputs\.has-local == 'true' && contains\(needs\.scope\.outputs\.matrix, '"toolchain":"android"'\)$/);
+  assert.match(steps[sign].if, /^!inputs\.release-tag && needs\.scope\.outputs\.has-local == 'true' && needs\.scope\.outputs\.assets-from == '' && contains\(needs\.scope\.outputs\.matrix, '"toolchain":"android"'\)$/);
   assert.ok(JSON.stringify({include: [{id: 'android', toolchain: 'android'}]}).includes('"toolchain":"android"'));
   // Its OpenBao sign-in is the job's own identity.
   assert.equal(workflow.jobs.finalize['enable-openid-connect'], true);

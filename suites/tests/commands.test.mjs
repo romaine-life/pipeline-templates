@@ -53,7 +53,7 @@ function probe(script, args = [], env = {}, cfg = {}, files = {}, inspect = () =
 test('toolchain scripts execute standard commands and propagate failures', () => {
   for (const [script,expected,cfg,files] of [
     ['go/format.mjs',['git','gofmt'],{}],['go/test.mjs',['go','go','go'],{}],['go/build.mjs',['go','go','goreleaser'],{},{'.goreleaser.yaml':goReleaser([['probe','.',['linux_amd64_v1']]])}],
-    ['rust/format.mjs',['cargo','git'],{}],['rust/test.mjs',['rustc','git','cargo','cargo'],{}],['rust/build.mjs',['rustc','cargo','cargo'],{}],
+    ['rust/format.mjs',['cargo','git'],{}],['rust/test.mjs',['rustc','git','cargo','cargo','git'],{}],['rust/build.mjs',['rustc','cargo','cargo'],{}],
     ['web-app/test.mjs',process.platform === 'win32' ? ['npm.cmd','npm.cmd','npm.cmd'] : ['npm','npm','npm'],{}],
     ['powershell/files.mjs',['git'],{}],['docs/validate.mjs',['git','git','git'],{}],
     ['tofu/plan.mjs',['tofu','tofu','tofu','tofu'],{}],['tofu/apply.mjs',['tofu','tofu'],{}],
@@ -92,7 +92,7 @@ test('a GBA crate is formatted and linted in its own folder, for the GBA, beside
   const lint = probe('rust/test.mjs',[],gbaEnv,{},gbaCrate);
   assert.equal(lint.result.status,0,lint.result.stderr);
   assert.deepEqual(lint.trace.filter(t=>t.command==='cargo').map(t=>[t.args[0],t.cwd]),[['clippy',undefined],['test',undefined],['clippy','game']]);
-  assert.ok(lint.trace.at(-1).args.includes('--release'),'the game is linted as its release builds it');
+  assert.ok(lint.trace.filter(t=>t.command==='cargo').at(-1).args.includes('--release'),'the game is linted as its release builds it');
   // A repository whose root is the agb crate has no host workspace to test.
   const root = probe('rust/test.mjs',[],{...gbaEnv,PROBE_TRACKED:'.cargo/config.toml'},{},{'.cargo/config.toml':gbaCrate['game/.cargo/config.toml']});
   assert.equal(root.result.status,0,root.result.stderr);

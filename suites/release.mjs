@@ -77,9 +77,24 @@ export async function releaseScope(suite) {
   const files = capture('git', ['diff', '--name-only', '-z', '--no-renames', base, 'HEAD']).split('\0').filter(Boolean);
   const job = suite === 'cluster-service' ? 'cluster-service.image' : suite === 'web-app' ? (cfg.web?.staticApp ? 'release.build' : 'web-app.image') : suite === 'docs' ? 'docs.validate' : 'release.build';
   // A change since the release that only edited sources' comments cuts none (comments.mjs, SES-359).
-  output('build', relevant(changedFor(files, base)(job), job, await found(job, cfg), job === 'release.build' ? releaseOwn(cfg) : undefined));
+  const of = changedFor(files, base), build = relevant(of(job), job, await found(job, cfg), job === 'release.build' ? releaseOwn(cfg) : undefined);
+  // The app's manifest is read at the release's tag and built into nothing, so a release whose
+  // manifest alone changed since the last one publishes that release's files again under the new
+  // tag, signed for it, and compiles nothing (release/carry.mjs, PIPT-109). Nelson, 2026-12-05:
+  // "a manifest-only change releases with the previous release's assets and the new manifest,
+  // without rebuilding". One whose files hold its source or are built elsewhere builds as before.
+  const manifest = suite === 'release' && relevant(of('release.manifest'), 'release.manifest');
+  output('build', build || manifest);
+  if (suite === 'release') output('assets-from', !build && manifest && latest && carries(cfg) ? latest.tag_name : '');
   // For each image, whether its inputs changed since the release that built its pinned image.
   if (suite === 'release' && cfg.release?.image === 'cluster') output('image-build', JSON.stringify(Object.fromEntries(clusterImages(cfg.cluster).map(section => [section.image, joinedImageChanged(section)]))));
+}
+// Whether a release's files can be the last release's again: built by this workflow from the
+// repository's code alone, with no image, external part, provider package or source archive,
+// whose names or contents follow the commit.
+export function carries(cfg) {
+  const release = cfg.release || {};
+  return Boolean(release.toolchains?.length) && !release.external?.length && !release.image && !release.module && !release.tofuProvider && !cfg.docs?.release;
 }
 // Whether the release builds an image again, from the scope's image-build: {image: true|false},
 // or one answer for every image; with none (a PR's check), every image is built.

@@ -4,9 +4,10 @@ import {config, currentRepository} from './config.mjs';
 import {nodeVersion,pythonVersion,releaseManifest,tofuVersion} from './conventions.mjs';
 import {inputs,relevant} from './input-patterns.mjs';
 import {changedFor} from './comments.mjs';
-import {checkVariants,found,packageCheck} from './fingerprints.mjs';
+import {checkVariants,found,ownPatterns,packageCheck} from './fingerprints.mjs';
 import {ownPackage} from './packages.mjs';
 import {pinnedSeries} from './release/snapshots.mjs';
+import {releaseOwn} from './release/inputs.mjs';
 import {setsTopic} from './topics.mjs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -74,6 +75,9 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
   const of = changedFor(files, files.length ? capture('git', ['merge-base', base, 'HEAD']) : 'HEAD');
   const named = new Map();
   const foundFor = async check => { if (!named.has(check)) named.set(check, await found(check, cfg)); return named.get(check); };
+  // A built check's own patterns are worked out in this repository (build-inputs.mjs).
+  const owned = new Map();
+  const ownFor = check => { if (!owned.has(check)) owned.set(check, check === 'release.build' ? releaseOwn(cfg) : ownPatterns(check, cfg)); return owned.get(check); };
   const variants = checkVariants(suite, cfg), touched = {};
   for (const {check, variant, key} of variants) {
     if (check === 'release.package') {
@@ -81,20 +85,20 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
       // so the merge publishes this build rather than compiling it again (release/prior-build.mjs)
       // and the release's own settings are built before main has them (PIPT-70); a packaging
       // change outside those inputs (a lock, the Cargo profile) builds it too.
-      const {packagingScope, releaseOwn} = await import('./release/inputs.mjs');
-      const shipped = relevant(of('release.build'), 'release.build', await foundFor('release.build'), releaseOwn(cfg));
+      const {packagingScope} = await import('./release/inputs.mjs');
+      const shipped = relevant(of('release.build'), 'release.build', await foundFor('release.build'), ownFor('release.build'));
       touched[key] = of(check).length > 0 && (shipped || packagingScope(of(check), cfg, base));
     } else if (check === 'web-app.test') {
       // Each npm package's tests read their own inputs (packageCheck): the variant is its folder.
       const npm = packageCheck(variant);
       touched[key] = relevant(of(check), check, npm.found, npm.own);
-    } else touched[key] = relevant(of(check), check, await foundFor(check)) || companions.length > 0 && check === `${suite}.test` && companionSuites.includes(suite);
+    } else touched[key] = relevant(of(check), check, await foundFor(check), ownFor(check)) || companions.length > 0 && check === `${suite}.test` && companionSuites.includes(suite);
   }
   // Whether a check, or one variant of it, runs: its inputs changed and no pass covers them.
   const run = (check, variant) => variants.some(entry => entry.check === check && (!variant || entry.variant === variant) && touched[entry.key] && !passed(entry.key));
   for (const job of Object.keys(inputs).filter(k => k.startsWith(`${suite}.`))) {
     // Whether a merge releases: the release's own inputs, whatever a pass covers.
-    if (job === 'release.build') { output('build', relevant(of(job), job, await foundFor(job))); continue; }
+    if (job === 'release.build') { output('build', relevant(of(job), job, await foundFor(job), ownFor(job))); continue; }
     // A web app's tests are a job of check-test's matrix per npm package to run. With none to
     // run the job is skipped; its matrix still names them all.
     if (job === 'web-app.test') {

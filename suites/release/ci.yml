@@ -132,6 +132,7 @@ jobs:
       build: ${{ steps.release.outputs.build || steps.scope.outputs.package }}
       joined-image: ${{ steps.scope.outputs.joined-image }}
       image-build: ${{ steps.release.outputs.image-build }}
+      assets-from: ${{ steps.release.outputs.assets-from }}
       postgres: ${{ steps.scope.outputs.postgres }}
       manticore: ${{ steps.scope.outputs.manticore }}
       greenmail: ${{ steps.scope.outputs.greenmail }}
@@ -282,7 +283,7 @@ jobs:
     # (release/prior-build.mjs).
     - run: node _ci/suites/release/prior-build.mjs find
       id: prior
-      if: steps.draft.outputs.published == 'false'
+      if: steps.draft.outputs.published == 'false' && needs.scope.outputs.assets-from == ''
       env:
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
         READ_TOKEN: ${{ contains(github.event.head_commit.message, 'Anvil-Prebuilt:') && steps.forgejo-read.outputs.token || '' }}
@@ -326,7 +327,7 @@ jobs:
     - scope
     - reserve
     if: github.event_name != 'pull_request' && !inputs.release-tag && needs.reserve.outputs.published == 'false' && needs.scope.outputs.has-local
-      == 'true' && needs.reserve.outputs.prior-run == ''
+      == 'true' && needs.reserve.outputs.prior-run == '' && needs.scope.outputs.assets-from == ''
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -401,7 +402,7 @@ jobs:
     - build
     if: always() && !cancelled() && github.event_name != 'pull_request' && needs.scope.result == 'success' && (inputs.release-tag || (needs.build.result
       == 'success' || (needs.scope.outputs.has-local == 'false' && needs.reserve.result == 'success') || (needs.reserve.outputs.prior-run != '' && needs.reserve.result
-      == 'success')))
+      == 'success') || (needs.scope.outputs.assets-from != '' && needs.reserve.outputs.published == 'false' && needs.reserve.result == 'success')))
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
@@ -429,7 +430,7 @@ jobs:
       with:
         pattern: release-*
         path: parts
-      if: '!inputs.release-tag && needs.scope.outputs.has-local == ''true'' && needs.reserve.outputs.prior-run == '''''
+      if: '!inputs.release-tag && needs.scope.outputs.has-local == ''true'' && needs.reserve.outputs.prior-run == '''' && needs.scope.outputs.assets-from == '''''
     # A prebuild run's files are another repository's, read with a read token.
     - id: forgejo-prior
       uses: ./_ci/actions/forgejo-token
@@ -443,15 +444,29 @@ jobs:
         PRIOR_RUN: ${{ needs.reserve.outputs.prior-run }}
         PRIOR_REPO: ${{ needs.reserve.outputs.prior-repo }}
         READ_TOKEN: ${{ needs.reserve.outputs.prior-repo != '' && steps.forgejo-prior.outputs.token || '' }}
+    # A release whose manifest alone changed publishes the last release's files, signed for this
+    # tag, and builds nothing (release/carry.mjs, PIPT-109).
+    - id: forgejo-carry
+      uses: ./_ci/actions/forgejo-token
+      if: '!inputs.release-tag && needs.scope.outputs.assets-from != '''''
+      with:
+        access: read
+    - run: node _ci/suites/release/carry.mjs
+      if: '!inputs.release-tag && needs.scope.outputs.assets-from != '''''
+      env:
+        TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        VERSION: ${{ needs.reserve.outputs.tag }}
+        ASSETS_FROM: ${{ needs.scope.outputs.assets-from }}
+        DOWNLOAD_TOKEN: ${{ steps.forgejo-carry.outputs.token }}
     - run: node _ci/suites/release/assemble.mjs
-      if: '!inputs.release-tag && needs.scope.outputs.has-local == ''true'''
+      if: '!inputs.release-tag && needs.scope.outputs.has-local == ''true'' && needs.scope.outputs.assets-from == '''''
     - run: node _ci/suites/release/sign-linux.mjs
       env:
         VERSION: ${{ needs.reserve.outputs.tag }}
-      if: '!inputs.release-tag && needs.scope.outputs.has-local == ''true'''
+      if: '!inputs.release-tag && needs.scope.outputs.has-local == ''true'' && needs.scope.outputs.assets-from == '''''
     # An Android app's APK, signed with its key from OpenBao, which only this job reads.
     - run: node _ci/suites/android/sign.mjs
-      if: '!inputs.release-tag && needs.scope.outputs.has-local == ''true'' && contains(needs.scope.outputs.matrix, ''"toolchain":"android"'')'
+      if: '!inputs.release-tag && needs.scope.outputs.has-local == ''true'' && needs.scope.outputs.assets-from == '''' && contains(needs.scope.outputs.matrix, ''"toolchain":"android"'')'
     # The joined image, built here or published from its PR's build, beside the release's own
     # builds or its external part alone.
     - id: forgejo-read
