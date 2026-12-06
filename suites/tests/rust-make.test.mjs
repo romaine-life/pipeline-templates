@@ -12,7 +12,7 @@ import {layout, rustMakes, rustPublishesPdb} from '../layout.mjs';
 import {releasePlan} from '../release/plan.mjs';
 import {assign} from '../release/group.mjs';
 import {makes} from '../rust/group.mjs';
-import {makeTools} from '../rust/environment.mjs';
+import {makeTools, pathKey} from '../rust/environment.mjs';
 import {suites} from '../lib.mjs';
 
 const ordos = `[package]
@@ -118,6 +118,14 @@ test("a group test knows a making workspace, and makeTools puts zig and cargo-zi
     assert.equal(env.PATH, [path.dirname(zig), path.dirname(zigbuild), 'before'].join(path.delimiter));
     assert.equal(env.CARGO_ZIGBUILD_CACHE_DIR, path.join(tmp, 'cache', 'cargo-zigbuild'));
     assert.deepEqual(set, {PATH: env.PATH, CARGO_ZIGBUILD_CACHE_DIR: env.CARGO_ZIGBUILD_CACHE_DIR});
+    // Windows names it Path, and the group test's copy of the environment keeps that name: the
+    // tools go first on that one, with no PATH beside it (PIPT-106).
+    const windows = {Path: 'before'};
+    await makeTools(windows, 'win32');
+    assert.deepEqual(Object.keys(windows).filter(key => key.toUpperCase() === 'PATH'), ['Path']);
+    assert.equal(windows.Path, [path.dirname(zig), path.dirname(zigbuild), 'before'].join(path.delimiter));
+    assert.equal(pathKey({Path: 'x'}, 'linux'), 'PATH');
+    assert.equal(pathKey({}, 'win32'), 'PATH');
   } finally {
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;

@@ -7,11 +7,18 @@ import {tool} from '../tools.mjs';
 // zig and cargo-zigbuild on PATH (tools.mjs, Linux and Windows): for a zigbuild release target
 // (rust/build.mjs) and for a build that makes files with them (layout.mjs rustMakes: ordos makes
 // browser-test's Linux file). Sets them in env, and returns what it set.
-export async function makeTools(env = process.env) {
-  const zig = await tool('zig'), zigbuild = await tool('cargoZigbuild');
-  const set = {PATH: [path.dirname(zig), path.dirname(zigbuild), env.PATH].join(path.delimiter), CARGO_ZIGBUILD_CACHE_DIR: kept('cargo-zigbuild')};
+export async function makeTools(env = process.env, platform = process.platform) {
+  const zig = await tool('zig'), zigbuild = await tool('cargoZigbuild'), key = pathKey(env, platform);
+  const set = {[key]: [path.dirname(zig), path.dirname(zigbuild), env[key]].join(path.delimiter), CARGO_ZIGBUILD_CACHE_DIR: kept('cargo-zigbuild')};
   Object.assign(env, set);
   return set;
+}
+
+// The name env gives PATH. Windows' is `Path`, and only process.env reads it case-blind: a copy
+// ({...process.env}, the group test's) answers `PATH` with undefined, and a `PATH` written beside
+// `Path` is the one a child sees, so the job's whole PATH was lost and cargo not found (PIPT-106).
+export function pathKey(env, platform = process.platform) {
+  return platform === 'win32' ? Object.keys(env).find(key => key.toUpperCase() === 'PATH') ?? 'PATH' : 'PATH';
 }
 
 // A git dependency on Forgejo (a `git+https://forgejo.romaine.life/...` source in Cargo.lock):
