@@ -1,5 +1,5 @@
 name: Suite scripts
-description: Install the suite scripts' locked dependencies, keep compiler caches outside the checkout, read the repository's topics, and sign in for npm packages on Forgejo when the repository uses them.
+description: Install the suite scripts' locked dependencies, keep compiler caches outside the checkout, keep git off the runner PC's credential helper, read the repository's topics, and sign in for npm packages on Forgejo when the repository uses them.
 inputs:
   token:
     description: The job's token, to read the repository's topics into CI_TOPICS. The suites pass it; a job that runs no suite needs no topics.
@@ -20,6 +20,8 @@ runs:
         mkdir -p "$root/go-build" "$root/go-mod" "$root/npm"
         npm ci --prefix "$SCRIPTS" --cache "$root/npm" --prefer-offline --no-audit --no-fund
         printf 'GOCACHE=%s\nGOMODCACHE=%s\nnpm_config_cache=%s\nGOMAXPROCS=4\nCARGO_BUILD_JOBS=4\n' "$root/go-build" "$root/go-mod" "$root/npm" >> "$GITHUB_ENV"
+        # Git in the rest of the job never waits on the PC's credential helper (ORD-46).
+        node "$SCRIPTS/unattended-git.mjs"
     - shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
       if: runner.os == 'Windows'
       env:
@@ -33,6 +35,9 @@ runs:
         npm ci --prefix $env:SCRIPTS --cache (Join-Path $root 'npm') --prefer-offline --no-audit --no-fund
         if ($LASTEXITCODE) { throw 'npm ci failed' }
         @("GOCACHE=$root\go-build", "GOMODCACHE=$root\go-mod", "npm_config_cache=$root\npm", 'GOMAXPROCS=4', 'CARGO_BUILD_JOBS=4') | Add-Content $env:GITHUB_ENV
+        # Git in the rest of the job never waits on the PC's credential helper (ORD-46).
+        node (Join-Path $env:SCRIPTS 'unattended-git.mjs')
+        if ($LASTEXITCODE) { throw 'unattended-git.mjs failed' }
     # The running repository's topics, its CI selections (suites/topics.mjs), read from
     # Forgejo's API into CI_TOPICS: never from the checkout, so a change can't alter its
     # own gate.
