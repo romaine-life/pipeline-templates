@@ -25,3 +25,22 @@ for (const [app, refusal] of Object.entries(refusals)) {
   assert.ok(fixed.ok && /^romaine-life\/[\w-]+: at-app\.json reads as at-update installs it:/.test(fixed.message), `${app} fixed: ${fixed.message}`);
   console.log(`${app}, fixed: ${fixed.message}`);
 }
+
+// at-app.toml (AU-11) reads by the same rules, naming its file, and the retired pin is refused
+// as any unknown field is.
+const os = await import('node:os');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'manifest-live-'));
+try {
+  const toml = path.join(dir, 'at-app.toml');
+  const app = "schema = 1\n[apps.tool]\nentry = 'tool.exe'\nassets = { 'tool.exe' = 'tool.exe' }\n";
+  fs.writeFileSync(toml, app);
+  const read = await checkManifest({file: toml, repository: 'romaine-life/tool'});
+  assert.deepEqual(read, {ok: true, message: 'romaine-life/tool: at-app.toml reads as at-update installs it: tool'});
+  console.log(`at-app.toml: ${read.message}`);
+  fs.writeFileSync(toml, `${app}pin = 'v1'\n`);
+  const pinned = await checkManifest({file: toml, repository: 'romaine-life/tool'});
+  assert.deepEqual(pinned, {ok: false, message: 'at-app.toml: unknown field "pin"'});
+  console.log(`at-app.toml with pin: ${pinned.message}`);
+} finally {
+  fs.rmSync(dir, {recursive: true, force: true});
+}

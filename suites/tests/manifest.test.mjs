@@ -26,9 +26,28 @@ test('the manifest check is manifest-check on the repository\'s at-app.json, fai
   assert.deepEqual(calls, [[file, 'o/app'], [file, 'o/app']]);
 });
 
-test('the manifest check runs when the root\'s at-app.json changed, on a PC as in CI', () => {
+// Without a file named, the check reads the root's at-app.toml, else its at-app.json (AU-11), and
+// a root holding both fails: at-update reads the TOML alone.
+test('the manifest check reads the root\'s at-app.toml, else its at-app.json, and refuses both', async t => {
+  const saved = process.cwd();
+  t.after(() => process.chdir(saved));
+  process.chdir(temp(t));
+  const calls = [];
+  const run = async args => { calls.push(args); return {status: 0, stdout: 'read\n', stderr: ''}; };
+  assert.deepEqual(await checkManifest({repository: 'o/app', run}), {ok: true, message: 'at-app.toml or at-app.json: none; at-update installs nothing from o/app'});
+  fs.writeFileSync('at-app.json', '{}');
+  assert.deepEqual(await checkManifest({repository: 'o/app', run}), {ok: true, message: 'read'});
+  fs.writeFileSync('at-app.toml', 'schema = 1');
+  assert.deepEqual(await checkManifest({repository: 'o/app', run}), {ok: false, message: 'at-app.toml and at-app.json are both here: at-update reads at-app.toml alone, so remove at-app.json'});
+  fs.rmSync('at-app.json');
+  assert.deepEqual(await checkManifest({repository: 'o/app', run}), {ok: true, message: 'read'});
+  assert.deepEqual(calls, [['at-app.json', 'o/app'], ['at-app.toml', 'o/app']]);
+});
+
+test('the manifest check runs when the root\'s at-app.toml or at-app.json changed, on a PC as in CI', () => {
+  assert.ok(relevant(['at-app.toml'], 'release.manifest', []));
   assert.ok(relevant(['at-app.json'], 'release.manifest', []));
-  for (const files of [['src/at-app.json'], ['main.go', 'README.md']]) assert.equal(relevant(files, 'release.manifest', []), false, files.join());
+  for (const files of [['src/at-app.json'], ['src/at-app.toml'], ['main.go', 'README.md']]) assert.equal(relevant(files, 'release.manifest', []), false, files.join());
   for (const platform of ['linux', 'win32']) {
     const [job, ...rest] = plan('release', {manifest: 'true'}, {}, platform);
     assert.equal(rest.length, 0);

@@ -8,9 +8,9 @@ export const ignored = ['**/*.md', 'docs/**', 'LICENSE', 'LICENSE.*', 'LICENSE-*
 // An app's manifest, at the repository's root: at-update reads it at the release's tag, and no
 // build reads it, so a change to it alone builds and tests nothing: the release publishes the
 // previous release's files again beside it (release.mjs releaseScope, PIPT-109). An image's
-// checks still read it (fingerprints.mjs, found).
-export const appManifest = 'at-app.json';
-export const appManifests = [appManifest];
+// checks still read it (fingerprints.mjs, found). It is at-app.toml (AU-11); at-update reads
+// at-app.json, its form before, where a release has no at-app.toml, until every app has moved.
+export const appManifests = ['at-app.toml', 'at-app.json'];
 const everything = ['**'];
 // The files each toolchain's own rules make part of its build and tests, wherever they are:
 // Cargo's sources, manifests, lock and configuration, and clippy's, which the test job runs;

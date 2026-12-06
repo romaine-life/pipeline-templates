@@ -105,12 +105,15 @@ test("an app's manifest is read by its check and no build", async () => {
     {toolchains: ['powershell'], external: [{id: 'b', workflow: 'b.yml'}]}, {toolchains: ['go'], image: 'cluster'}, {module: true}, {}]) {
     const cfg = {release, cluster: {}};
     assert.equal(relevant(['at-app.json'], 'release.build', await found('release.build', cfg, read), releaseOwn(cfg)), false, JSON.stringify(release));
+    assert.equal(relevant(['at-app.toml'], 'release.build', await found('release.build', cfg, read), releaseOwn(cfg)), false, JSON.stringify(release));
   }
   assert.ok(relevant(['at-app.json'], 'release.manifest'));
+  assert.ok(relevant(['at-app.toml'], 'release.manifest'));
   for (const check of ['rust.test', 'go.test', 'dotnet.test', 'cmake.test', 'python.test', 'web-app.test', 'android.test']) assert.equal(relevant(['at-app.json'], check, await found(check, {}, read, []), ownPatterns(check, {}, read, [])), false, check);
   // An image's release (a web app's, a cluster service's) reads it too, beside what its Dockerfile copies.
   for (const job of ['web-app.image', 'cluster-service.image']) {
     assert.ok(relevant(['at-app.json'], job, await found(job, {}, read)), job);
+    assert.ok(relevant(['at-app.toml'], job, await found(job, {}, read)), job);
     assert.equal(relevant(['src/at-app.json'], job, await found(job, {}, read)), false, job);
   }
   // Only the root's manifest, and nothing else of a PowerShell repository's tree.

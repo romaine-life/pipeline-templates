@@ -596,18 +596,21 @@ its own token, so the repository needs its line in nelsong6/artifact-keeper's
 
 ## An app's manifest on a pull request
 
-A pull request that changes an app's `at-app.json` (a repository with the `app` topic) runs
+A pull request that changes an app's `at-app.toml`, or its `at-app.json` until every app has moved
+to TOML (AU-11), in a repository with the `app` topic, runs
 `check-manifest` (`release/manifest.mjs`, PIPT-72): at-update's own read of the manifest, the
 decode and validation an install runs, so the suite keeps no copy of its rules. A manifest
 at-update refuses fails the pull request with its error, which is the error each PC's install
 would give, and never ships. The read is the at-app crate, which at-update parses every
-manifest with, built as `release/manifest-check` (a few small crates, four jobs) once per source
+manifest with (a `.json` file as `at-app.json`, any other as `at-app.toml`), built as
+`release/manifest-check` (a few small crates, four jobs) once per source
 and kept: in CI on the runner, for `pull-request check` on the home PC. It names at-app by git
 tag, which stays, where a release's files are pruned after ten releases and left the at-update
 release the check once downloaded gone (ORD-44). The tag moves when at-update's at-app does:
 until it does, a manifest using a field the PCs' at-update has just learned fails here.
 pipeline-templates' own `manifest-check-linux` runs it on the four manifests at-update refused
-after their releases published, which must fail with its error, and their fixes.
+after their releases published, which must fail with its error, and their fixes. A root holding
+both `at-app.toml` and `at-app.json` fails: at-update reads the TOML alone.
 
 ## A landing's apps, delivered together (MQ-11)
 
@@ -834,7 +837,7 @@ it (`tofu/providers.mjs`). A new provider or version is a change to `providers.t
    Dockerfiles are read; any other file, and any file read with doubt (a lexing surprise, a syntax error,
    cgo, a Go example's expected output, uv's inline script metadata, non-UTF-8, a PowerShell
    file with non-ASCII letters and no byte-order mark, or a signed script), counts as changed.
-   An app's manifest, the root's `at-app.json`, cuts a release whatever the release reads (a
+   An app's manifest, the root's `at-app.toml` (or `at-app.json`, its form before), cuts a release whatever the release reads (a
    PowerShell release reads only `commands/`, an image only its Dockerfile's inputs): at-update
    reads the manifest at the release's tag.
    A web app's npm package in a folder of its own is tested when that folder changed, or the

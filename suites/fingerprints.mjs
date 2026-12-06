@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import {capture,hash,suites} from './lib.mjs';
-import {appManifest,built,inputs,input,ignoredBy,matches,packageInputs} from './input-patterns.mjs';
+import {appManifests,built,inputs,input,ignoredBy,matches,packageInputs} from './input-patterns.mjs';
 import {testToolchains,toolchainsInputs} from './build-inputs.mjs';
 import {downloadsFile} from './layout.mjs';
 import {embedded,imageInputs,docLinks,packageReferences} from './dependencies.mjs';
@@ -36,7 +36,7 @@ export async function found(check,cfg,read,files) {
   if(built[check])return builtInputs(check,cfg,read,files).found;
   if(check==='docs.validate')return [...docLinks().flatMap(target=>[target,`${target.replace(/\/+$/,'')}/**`]),...requiredDocs];
   if(check==='default.rules'){const {dependencies}=await import('./default/rules.mjs');return dependencies();}
-  if(check.endsWith('.image'))return [appManifest,...imageInputs((check==='cluster-service.image'?cfg.cluster:cfg.web) || {},read)];
+  if(check.endsWith('.image'))return [...appManifests,...imageInputs((check==='cluster-service.image'?cfg.cluster:cfg.web) || {},read)];
   // The smoke test runs the PR's build of the repository's own images (cluster-service/smoke.mjs).
   if(check==='cluster-service.smoke')return [...smokeReads(cfg.cluster?.smokeScripts || [],read),...(cfg.cluster?.image && cfg.cluster.build!==false ? imageInputs(cfg.cluster,read) : [])];
   if(check==='release.build')return releaseInputs(cfg,read,files);
