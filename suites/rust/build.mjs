@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import TOML from '@iarna/toml';
 import {capture, run} from '../lib.mjs';
 import {config} from '../config.mjs';
 import {cargoCache} from './cache.mjs';
@@ -87,10 +88,10 @@ await phases(`rust build${target ? ` (${target})` : ''}`, [
   {name: 'setup', run: setup},
   {name: `cargo ${build}`, run: compile},
   {name: 'outputs', run: outputs},
-  // A build that makes files (ordos) also publishes what its generated at-app.json names. Its
-  // build checks that manifest by at-update's own rules (the at-app crate, ORD-43), so nothing
-  // here downloads at-update to check it again.
-  ...(rustMakes(manifest) && target !== wasmTarget ? [{name: 'made files', run: () => publishMade({target, dist: 'dist', repoManifest: 'at-app.json', folders: [process.env.CARGO_BUILD_BUILD_DIR, process.env.CARGO_TARGET_DIR]})}] : []),
+  // A build that makes files (ordos) also publishes what its repository's at-app.toml names. Its
+  // build checks that manifest against what it makes, by at-update's own rules (the at-app crate,
+  // ORD-43, ORD-57), so nothing here downloads at-update to check it again.
+  ...(rustMakes(manifest) && target !== wasmTarget ? [{name: 'made files', run: () => publishMade({target, dist: 'dist', repoManifest: 'at-app.toml', folders: [process.env.CARGO_BUILD_BUILD_DIR, process.env.CARGO_TARGET_DIR]})}] : []),
 ]);
 function outputs() {
 const metadata = JSON.parse(capture('cargo', ['metadata', '--no-deps', '--format-version', '1']));
@@ -128,23 +129,30 @@ for (const pkg of packages) {
 }
 }
 
-// A build that makes files (ordos, Cargo.toml's make) leaves its generated at-app.json, and the
-// files it names, in its executable's folder: under Cargo's build-dir when the release suite sets
-// one (cache.mjs), else beside the executable. Each asset the manifest names that the build left
-// there is published under the name the manifest gives it, a folder as a .zip of its contents
-// (at-update installs a .zip asset as a folder); the executables published under their platform
-// (assetName) and files the release adds itself (release/assets, release/dependencies.json) are
-// left to those steps. The program carries the manifest (`version --manifest`), and at-update
-// asks a release's program for it (at-update's carried package), so the repository commits
-// none: a committed copy is the same record twice and fails here (ORD-23).
+// A build that makes files (ordos, Cargo.toml's make) leaves the files its repository's
+// at-app.toml names in its executable's folder: under Cargo's build-dir when the release suite
+// sets one (cache.mjs), else beside the executable. Each asset the manifest names that the build
+// left there is published under the name the manifest gives it, a folder as a .zip of its
+// contents (at-update installs a .zip asset as a folder); the executables published under their
+// platform (assetName) and files the release adds itself (release/assets,
+// release/dependencies.json) are left to those steps. The manifest is the repository's own,
+// written by hand like every app's (ORD-57, kb at-update-no-special-ordos); a .json one is read
+// as JSON. A build from before ordos committed one leaves the manifest it generated, at-app.json,
+// in that folder instead, and that is read; this goes once ordos's main commits at-app.toml.
 export function publishMade({target = '', dist, repoManifest, folders}) {
   const dirs = folders.filter(Boolean).map(folder => path.join(folder, ...(target ? [target] : []), 'release'));
-  const dir = dirs.find(candidate => fs.existsSync(path.join(candidate, 'at-app.json')));
-  if (!dir) throw new Error(`the build made no at-app.json (looked in ${dirs.join(', ')})`);
-  const generated = fs.readFileSync(path.join(dir, 'at-app.json'), 'utf8');
-  if (fs.existsSync(repoManifest)) throw new Error(`${repoManifest} is in the repository, but the program carries the manifest its build generated, which at-update reads from it: remove the committed copy`);
+  let file = repoManifest;
+  if (!fs.existsSync(file)) {
+    const generated = dirs.find(candidate => fs.existsSync(path.join(candidate, 'at-app.json')));
+    if (!generated) throw new Error(`${repoManifest} isn't in the repository, and the build generated no at-app.json: nothing names the assets a build that makes files publishes`);
+    file = path.join(generated, 'at-app.json');
+  }
+  const text = fs.readFileSync(file, 'utf8');
+  const apps = (file.endsWith('.json') ? JSON.parse(text) : TOML.parse(text)).apps || {};
+  const named = Object.values(apps).flatMap(app => Object.values(app.assets || {}));
+  const dir = dirs.find(candidate => named.some(installed => fs.existsSync(path.join(candidate, installed))));
+  if (!dir) throw new Error(`the build left none of the files ${file} names (looked in ${dirs.join(', ')})`);
   const published = new Set(fs.readdirSync(dist).map(name => assetName(name, {kind: 'rust', target}) || name));
-  const apps = JSON.parse(generated).apps || {};
   for (const app of Object.values(apps)) {
     for (const [name, installed] of Object.entries(app.assets || {})) {
       if (published.has(name)) continue;
