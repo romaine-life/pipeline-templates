@@ -27,6 +27,15 @@ test("a bump anvil pushed, whose delivery anvil holds, ends as a complete draft 
   assert.equal(await run({get: statuses([[status({id: 9, status: 'success'}), status({id: 7})]])}), false);
 });
 
+test("anvil's renamed status and user hold the delivery as merge-queue's did (MQ-41)", async () => {
+  const renamed = (over = {}) => status({context: 'anvil / delivery', creator: {login: 'anvil'}, ...over});
+  assert.equal(await run({get: statuses([[renamed()]])}), true);
+  assert.equal(await run({get: statuses([[status({creator: {login: 'anvil'}})]])}), true);
+  // The newest of either name decides.
+  assert.equal(await run({get: statuses([[status({id: 7}), renamed({id: 9, status: 'success'})]])}), false);
+  assert.equal(await run({get: statuses([[renamed({id: 7, status: 'success'}), status({id: 9})]])}), true);
+});
+
 test('any other run publishes and delivers as it always has, saying why', async () => {
   const refused = async (over, why) => { const logs = []; assert.equal(await run({...over, log: line => logs.push(line)}), false, why); assert.match(logs.join('\n'), why); };
   await refused({trailed: () => false, get: () => { throw new Error('read the statuses'); }}, /names no prebuild/);

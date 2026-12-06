@@ -3,7 +3,7 @@
 // (image.mjs). The image job itself is world-image.mjs, which says how the run builds it and why
 // the release trusts it.
 import {request} from '../lib.mjs';
-import {anvilUser, dispatchedRun, groupWorkflow, logProofs, zipReadable} from '../release/prior-build.mjs';
+import {isAnvilUser, dispatchedRun, groupWorkflow, logProofs, zipReadable} from '../release/prior-build.mjs';
 // The batch a commit landed in (its Anvil-World trailer), read where a root's release reads it too
 // (prior-build.mjs, PIPT-114).
 export {batchOf, worldTrailer as trailer} from '../release/prior-build.mjs';
@@ -27,7 +27,7 @@ export async function findWorldImage({source, repository = process.env.GITHUB_RE
   const covers = proof => proof.batch === source.batch && proof.root === source.root && proof.repo === repository && proof.commit === sha && proof.tag === version;
   for (let page = 1; page <= pages; page++) {
     const listing = await get(`${url}/actions/runs?limit=50&page=${page}`);
-    const runs = (listing.workflow_runs || []).filter(run => run.workflow_id === workflow && dispatchedRun(run) && run.trigger_user?.login === anvilUser).sort((a, b) => b.id - a.id);
+    const runs = (listing.workflow_runs || []).filter(run => run.workflow_id === workflow && dispatchedRun(run) && isAnvilUser(run.trigger_user?.login)).sort((a, b) => b.id - a.id);
     for (const run of runs) {
       const plan = (await get(`${url}/actions/runs/${run.id}/jobs`)).find(job => job.name === 'plan');
       if (plan?.status !== 'success') continue;

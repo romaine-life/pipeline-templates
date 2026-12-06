@@ -30,6 +30,9 @@ import {releasePlan} from './plan.mjs';
 export const trailer = 'Anvil-Prebuilt';
 export const context = 'merge-queue / delivery';
 export const creator = 'merge-queue';
+// anvil's names after the rename (MQ-41), read beside merge-queue's until it writes only them.
+export const contexts = [context, 'anvil / delivery'];
+export const creators = [creator, 'anvil'];
 
 // The commit's trailer values for Anvil-Prebuilt (git's own reading of its trailers).
 export function hasTrailer(ref = 'HEAD') {
@@ -37,13 +40,14 @@ export function hasTrailer(ref = 'HEAD') {
   catch { return false; }
 }
 
-// The newest status of a context on a commit, every page read.
+// The newest status of a context (or of any of several) on a commit, every page read.
 export async function newestStatus(sha, name, {get = request, url = api()} = {}) {
+  const names = [].concat(name);
   let newest = null;
   const seen = new Set();
   for (let page = 1; ; page++) {
     const statuses = await get(`${url}/statuses/${sha}?limit=50&page=${page}`);
-    for (const status of statuses) if (status.context === name && (!newest || status.id > newest.id)) newest = status;
+    for (const status of statuses) if (names.includes(status.context) && (!newest || status.id > newest.id)) newest = status;
     const fresh = statuses.filter(status => !seen.has(status.id));
     for (const status of fresh) seen.add(status.id);
     if (statuses.length < 50 || !fresh.length) return newest;
@@ -67,9 +71,9 @@ export async function decide({sha = process.env.GITHUB_SHA, cfg = config(), trai
   if (!trailed()) { log(`${sha} names no prebuild (no ${trailer} trailer): publishing and delivering here`); return false; }
   const why = unbatchable(cfg, kinds);
   if (why) { log(`Publishing and delivering here: ${why}`); return false; }
-  const status = await newestStatus(sha, context, {get, url});
+  const status = await newestStatus(sha, contexts, {get, url});
   if (!status) { log(`No ${context} status on ${sha}: publishing and delivering here`); return false; }
-  if (status.creator?.login !== creator) { log(`The ${context} status on ${sha} isn't ${creator}'s: publishing and delivering here`); return false; }
+  if (!creators.includes(status.creator?.login)) { log(`The ${context} status on ${sha} isn't ${creator}'s: publishing and delivering here`); return false; }
   if (status.status !== 'pending') { log(`The ${context} status on ${sha} is ${status.status}, not pending: publishing and delivering here`); return false; }
   log(`${creator} holds this release's delivery (${context} pending): the release stays a complete draft, and its landing's batch publishes and delivers it`);
   return true;

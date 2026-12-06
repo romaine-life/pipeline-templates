@@ -14,3 +14,11 @@ test('a bot PR is handed to merge-queue by its queue label, made when the repo h
   }
   await assert.rejects(queuePR(7, {}), /forgejo-token/);
 });
+
+test("a repository's anvil label is used before its queue label (MQ-41)", async () => {
+  const labelled = [];
+  const get = async () => [{id: 3, name: 'queue'}, {id: 4, name: 'anvil'}];
+  const send = async (url, body) => { labelled.push([url, body]); return {}; };
+  await queuePR(7, {token: 't', url: 'https://f/api/v1/repos/o/r', get, send});
+  assert.deepEqual(labelled, [['https://f/api/v1/repos/o/r/issues/7/labels', {labels: [4]}]]);
+});

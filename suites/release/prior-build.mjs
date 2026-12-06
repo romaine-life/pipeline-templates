@@ -171,7 +171,7 @@ export async function statusAttested(run,fingerprint,get,url,mark=marker) {
   for(let page=1;;page++) {
     const statuses=await get(`${url}/statuses/${run.commit_sha}?limit=100&page=${page}`);
     for(const status of statuses) {
-      if(status.context!==context || status.status!=='success' || status.creator?.login!=='merge-queue' || !String(status.description || '').startsWith(mark))continue;
+      if(status.context!==context || status.status!=='success' || !isAnvilUser(status.creator?.login) || !String(status.description || '').startsWith(mark))continue;
       let proof;
       try {proof=JSON.parse(status.description.slice(mark.length));} catch {continue;}
       if(proof.run===run.id && (proof.fingerprint===fingerprint || Array.isArray(proof.fingerprints) && proof.fingerprints.includes(fingerprint)))return true;
@@ -298,6 +298,8 @@ const runnerJob={'ubuntu-latest':'build-linux','windows-latest':'build-windows'}
 // library's repository, as its module proxy does (release/group.mjs reads it the same way).
 export const anvil='https://merge-queue.home.romaine.life';
 export const anvilUser='merge-queue';
+// anvil's Forgejo user under either name while it is renamed from merge-queue (MQ-41).
+export const isAnvilUser=login=>login===anvilUser || login==='anvil';
 export async function fetchPlan(input,{token,fetch=waitingFetch,base=anvil}={}) {
   if(!token)throw new Error("the plan is read with the job's read token (actions/forgejo-token)");
   if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(String(input?.id)))throw new Error(`plan id ${JSON.stringify(input?.id)} isn't a plan anvil names`);
@@ -369,7 +371,7 @@ export async function findAnvil({source,fingerprint,inputs,parts,version=process
   for(const run of runs) {
     const refuse=why=>refused.push(`run ${run.id}: ${why}`);
     if(!dispatchedRun(run)){refuse(`not a dispatch (event ${JSON.stringify(run.event)}, trigger_event ${JSON.stringify(run.trigger_event)})`);continue;}
-    if(run.trigger_user?.login!==anvilUser){refuse(`dispatched by ${run.trigger_user?.login ?? 'nobody'}, not ${anvilUser}`);continue;}
+    if(!isAnvilUser(run.trigger_user?.login)){refuse(`dispatched by ${run.trigger_user?.login ?? 'nobody'}, not ${anvilUser}`);continue;}
     const jobs=await get(`${url}/actions/runs/${run.id}/jobs`),planJob=jobs.find(job=>job.name==='plan');
     const unfinished=['plan',...needed].filter(name=>jobs.find(job=>job.name===name)?.status!=='success');
     if(unfinished.length){refuse(unfinished.map(name=>`${name} ${jobs.find(job=>job.name===name)?.status ?? 'absent'}`).join(', '));continue;}
@@ -423,7 +425,7 @@ export async function findWorldRelease({source,fingerprint,parts,repository=proc
   const refused=[];
   for(let page=1;page<=pages;page++) {
     const listing=await get(`${url}/actions/runs?limit=50&page=${page}`);
-    const runs=(listing.workflow_runs || []).filter(run=>run.workflow_id===groupWorkflow && dispatchedRun(run) && run.trigger_user?.login===anvilUser && run.commit_sha===sha).sort((a,b)=>b.id-a.id);
+    const runs=(listing.workflow_runs || []).filter(run=>run.workflow_id===groupWorkflow && dispatchedRun(run) && isAnvilUser(run.trigger_user?.login) && run.commit_sha===sha).sort((a,b)=>b.id-a.id);
     for(const run of runs) {
       const refuse=why=>refused.push(`run ${run.id}: ${why}`);
       const jobs=await get(`${url}/actions/runs/${run.id}/jobs`),plan=jobs.find(job=>job.name==='plan');
