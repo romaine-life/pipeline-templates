@@ -132,12 +132,14 @@ export function cargoHomeFor(repo, copy, env = process.env) {
   return home;
 }
 // A repository's folder is named for the repository, never the folder a check runs in, so every
-// worktree of a repository builds in the same warm copies CI does (ORD-46, AHT-233).
-export function cargoCache(job, toolchain = capture('rustc', ['--version']).replace(/[^\w.+-]/g, '-')) {
+// worktree of a repository builds in the same warm copies CI does (ORD-46, AHT-233). A job's copy
+// is keyed by its job and platform; a caller whose job name says nothing of what it builds (the
+// group test, rust/group.mjs, which takes its repository's pull-request test copy) names its own.
+export function cargoCache(job, toolchain = capture('rustc', ['--version']).replace(/[^\w.+-]/g, '-'), ownKey = null) {
   const repo = currentRepository().replace(/[^\w.-]/g, '-');
   if (process.env.CI_CARGO_LOCKED !== '1') boundCopies(kept('cargo-target'));
   const root = kept(`cargo-target/${repo}`);
-  const key = process.env.GITHUB_JOB ? `${process.env.GITHUB_JOB}-${process.platform}` : job;
+  const key = ownKey || (process.env.GITHUB_JOB ? `${process.env.GITHUB_JOB}-${process.platform}` : job);
   if (process.platform === 'linux' && process.env.CI_CARGO_LOCKED !== '1') {
     // Runs on Linux are in containers, so a copy is held with flock, whose lock ends with the run:
     // shared on the toolchain (the cleanup above leaves it) and exclusive on the copy.

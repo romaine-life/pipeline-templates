@@ -23,6 +23,7 @@ import {config} from '../config.mjs';
 import {testJobs} from '../inputs.mjs';
 import {rustBuildsGo, rustMakes} from '../layout.mjs';
 import {output} from '../lib.mjs';
+import {cargoCache} from './cache.mjs';
 import {startServices} from '../services.mjs';
 import {cloneRepositories, fetchAccess, fetches, kindOf, libraries, parseGroup, platforms, renderWork, resultLine, workspaceDir} from '../go/group.mjs';
 import {parseGoMod} from '../go/modules.mjs';
@@ -231,11 +232,12 @@ export function patchIntoConfig(dir, text, log = console.log) {
   return true;
 }
 
-// jobs is cargo's -j: 4 in the job, as every suite job builds.
+// jobs is cargo's -j: 4 in the job, as every suite job builds. The build folder is the caller's
+// (CARGO_TARGET_DIR and CARGO_BUILD_BUILD_DIR, which cargoCache sets in the job).
 export async function test(group, plan, platform, {root = '.', clones = defaultClones(), jobs = 4} = {}) {
   const all = workspaces(group, plan, platform, root, clones).filter(workspace => fs.existsSync(workspace.patch));
   rustEnvironment(process.env.PRIVATE_GIT_TOKEN, all.map(workspace => fs.readFileSync(path.join(workspace.dir, 'Cargo.lock'), 'utf8')).join('\n'));
-  const shared = {...process.env, CARGO_BUILD_JOBS: String(jobs), CARGO_TARGET_DIR: path.resolve(root, workspaceDir, `target-${platform}`)};
+  const shared = {...process.env, CARGO_BUILD_JOBS: String(jobs)};
   if (makes(all)) await makeTools(shared);
   const nodes = rustNodes(group, plan, platform, root, clones);
   const selected = new Map(), failed = new Map();
@@ -290,6 +292,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   else if (command === 'services') await startServices({...plan.linux.services, ...servicesOf(world)});
   else if (command === 'test') {
+    // The test builds in the repository's own pull-request test copy (rust/cache.mjs, PIPT-113):
+    // the run's repository (a world's root) is the tree it tests, built with the same toolchain,
+    // profile and flags as its rust suite's check-test jobs (rust/test.mjs), so the first batch
+    // starts warm and no second copy takes the disk (Nelson, 2026-12-06: "reuse what's already
+    // there"). The crates the group patches in are path packages, kept beside the copy's own. Before,
+    // it built in the job's own checkout and every batch started cold: batch 20 (ordos run 169)
+    // compiled 2,430 crates in 26 minutes on Windows, 2,348 of them third-party or ours at pinned
+    // commits. A run overlapping another (a batch and a pull request) takes the next copy. On Linux
+    // this runs the command again under flock and exits with it, so it comes first.
+    cargoCache(`test-${platform}`, undefined, `check-test-${platform}-${process.platform}`);
     const members = await test(group, plan, platform);
     const tested = world ? testWorld(group, world, platform) : {};
     if ([...Object.values(members), ...Object.values(tested)].some(member => member.result === 'fail')) process.exitCode = 1;

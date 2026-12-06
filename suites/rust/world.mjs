@@ -201,14 +201,14 @@ function cargo(args, {cwd, env}) {
 }
 
 // Each world member's own tests on platform, after the root's: its workspace, with the world's
-// lock in place of its own and the changed members patched in, in the root's build folder. Returns
-// {repo: {result, failed, seconds}}.
+// lock in place of its own and the changed members patched in, in the root's build folder (the
+// job's kept copy, rust/group.mjs). Returns {repo: {result, failed, seconds}}.
 export function testWorld(group, world, platform, {root = '.', clones = defaultClones(), jobs = 4, run = cargo} = {}) {
   const tested = world.members.filter(member => member[platform]);
   if (!tested.length) return {};
   const lock = fs.readFileSync(worldLockFile(root), 'utf8'), started = Date.now();
   rustEnvironment(process.env.PRIVATE_GIT_TOKEN, lock);
-  const shared = {...process.env, CARGO_BUILD_JOBS: String(jobs), CARGO_TARGET_DIR: path.resolve(root, workspaceDir, `target-${platform}`)};
+  const shared = {...process.env, CARGO_BUILD_JOBS: String(jobs)};
   const nodes = libraries(group).filter(library => kindOf(library) === 'cargo')
     .map(library => ({key: library.module, repo: library.repo.toLowerCase(), dir: path.join(checkout(group, library.repo, root, clones), library.dir)}));
   const outcome = {};

@@ -71,6 +71,28 @@ process.stdout.write(process.env.CARGO_TARGET_DIR);
     assert.equal(run.stdout, path.join(root, 'cache', 'cargo-target', 'romaine-life-at-terminal', '1.100.0', 'test'));
   } finally { fs.rmSync(root, {recursive: true, force: true}); }
 });
+// The group test's job is rust-windows or rust-linux, so it names its copy itself: its
+// repository's pull-request test copy (PIPT-113).
+test("a caller's own key names its copy in place of the job's", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-key-'));
+  try {
+    const script = path.join(root, 'job.mjs');
+    fs.writeFileSync(script, `import {cargoCache} from ${JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '../rust/cache.mjs')).href)};
+cargoCache('test-windows', '1.100.0', 'check-test-windows-win32');
+process.stdout.write(process.env.CARGO_BUILD_BUILD_DIR);
+`);
+    const env = {...process.env, CI_CACHE_ROOT: path.join(root, 'cache'), RUNNER_TEMP: path.join(root, 'temp'), GITHUB_JOB: 'rust-windows', GITHUB_REPOSITORY: 'ordos/ordos'};
+    for (const name of ['CI_CARGO_LOCKED', 'CI_CARGO_COPY', 'CI_REPOSITORY']) delete env[name];
+    const run = spawnSync(process.execPath, [script], {cwd: root, env, encoding: 'utf8'});
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, path.join(root, 'cache', 'cargo-target', 'ordos-ordos', '1.100.0', 'check-test-windows-win32'));
+  } finally { fs.rmSync(root, {recursive: true, force: true}); }
+});
+test("the group test's copy is the one the rust suite's test jobs name", () => {
+  const ci = fs.readFileSync(path.join(import.meta.dirname, '../rust/ci.yml'), 'utf8');
+  for (const platform of ['linux', 'windows']) assert.match(ci, new RegExp(`^  check-test-${platform}:\\r?$`, 'm'));
+  assert.match(fs.readFileSync(path.join(import.meta.dirname, '../rust/group.mjs'), 'utf8'), /cargoCache\(`test-\$\{platform\}`, undefined, `check-test-\$\{platform\}-\$\{process\.platform\}`\)/);
+});
 test('Cargo reuses each job folder and removes the old toolchain only', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-cache-'));
   try {
