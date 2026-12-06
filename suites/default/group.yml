@@ -5,7 +5,9 @@ name: Suite group
 # modules and Cargo crates, and gates landing on the run. The default suite reaches every repository,
 # so a Rust-only library has it too. The plan (default/group.mjs) turns on each language's jobs that
 # have members on a platform: the Go jobs build one Go workspace (go/group.mjs), the Rust jobs each
-# member's Cargo workspace with the group patched in (rust/group.mjs).
+# member's Cargo workspace with the group patched in (rust/group.mjs). A world batch (anvil's build
+# of ordos) also runs, in its Rust jobs, the own tests of every world member it changes or that
+# depends on one, with the world's Cargo.lock (rust/world.mjs, PIPT-108).
 'on':
   workflow_dispatch:
     inputs:
@@ -27,6 +29,7 @@ env:
   CARGO_BUILD_JOBS: '4'
 jobs:
   plan:
+    enable-openid-connect: true
     runs-on: ubuntu-latest
     steps:
     # The tested pull request's checkout, which the suite scripts' setup reads (packages.mjs sign-in).
@@ -40,11 +43,17 @@ jobs:
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
+    # A world batch's plan reads its members' topics (rust/world.mjs) with this read token.
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
     - run: node _ci/suites/default/group.mjs plan
       id: plan
       env:
         GROUP: ${{ inputs.group }}
         PR: ${{ inputs.pr }}
+        READ_TOKEN: ${{ steps.forgejo-read.outputs.token }}
     outputs:
       sha: ${{ steps.plan.outputs.sha }}
       suite-sha: ${{ steps.plan.outputs.suite-sha }}
@@ -60,6 +69,7 @@ jobs:
       rust-services: ${{ steps.plan.outputs.rust-services }}
       tofu: ${{ steps.plan.outputs.tofu }}
       images: ${{ steps.plan.outputs.images }}
+      world: ${{ steps.plan.outputs.world }}
   go-linux:
     enable-openid-connect: true
     runs-on: ubuntu-latest
@@ -184,6 +194,7 @@ jobs:
       id: prepare
       env:
         GROUP: ${{ inputs.group }}
+        WORLD: ${{ needs.plan.outputs.world }}
         TOKEN: ${{ steps.forgejo-clone.outputs.token }}
     # A member whose Rust build runs Go (ordos's Go roles) builds with the Go its go.mod names.
     - uses: ./_ci/actions/setup-go
@@ -197,6 +208,7 @@ jobs:
       if: needs.plan.outputs.rust-services == 'true'
       env:
         GROUP: ${{ inputs.group }}
+        WORLD: ${{ needs.plan.outputs.world }}
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token
       with:
@@ -204,6 +216,7 @@ jobs:
     - run: node _ci/suites/rust/group.mjs test linux
       env:
         GROUP: ${{ inputs.group }}
+        WORLD: ${{ needs.plan.outputs.world }}
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
     - name: Remove job services
       if: always()
@@ -238,6 +251,7 @@ jobs:
       id: prepare
       env:
         GROUP: ${{ inputs.group }}
+        WORLD: ${{ needs.plan.outputs.world }}
         TOKEN: ${{ steps.forgejo-clone.outputs.token }}
     # A member whose Rust build runs Go (ordos's Go roles) builds with the Go its go.mod names.
     - uses: ./_ci/actions/setup-go
@@ -254,6 +268,7 @@ jobs:
     - run: node _ci/suites/rust/group.mjs test windows
       env:
         GROUP: ${{ inputs.group }}
+        WORLD: ${{ needs.plan.outputs.world }}
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
     needs: plan
     if: needs.plan.outputs.rust-windows == 'true'

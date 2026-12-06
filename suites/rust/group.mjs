@@ -16,20 +16,20 @@
 // group.mjs services           start the Linux members' test services
 // group.mjs test <platform>    fetch, select, lint and test, then print the ANVIL_GROUP_V1 line
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import TOML from '@iarna/toml';
 import {config} from '../config.mjs';
 import {testJobs} from '../inputs.mjs';
 import {rustBuildsGo, rustMakes} from '../layout.mjs';
 import {output} from '../lib.mjs';
 import {startServices} from '../services.mjs';
-import {cargoNode, cloneRepositories, fetchAccess, fetches, kindOf, libraries, parseGroup, platforms, renderWork, resultLine, workspaceDir} from '../go/group.mjs';
+import {cloneRepositories, fetchAccess, fetches, kindOf, libraries, parseGroup, platforms, renderWork, resultLine, workspaceDir} from '../go/group.mjs';
 import {parseGoMod} from '../go/modules.mjs';
 import {goBuildEnvironment, makeTools, rustEnvironment} from './environment.mjs';
-import {gbaFolders} from './gba.mjs';
+import {cargoCanonical, checkout, defaultClones, gba, lockSources, nodeParts, patchFile, repoOf} from './patch.mjs';
+
+export {cargoCanonical, checkout, defaultClones, gba, lockSources, nodeParts, patchFile, repoOf};
 
 const cargo = entry => kindOf(entry) === 'cargo';
 
@@ -55,75 +55,6 @@ export function planRust(group) {
   return {members, linux: on('linux'), windows: on('windows')};
 }
 
-// A git URL's repository, as a node names it: host and path, lowercased, with no scheme, user,
-// port, `.git` or trailing slash. A lock's `https://forgejo.romaine.life/ordos/logline.git`
-// and `ssh://git@forgejo.romaine.life/ordos/logline` are both
-// forgejo.romaine.life/ordos/logline.
-export function repoOf(url) {
-  let parsed;
-  try { parsed = new URL(url); } catch { return null; }
-  const route = decodeURIComponent(parsed.pathname).replace(/\/+$/, '').replace(/\.git$/, '').replace(/^\/+/, '');
-  return `${parsed.hostname}/${route}`.toLowerCase();
-}
-// Cargo's own name for a git source, by which it matches a patch to a dependency (its
-// CanonicalUrl): no trailing slash or `.git`, and GitHub's lowercased. Two spellings Cargo takes
-// for one source are one table in the patch file.
-export function cargoCanonical(url) {
-  let text = url.replace(/\/+$/, '').replace(/\.git$/, '');
-  if (/^[a-z+]+:\/\/(?:[^@/]*@)?github\.com\//i.test(text)) text = text.toLowerCase();
-  return text;
-}
-
-// The git sources a Cargo.lock records: each package from git, with the URL as the lock spells it
-// (its `git+` prefix, query and commit fragment cut) and the repository that URL names.
-export function lockSources(text) {
-  let lock;
-  try { lock = TOML.parse(text); } catch (error) { throw new Error(`Cargo.lock isn't TOML: ${error.message}`); }
-  return (lock.package || []).filter(pkg => typeof pkg.source === 'string' && pkg.source.startsWith('git+')).map(pkg => {
-    const url = pkg.source.slice(4).replace(/[?#].*$/, '');
-    return {name: pkg.name, url, repo: repoOf(url)};
-  });
-}
-
-// A node's repository and package: forgejo.romaine.life/ordos/logline#logline.
-export function nodeParts(key) {
-  const match = key.match(cargoNode);
-  if (!match) throw new Error(`${key} isn't a Cargo node`);
-  return {repo: match[1].toLowerCase(), package: match[2]};
-}
-
-// TOML's basic string, which JSON's escapes are a subset of.
-const quote = text => JSON.stringify(text);
-// A member workspace's patch file, from its Cargo.lock and the group's nodes ({key, repo, dir}, dir
-// absolute; repo the owner/name it is cloned from): one `[patch."<url>"]` table per URL the lock
-// spells a node's repository with, copied verbatim, holding `<package> = { path = "<dir>" }` for
-// every group node in that repository. The member's own nodes are its workspace's, so none of them.
-// Returns the text ('' when the lock names no node's repository) and the patched nodes.
-export function patchFile(lock, nodes, member) {
-  const sources = lockSources(lock), tables = new Map(), patched = new Map();
-  for (const node of nodes) {
-    if (node.repo === member) continue;
-    const {repo, package: name} = nodeParts(node.key);
-    for (const source of sources.filter(source => source.repo === repo)) {
-      const canonical = cargoCanonical(source.url);
-      if (!tables.has(canonical)) tables.set(canonical, {url: source.url, entries: new Map()});
-      tables.get(canonical).entries.set(name, node.dir);
-      patched.set(node.key, node);
-    }
-  }
-  const text = [...tables.values()].sort((a, b) => a.url.localeCompare(b.url)).map(({url, entries}) =>
-    `[patch.${quote(url)}]\n${[...entries].sort(([a], [b]) => a.localeCompare(b)).map(([name, dir]) => `${name} = { path = ${quote(dir.split(path.sep).join('/'))} }\n`).join('')}`).join('\n');
-  return {text, nodes: [...patched.values()]};
-}
-
-// Where a repository is checked out: the tested pull request's is the job's checkout, root; any
-// other is cloned under <clones>/_group/<owner>/<name> (go/group.mjs cloneRepositories). The clones
-// sit outside the checkout: cargo takes the nearest Cargo.toml above a package with a [workspace]
-// as its workspace, so a member that is a lone package (tuimail), cloned inside a library checkout
-// that is a workspace (logline), would be read as a stray member of the library's workspace.
-export const defaultClones = (env = process.env) => path.join(env.RUNNER_TEMP || os.tmpdir(), 'rust-group');
-const checkout = (group, repo, root, clones) => path.resolve(repo === group.repo ? root : path.join(clones, workspaceDir, ...repo.split('/')));
-
 // The Cargo nodes a platform's members build against, each in the folder it is checked out in:
 // the libraries', then every tested member's.
 export function rustNodes(group, plan, platform, root = '.', clones = defaultClones()) {
@@ -141,12 +72,6 @@ export function workspaces(group, plan, platform, root = '.', clones = defaultCl
   })));
 }
 
-// A GBA crate (rust/gba.mjs) builds for the console alone; its own pull request lints it in its
-// folder and runs no host tests, so the group leaves it out, as rust/test.mjs does.
-function gba(dir) {
-  const file = path.join(dir, '.cargo', 'config.toml');
-  return gbaFolders(fs.existsSync(file) ? ['.cargo/config.toml'] : [], () => fs.readFileSync(file, 'utf8')).includes('.');
-}
 
 // The go.mod whose Go the job installs (actions/setup-go) when a patched workspace's build runs
 // Go (layout.mjs rustBuildsGo: ordos builds its Go roles into its executable): the first such
@@ -353,14 +278,20 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (['prepare', 'test'].includes(command) && !platforms.includes(platform)) throw new Error(`group.mjs ${command} linux|windows`);
   const group = parseGroup(process.env.GROUP ?? '');
   const plan = planRust(group);
+  // A world batch's members, tested after the root (rust/world.mjs, PIPT-108): the plan's world output.
+  const {parseWorld, prepareWorld, servicesOf, testWorld} = await import('./world.mjs');
+  const world = parseWorld(process.env.WORLD);
   if (command === 'prepare') {
-    const written = await prepare(group, plan, platform, fetchAccess());
+    const access = fetchAccess();
+    const written = await prepare(group, plan, platform, access);
+    if (world) await prepareWorld(group, world, platform, access);
     output('go', goFile(written));
     output('make', makes(written));
   }
-  else if (command === 'services') await startServices(plan.linux.services);
+  else if (command === 'services') await startServices({...plan.linux.services, ...servicesOf(world)});
   else if (command === 'test') {
     const members = await test(group, plan, platform);
-    if (Object.values(members).some(member => member.result === 'fail')) process.exitCode = 1;
+    const tested = world ? testWorld(group, world, platform) : {};
+    if ([...Object.values(members), ...Object.values(tested)].some(member => member.result === 'fail')) process.exitCode = 1;
   } else throw new Error('group.mjs prepare <platform> | services | test <platform>');
 }

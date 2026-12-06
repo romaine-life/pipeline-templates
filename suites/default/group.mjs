@@ -13,10 +13,13 @@ import {tofuVersion} from '../conventions.mjs';
 import {checkDispatch, describe, parseGroup, planGroup, platforms} from '../go/group.mjs';
 import {planRust} from '../rust/group.mjs';
 import {planOutputs as imageOutputs} from '../cluster-service/world-image.mjs';
+import {describeWorld, forgejoLock, forgejoTopics, isWorldBatch, planWorld, worldOutputs} from '../rust/world.mjs';
+import fs from 'node:fs';
 
 // The plan's outputs: per language and platform whether its job runs, and what the Go and Rust
-// jobs set up before testing (OpenTofu, Linux test services).
-export function planOutputs(group) {
+// jobs set up before testing (OpenTofu, Linux test services). A world batch's members (world,
+// rust/world.mjs) are tested in the Rust jobs too, and go to them as the world output.
+export function planOutputs(group, world = null) {
   const go = planGroup(group), rust = planRust(group), outputs = {sha: group.sha};
   for (const name of platforms) {
     outputs[`go-${name}`] = go[name].members.length > 0;
@@ -27,7 +30,7 @@ export function planOutputs(group) {
   outputs['go-services'] = Object.keys(go.linux.services).length > 0;
   outputs['rust-services'] = Object.keys(rust.linux.services).length > 0;
   outputs.tofu = tofuVersion;
-  return {go, rust, outputs};
+  return {go, rust, outputs: {...worldOutputs(outputs, world), world: world ? JSON.stringify(world) : ''}};
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -35,11 +38,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (command !== 'plan') throw new Error('group.mjs plan');
   const group = parseGroup(process.env.GROUP ?? '');
   checkDispatch(group);
-  const {go, rust, outputs} = planOutputs(group);
+  // A world batch (anvil's build of its root, ordos) also tests the members it changes and those
+  // depending on them (rust/world.mjs, PIPT-108): read from the root's lock in this checkout, the
+  // batch commit, and each member's own lock and topics, read with the job's read token.
+  const read = file => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  const world = isWorldBatch(group, read('Cargo.toml')) ? await planWorld(group, read('Cargo.lock') ?? '', forgejoTopics(process.env.READ_TOKEN), undefined, forgejoLock(process.env.READ_TOKEN)) : null;
+  const {go, rust, outputs} = planOutputs(group, world);
   console.log('Go:');
   describe(group, go);
   console.log('Rust:');
   describe(group, rust);
+  if (world) describeWorld(world);
   output('suite-sha', suiteCommit());
   for (const [name, value] of Object.entries(outputs)) output(name, value);
   output('images', imageOutputs(group, process.env.PR).images);

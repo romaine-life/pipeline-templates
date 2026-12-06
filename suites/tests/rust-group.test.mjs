@@ -67,7 +67,7 @@ test('each language plans its own members: Rust where its rust suite tests, Go w
   assert.deepEqual(rust.members.find(member => member.repo === 'romaine-life/tuimail').modules.map(module => module.kind), ['cargo']);
   const {outputs} = planOutputs(value);
   assert.deepEqual(outputs, {sha: sha(1), 'go-linux': true, 'go-windows': false, 'rust-linux': true, 'rust-windows': true,
-    'tofu-linux': false, 'tofu-windows': false, 'cargo-linux': false, 'cargo-windows': false, 'go-services': false, 'rust-services': false, tofu: outputs.tofu});
+    'tofu-linux': false, 'tofu-windows': false, 'cargo-linux': false, 'cargo-windows': false, 'go-services': false, 'rust-services': false, tofu: outputs.tofu, world: ''});
   // A Rust-only change turns no Go job on.
   const cargoOnly = parsed(group({libraries: [group().libraries[1]], members: [group().members[0]]}));
   assert.deepEqual(Object.entries(planOutputs(cargoOnly).outputs).filter(([name]) => /^(go|rust)-(linux|windows)$/.test(name)),
@@ -259,7 +259,7 @@ test('the group workflow plans once, then runs each language on each platform wh
     assert.deepEqual(rust.steps.find(step => step.uses === './_ci/actions/rust-toolchain').with, {toolchain: 'project', components: 'clippy'});
     assert.ok(runs.indexOf(`node _ci/suites/rust/group.mjs prepare ${platform}`) < runs.indexOf(`node _ci/suites/rust/group.mjs test ${platform}`));
     const testStep = rust.steps.find(step => step.run === `node _ci/suites/rust/group.mjs test ${platform}`);
-    assert.deepEqual(Object.keys(testStep.env), ['GROUP', 'PRIVATE_GIT_TOKEN']);
+    assert.deepEqual(Object.keys(testStep.env), ['GROUP', 'WORLD', 'PRIVATE_GIT_TOKEN']);
   }
   assert.equal(workflow.env.CARGO_BUILD_JOBS, '4');
   const linux = workflow.jobs['rust-linux'].steps;

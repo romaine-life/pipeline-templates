@@ -1,0 +1,222 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {pathToFileURL} from 'node:url';
+import YAML from 'yaml';
+import {suites} from '../lib.mjs';
+import {parseGroup} from '../go/group.mjs';
+import {planOutputs} from '../default/group.mjs';
+import {dependents, isWorldBatch, lockDependents, lockPackages, parseWorld, planWorld, prepareWorld, servicesOf, testWorld, worldLockFile, worldOutputs} from '../rust/world.mjs';
+
+const sha = n => String(n).repeat(40).slice(0, 40);
+const F = 'forgejo.romaine.life';
+const rootToml = '[package]\nname = "ordos"\nversion = "0.1.0"\n\n[package.metadata.anvil]\nworld = true\n';
+// ordos's lock: tuner takes music-core, which takes goos; kb takes goos only in its tests, which
+// ordos's lock can't say (it records no dev-dependency of a package outside its workspace);
+// the two serde entries are told apart by version.
+const lock = (goosSha = sha(4)) => `version = 4
+
+[[package]]
+name = "ordos"
+version = "0.1.0"
+dependencies = [
+ "kb",
+ "logline",
+ "tuner",
+]
+
+[[package]]
+name = "tuner"
+version = "0.1.5"
+source = "git+https://${F}/ordos/tuner#${sha(1)}"
+dependencies = [
+ "music-core",
+ "serde 1.0.0",
+]
+
+[[package]]
+name = "music-core"
+version = "0.2.0"
+source = "git+https://${F}/ordos/Music-Core.git#${sha(2)}"
+dependencies = [
+ "goos",
+]
+
+[[package]]
+name = "kb"
+version = "0.1.0"
+source = "git+https://${F}/ordos/kb#${sha(3)}"
+
+[[package]]
+name = "goos"
+version = "0.1.0"
+source = "git+https://${F}/ordos/goos#${goosSha}"
+dependencies = [
+ "serde 2.0.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "logline 0.1.9 (git+https://${F}/ordos/logline)",
+]
+
+[[package]]
+name = "logline"
+version = "0.1.9"
+source = "git+https://${F}/ordos/logline#${sha(5)}"
+
+[[package]]
+name = "serde"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "serde"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+`;
+// anvil's world batch: goos changed, built in ordos's tree, ordos its one member.
+const batch = (goosSha = sha(9)) => parseGroup(JSON.stringify({version: 3, repo: 'ordos/ordos', sha: sha(8),
+  libraries: [{repo: 'ordos/goos', sha: goosSha, module: `${F}/ordos/goos#goos`, dir: '', kind: 'cargo'}],
+  members: [{repo: 'ordos/ordos', sha: sha(8), topics: ['ci-rust', 'rust-test-windows'], modules: [{path: `${F}/ordos/ordos#ordos`, dir: '', kind: 'cargo', root: ''}]}]}));
+const topics = {
+  'ordos/goos': ['ci-rust', 'rust-test-linux', 'rust-test-windows'],
+  'ordos/music-core': ['ci-rust', 'rust-test-windows'],
+  'ordos/tuner': ['ci-rust', 'ci-cluster-service', 'service-greenmail', 'test-tool-bash'],
+};
+
+test('a world batch is the build of a root declaring its world, with the root its one member', () => {
+  assert.equal(isWorldBatch(batch(), rootToml), true);
+  assert.equal(isWorldBatch(batch(), '[package]\nname = "ordos"\n'), false);
+  const library = parseGroup(JSON.stringify({...batch(), members: [...batch().members, {repo: 'ordos/tuner', sha: sha(1), topics: [], modules: [{path: `${F}/ordos/tuner#tuner`, dir: '', kind: 'cargo', root: ''}]}]}));
+  assert.equal(isWorldBatch(library, rootToml), false);
+});
+
+test("the members depending on a changed one are read from the world's lock, each at the commit it takes", () => {
+  const packages = lockPackages(lock());
+  assert.deepEqual(packages.map(pkg => pkg.repo), [null, 'ordos/tuner', 'ordos/music-core', 'ordos/kb', 'ordos/goos', 'ordos/logline', null, null]);
+  // tuner's `serde 1.0.0` and goos's `serde 2.0.0 (registry...)` are the two serde entries.
+  assert.deepEqual(packages[1].deps, [2, 6]);
+  // A git source is named without its commit.
+  assert.deepEqual(packages[4].deps, [7, 5]);
+  assert.deepEqual(dependents(packages, ['ordos/goos']), [{repo: 'ordos/music-core', sha: sha(2)}, {repo: 'ordos/tuner', sha: sha(1)}]);
+  assert.deepEqual(dependents(packages, ['ordos/Music-Core']), [{repo: 'ordos/tuner', sha: sha(1)}]);
+  assert.deepEqual(dependents(packages, ['ordos/tuner']), []);
+  assert.deepEqual(dependents(packages, ['ordos/logline']).map(m => m.repo), ['ordos/goos', 'ordos/music-core', 'ordos/tuner']);
+  assert.throws(() => lockPackages('[[package]'), /world's Cargo.lock isn't TOML/);
+});
+
+test("a member using a changed one only in its tests is found by its own lock, which records its dev-dependencies", async () => {
+  // kb's own lock, at the commit the world takes it at, has goos (a dev-dependency of its tests).
+  const kbLock = `version = 4
+
+[[package]]
+name = "kb"
+version = "0.1.0"
+dependencies = [
+ "goos",
+]
+
+[[package]]
+name = "goos"
+version = "0.1.0"
+source = "git+https://${F}/ordos/goos#${sha(6)}"
+`;
+  const read = [];
+  const lockOf = async (repo, commit) => { read.push(`${repo}@${commit.slice(0, 1)}`); return repo === 'ordos/kb' ? kbLock : repo === 'ordos/logline' ? null : 'version = 4\n'; };
+  const packages = lockPackages(lock());
+  assert.deepEqual(dependents(packages, ['ordos/goos']).map(m => m.repo), ['ordos/music-core', 'ordos/tuner']);
+  assert.deepEqual(await lockDependents(packages, ['ordos/goos'], lockOf), [{repo: 'ordos/kb', sha: sha(3)}]);
+  // Every member but the changed one is read at the world's commit for it; one keeping no lock adds nothing.
+  assert.deepEqual(read.sort(), ['ordos/kb@3', 'ordos/logline@5', 'ordos/music-core@2', 'ordos/tuner@1']);
+  const world = await planWorld(batch(), lock(), async () => ['ci-rust', 'rust-test-windows'], undefined, lockOf);
+  assert.deepEqual(world.members.map(m => m.repo), ['ordos/goos', 'ordos/kb', 'ordos/music-core', 'ordos/tuner']);
+});
+
+test('each member is tested where its topics say its rust suite tested it, and the plan turns those jobs on', async () => {
+  const asked = [];
+  const world = await planWorld(batch(), lock(), async repo => { asked.push(repo); return topics[repo] ?? []; });
+  assert.deepEqual(asked.sort(), ['ordos/goos', 'ordos/music-core', 'ordos/tuner']);
+  const where = Object.fromEntries(world.members.map(m => [m.repo, [m.changed && 'changed', m.skip || [m.linux && 'linux', m.windows && 'windows'].filter(Boolean).join('+'), m.tools.join(',')].filter(Boolean).join(' ')]));
+  assert.deepEqual(where, {'ordos/goos': 'changed linux+windows', 'ordos/music-core': 'windows', 'ordos/tuner': 'linux bash'});
+  assert.deepEqual(world.members.map(m => m.sha), [sha(9), sha(2), sha(1)]);
+  assert.deepEqual(Object.keys(servicesOf(world)), ['greenmail']);
+  // ordos tests on Windows alone; its members bring the Linux job and its services.
+  const {outputs} = planOutputs(batch(), world);
+  assert.equal(outputs['rust-windows'], true);
+  assert.equal(outputs['rust-linux'], true);
+  assert.equal(outputs['rust-services'], true);
+  assert.deepEqual(parseWorld(outputs.world), world);
+  // A member out of the rust suite is named and skipped.
+  const skipped = await planWorld(batch(), lock(), async repo => repo === 'ordos/goos' ? ['ci-go'] : []);
+  assert.equal(skipped.members[0].skip, 'not in the rust suite (no ci-rust topic)');
+  assert.deepEqual(worldOutputs({'rust-linux': false, 'rust-windows': true, 'rust-services': false}, {members: []}), {'rust-linux': false, 'rust-windows': true, 'rust-services': false});
+  assert.equal(planOutputs(batch()).outputs.world, '');
+  assert.equal(parseWorld(''), null);
+});
+
+test("each member's workspace is tested with the world's lock and every changed member patched in, its own included", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rust-world-'));
+  try {
+    const remote = (name, files) => {
+      const dir = path.join(tmp, 'remote', name), git = (...args) => execFileSync('git', ['-C', dir, ...args], {encoding: 'utf8'}).trim();
+      for (const [file, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, file)), {recursive: true}); fs.writeFileSync(path.join(dir, file), text); }
+      git('init', '-q'); git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x');
+      return git('rev-parse', 'HEAD');
+    };
+    const goos = remote('goos', {'Cargo.toml': '[package]\nname = "goos"\n', 'Cargo.lock': 'version = 4\n'});
+    const music = remote('music-core', {'Cargo.toml': '[package]\nname = "music-core"\n', 'Cargo.lock': `version = 4\n\n[[package]]\nname = "goos"\nversion = "0.1.0"\nsource = "git+https://${F}/ordos/goos.git#${sha(4)}"\n`});
+    const root = path.join(tmp, 'checkout'), clones = path.join(tmp, 'temp', 'rust-group');
+    fs.mkdirSync(root, {recursive: true});
+    const worldLock = lock(goos).replace(sha(2), music);
+    fs.writeFileSync(path.join(root, 'Cargo.lock'), worldLock);
+    const group = batch(goos), world = await planWorld(group, worldLock, async repo => topics[repo] ?? []);
+    const url = repo => pathToFileURL(path.join(tmp, 'remote', repo.split('/')[1])).href;
+    // The changed member is the group's library, cloned by rust/group.mjs prepare: here by hand.
+    const {cloneRepositories} = await import('../go/group.mjs');
+    await cloneRepositories([{repo: 'ordos/goos', sha: goos}], {root: clones, url});
+    await prepareWorld(group, world, 'windows', {root, clones, url});
+    assert.equal(fs.readFileSync(worldLockFile(root), 'utf8'), worldLock);
+    // The root's own fetch rewrites its lock; the world's is the one kept.
+    fs.writeFileSync(path.join(root, 'Cargo.lock'), 'rewritten');
+    const calls = [];
+    const run = (args, {cwd}) => { calls.push([path.relative(clones, cwd), args.join(' ')]); return args[0] === 'test' && cwd.endsWith('music-core') ? 101 : 0; };
+    // The world's lock takes our git crates, which cargo fetches signed in with the read token.
+    const saved = {...process.env};
+    process.env.PRIVATE_GIT_TOKEN = 'token';
+    let outcome;
+    try { outcome = testWorld(group, world, 'windows', {root, clones, run}); } finally { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved); }
+    const goosDir = path.join('_group', 'ordos', 'goos'), musicDir = path.join('_group', 'ordos', 'music-core');
+    const patch = repo => path.resolve(root, '_group', `world-patch-ordos.${repo}.toml`);
+    assert.deepEqual(calls, [
+      [goosDir, `fetch --config ${patch('goos')}`], [goosDir, `test -j 4 --locked --workspace --config ${patch('goos')}`],
+      [musicDir, `fetch --config ${patch('music-core')}`], [musicDir, `test -j 4 --locked --workspace --config ${patch('music-core')}`],
+    ]);
+    for (const dir of [goosDir, musicDir]) assert.equal(fs.readFileSync(path.join(clones, dir, 'Cargo.lock'), 'utf8'), worldLock);
+    const goosPath = JSON.stringify(path.join(clones, goosDir).split(path.sep).join('/'));
+    // goos patches itself (the world builds one copy); music-core's own lock spells goos with .git,
+    // the world's without: Cargo's one source, so one table.
+    for (const repo of ['goos', 'music-core']) assert.equal(fs.readFileSync(patch(repo), 'utf8'), `[patch."https://${F}/ordos/goos"]
+goos = { path = ${goosPath} }
+`, repo);
+    assert.deepEqual(Object.fromEntries(Object.entries(outcome).map(([repo, {result, failed}]) => [repo, [result, ...failed]])), {'ordos/goos': ['pass'], 'ordos/music-core': ['fail', 'cargo test']});
+    // Linux tests tuner alone, which isn't changed, so its clone is prepare's.
+    assert.ok(!fs.existsSync(path.join(clones, '_group', 'ordos', 'tuner')));
+  } finally {
+    fs.rmSync(tmp, {recursive: true, force: true});
+  }
+});
+
+test("the group workflow's plan reads topics with a read token and hands the world to every Rust step", () => {
+  const workflow = YAML.parse(fs.readFileSync(path.join(suites, 'default/group.yml'), 'utf8'));
+  const plan = workflow.jobs.plan;
+  assert.equal(plan['enable-openid-connect'], true);
+  const steps = plan.steps.map(step => step.id || step.run || step.uses);
+  assert.ok(steps.indexOf('forgejo-read') < steps.indexOf('plan'));
+  assert.equal(plan.steps.find(step => step.id === 'plan').env.READ_TOKEN, '${{ steps.forgejo-read.outputs.token }}');
+  assert.equal(plan.outputs.world, '${{ steps.plan.outputs.world }}');
+  for (const platform of ['linux', 'windows']) {
+    const runs = workflow.jobs[`rust-${platform}`].steps.filter(step => /rust\/group\.mjs/.test(step.run || ''));
+    assert.ok(runs.length >= 2);
+    for (const step of runs) assert.equal(step.env.WORLD, '${{ needs.plan.outputs.world }}', step.run);
+  }
+});
