@@ -124,9 +124,14 @@ export async function holdAll(group, {root = '.', scratch, url, env, limit = 4, 
 }
 
 // The build's environment: the job's, with cargo's git fetches through the git command line
-// (which reads insteadOf), the routes, and the release build job's name for its build folder.
-export function buildEnvironment(env, routes) {
-  return {...env, GITHUB_JOB: cacheJob, ...(routes.length ? {CARGO_NET_GIT_FETCH_WITH_CLI: 'true', ...addGitConfig(env, routes)} : {})};
+// (which reads insteadOf), the routes, the release build job's name for its build folder, and the
+// root's topics (CI_TOPICS, which config reads): the group's, the ones the plan fingerprinted, as
+// the prebuild gives a member its plan's (release/group.mjs). The release's own build job has them
+// from its suite step, which reads them from Forgejo; this job's reads none (world batch 27 failed
+// without them).
+export function buildEnvironment(env, routes, topics) {
+  if (!Array.isArray(topics)) throw new Error('the build needs the root\'s topics, from the group');
+  return {...env, GITHUB_JOB: cacheJob, CI_TOPICS: JSON.stringify(topics), ...(routes.length ? {CARGO_NET_GIT_FETCH_WITH_CLI: 'true', ...addGitConfig(env, routes)} : {})};
 }
 
 export function runBuild(env, cwd = '.') {
@@ -144,7 +149,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (!group.release) throw new Error('the group names no release to build');
     const access = fetchAccess();
     const routes = await holdAll(group, {scratch: process.env.RUNNER_TEMP || path.resolve('_group'), url: access.url, env: access.env});
-    await runBuild(buildEnvironment(process.env, routes));
+    await runBuild(buildEnvironment(process.env, routes, group.members.find(member => member.repo === group.release.repo)?.topics));
     output('artifact', artifactName(group.release.repo, process.env.RELEASE_PART));
   } else throw new Error('world-release.mjs build');
 }

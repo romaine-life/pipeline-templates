@@ -76,11 +76,14 @@ test("the build holds only the batch commits the root's locks take", () => {
 });
 
 test("the build uses the release build job's build folder, and routes cargo's fetches through the git command line", () => {
-  const env = buildEnvironment({GITHUB_JOB: 'release', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'a', GIT_CONFIG_VALUE_0: 'b'}, [['url.file:///x.insteadOf', 'https://f/ordos/tuimail']]);
+  const env = buildEnvironment({GITHUB_JOB: 'release', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'a', GIT_CONFIG_VALUE_0: 'b'}, [['url.file:///x.insteadOf', 'https://f/ordos/tuimail']], ['ci-rust', 'ci-release']);
   assert.equal(env.GITHUB_JOB, cacheJob);
+  // build.mjs reads the root's topics (config): the group's, which the plan fingerprinted (world batch 27 failed without them).
+  assert.equal(env.CI_TOPICS, '["ci-rust","ci-release"]');
+  assert.throws(() => buildEnvironment({}, [], undefined), /root's topics/);
   assert.equal(env.CARGO_NET_GIT_FETCH_WITH_CLI, 'true');
   assert.deepEqual([env.GIT_CONFIG_COUNT, env.GIT_CONFIG_KEY_0, env.GIT_CONFIG_KEY_1, env.GIT_CONFIG_VALUE_1], ['2', 'a', 'url.file:///x.insteadOf', 'https://f/ordos/tuimail']);
-  assert.equal(buildEnvironment({GITHUB_JOB: 'release'}, []).CARGO_NET_GIT_FETCH_WITH_CLI, undefined);
+  assert.equal(buildEnvironment({GITHUB_JOB: 'release'}, [], []).CARGO_NET_GIT_FETCH_WITH_CLI, undefined);
   assert.equal(artifactName('ordos/ordos', 'rust-x86_64-pc-windows-msvc'), 'prebuilt-ordos.ordos-rust-x86_64-pc-windows-msvc');
 });
 
