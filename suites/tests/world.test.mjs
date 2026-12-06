@@ -103,3 +103,14 @@ test("a world member's rust suite builds and tests nothing of its own; outside a
   assert.deepEqual(jobs(await scope(services, '')), ['', 'false', 'false', 'true', 'true']);
   assert.deepEqual(jobs(await scope(services, 'ordos/ordos')), ['ordos/ordos', 'false', 'false', 'false', 'true']);
 });
+
+test("a world member's pull request builds no release of its own; its merge's release still builds", async () => {
+  const auth = config('ordos/auth', ['ci-release', 'ci-rust', 'release-rust', 'rust-build-windows-amd64'], {files: [], read: () => null});
+  const scope = async (world, event) => (await suiteScope('release', {cfg: auth, files: ['Cargo.toml', 'src/main.rs'], base: 'HEAD', repository: 'ordos/auth', event, world, passed: () => false})).outputs;
+  const outside = await scope('', 'pull_request');
+  assert.equal(outside.build, 'true');
+  const inside = await scope('ordos/ordos', 'pull_request');
+  assert.deepEqual([inside.world, inside.build, inside.package], ['ordos/ordos', 'false', 'false']);
+  // A push (the batch's landing) releases as before, world or not.
+  assert.equal((await scope('ordos/ordos', 'push')).build, outside.build);
+});

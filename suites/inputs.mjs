@@ -20,6 +20,10 @@ export const companionReaders = [...companionSuites, 'release'];
 // Whether the repository takes part in sets (topics.mjs setsTopic): only then are its pull
 // requests' companions read, and the scope job gets the read token it reads them with.
 export const inSets = cfg => (cfg.topics || []).includes(setsTopic);
+// The suites whose scope reads, on a pull request, whether the repository is in a world
+// (world.mjs): a member's rust suite builds and tests nothing of its own, and its release suite
+// builds no release on the pull request (suiteScope).
+export const worldReaders = ['rust', 'release'];
 export function changed(base = process.env.BASE, head = 'HEAD') {
   if (!/^[0-9a-f]{40,64}$/i.test(base || '')) throw new Error('BASE must name the exact PR base commit; no run-everything fallback');
   return capture('git', ['diff', '--name-only', '-z', '--no-renames', `${base}...${head}`]).split('\0').filter(Boolean);
@@ -100,6 +104,13 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
     }
     output(job === 'release.package' ? 'package' : job.split('.')[1], run(job, job === 'powershell.parse' ? 'ubuntu-latest' : undefined));
   }
+  // A world member's pull request builds no release of its own (check-build, check-package): the
+  // world's batch builds the root with it in place, and its merge's release builds as any release
+  // with no pull request build to take (PIPT-107).
+  if (suite === 'release' && world && event === 'pull_request') {
+    output('build', false);
+    output('package', false);
+  }
   if (suite === 'tofu') {
     const pushed = event === 'push' ? pushFiles() : null;
     output('apply', event !== 'pull_request' && (pushed === null || relevant(pushed, 'tofu.plan')));
@@ -113,7 +124,7 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
   output('platforms', JSON.stringify(tests.platforms));
   output('test-linux', tests.linux);
   output('test-windows', tests.windows);
-  if (suite === 'rust') output('world', world);
+  if (worldReaders.includes(suite)) output('world', world);
   output('service-test', tests.services);
   output('parse-legacy', suite === 'powershell' && cfg.powershell?.windowsPowerShell === true && run('powershell.parse', 'windows-legacy'));
   output('suite-sha', suiteSHA);
@@ -166,8 +177,8 @@ export async function scope(suite) {
       companions=await readCompanions({repo: currentRepository(), number: Number(process.env.PR), token: process.env.READ_TOKEN});
     }
     // Whether the repository is in a world (world.mjs), read as anvil reads it, with the same token.
-    if(suite==='rust') {
-      if(!process.env.READ_TOKEN)throw new Error("the rust suite reads whether the repository is in a world with the job's read token (actions/forgejo-token): READ_TOKEN");
+    if(worldReaders.includes(suite)) {
+      if(!process.env.READ_TOKEN)throw new Error(`the ${suite} suite reads whether the repository is in a world with the job's read token (actions/forgejo-token): READ_TOKEN`);
       const {worldOf}=await import('./world.mjs');
       world=await worldOf(currentRepository(), {token: process.env.READ_TOKEN});
     }

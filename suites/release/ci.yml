@@ -61,13 +61,15 @@ jobs:
       with:
         token: ${{ github.token }}
     # Only a pull request of a repository that takes part in sets (anvil-sets) reads its
-    # companions, with a read token made for it (inputs.mjs inSets): check-build builds with them
-    # (MQ-31), and their heads are in the build it attests.
+    # companions (inputs.mjs inSets): check-build builds with them (MQ-31), and their heads are in
+    # the build it attests. Every pull request reads whether its repository is in a world
+    # (world.mjs), whose member builds no release of its own on a pull request. Both read with
+    # this read token.
     - run: node _ci/suites/inputs.mjs sets
       id: sets
       if: github.event_name == 'pull_request'
     - id: forgejo-read
-      if: github.event_name == 'pull_request' && steps.sets.outputs.in == 'true'
+      if: github.event_name == 'pull_request'
       uses: ./_ci/actions/forgejo-token
       with:
         access: read
@@ -76,7 +78,7 @@ jobs:
       env:
         BASE: ${{ github.event.pull_request.base.sha }}
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        READ_TOKEN: ${{ steps.sets.outputs.in == 'true' && steps.forgejo-read.outputs.token || '' }}
+        READ_TOKEN: ${{ github.event_name == 'pull_request' && steps.forgejo-read.outputs.token || '' }}
         PR: ${{ github.event.pull_request.number }}
     - run: node _ci/suites/release/plan.mjs
       id: plan

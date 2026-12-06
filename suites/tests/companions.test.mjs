@@ -276,8 +276,9 @@ test("the release suite reads the companions in its scope job, and check-build b
   const at = id => scope.steps.findIndex(step => step.id === id);
   assert.ok(at('sets') >= 0 && at('sets') < at('forgejo-read') && at('forgejo-read') < at('scope'));
   assert.deepEqual(scope.steps[at('sets')], {run: 'node _ci/suites/inputs.mjs sets', id: 'sets', if: "github.event_name == 'pull_request'"});
-  assert.deepEqual(scope.steps[at('forgejo-read')], {id: 'forgejo-read', if: "github.event_name == 'pull_request' && steps.sets.outputs.in == 'true'", uses: './_ci/actions/forgejo-token', with: {access: 'read'}});
-  assert.equal(scope.steps[at('scope')].env.READ_TOKEN, "${{ steps.sets.outputs.in == 'true' && steps.forgejo-read.outputs.token || '' }}");
+  // Every pull request gets the read token: it reads whether its repository is in a world (world.mjs).
+  assert.deepEqual(scope.steps[at('forgejo-read')], {id: 'forgejo-read', if: "github.event_name == 'pull_request'", uses: './_ci/actions/forgejo-token', with: {access: 'read'}});
+  assert.equal(scope.steps[at('scope')].env.READ_TOKEN, "${{ github.event_name == 'pull_request' && steps.forgejo-read.outputs.token || '' }}");
   assert.equal(scope.steps[at('scope')].env.PR, '${{ github.event.pull_request.number }}');
   assert.equal(scope.outputs.companions, '${{ steps.scope.outputs.companions }}');
   const attest = scope.steps.find(step => step.run === 'node _ci/suites/release/prior-build.mjs attest');
