@@ -6,8 +6,10 @@
 //
 // A member's change is checked in its root's tree, the world's build (Nelson, 2026-12-05, ORD-46):
 // its pull request's rust suite runs no build or test job of its own, since the world batch builds
-// the root once on each platform with the change in place (inputs.mjs). The root itself keeps its
-// own tests: its build is the world's.
+// the root once on each platform with the change in place (inputs.mjs). So is the root's own
+// change (PIPT-120): merge-queue sends the root's pull requests through the same batch (its rootOf
+// names a root as its own world), which tests the root's tree and builds its release (PIPT-108,
+// PIPT-114), so the root's pull request builds neither again.
 import {request} from './lib.mjs';
 import TOML from '@iarna/toml';
 
@@ -42,8 +44,8 @@ export function lockRepositories(lock, base = server()) {
   return [...found].sort();
 }
 
-// The root of the world repo is a member of ('' for none), with every root found. A repository
-// that is itself a root is no member of its own world.
+// The root of the world repo is in ('' for none), with every root found: a root names itself, as
+// merge-queue's rootOf does, since its pull requests are checked in its world's batch too.
 export async function worldOf(repo, {token, get = request, base = server(), log = console.log} = {}) {
   const roots = [];
   for (let page = 1; ; page++) {
@@ -58,7 +60,7 @@ export async function worldOf(repo, {token, get = request, base = server(), log 
   const want = repo.toLowerCase();
   for (const [i, root] of roots.entries()) {
     if (!declaresWorld(manifests[i])) continue;
-    if (root.full_name.toLowerCase() === want) { log(`${repo} is ${root.full_name}'s world root`); return ''; }
+    if (root.full_name.toLowerCase() === want) { log(`${repo} is its world's root`); return root.full_name; }
     const lock = await raw(root, 'Cargo.lock');
     if (!lock) throw new Error(`${root.full_name} declares a world but keeps no Cargo.lock, the world's list`);
     if (lockRepositories(lock, base).includes(want)) { log(`${repo} is in ${root.full_name}'s world (its Cargo.lock takes it)`); return root.full_name; }

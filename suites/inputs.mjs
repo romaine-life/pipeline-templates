@@ -61,9 +61,10 @@ export function testJobs(suite,cfg,needed) {
 // companions (companions.mjs), which the go and rust suites' tests build with: with any, those
 // tests run whatever files changed, since what they build isn't all in the pull request's files,
 // and the test jobs get them as the companions output.
-// world is the root of the world the repository is a member of ('' for none, world.mjs): a
-// member's rust suite runs none of its build and test jobs (check-test-linux, check-test-windows,
-// check-services, which hold clippy and cargo test), since the world's batch builds the root once,
+// world is the root of the world the repository is in ('' for none, world.mjs), the root naming
+// itself, whose pull requests the batch checks too (PIPT-120): a world repository's rust suite
+// runs none of its build and test jobs (check-test-linux, check-test-windows, check-services,
+// which hold clippy and cargo test), since the world's batch builds the root once,
 // on each platform, with the change in place, and that is its test (PIPT-107, Nelson 2026-12-05:
 // "we DO NOT WANT TO WASTE TIME WITH POINTLESS CI"). Format and the lints that build nothing
 // (typos, machete, audit) still run.

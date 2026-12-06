@@ -24,9 +24,10 @@
 // request's upstream companions, [{"repo", "number", "sha"}], as the scope job reads them
 // (companions.mjs): the go and rust suites' tests and the release suite's check-build build with
 // them, and their heads are in those checks' fingerprints and the release's attested build.
-// --world is the root of the world the repository is a member of (world.mjs worldOf), as the
-// scope job reads it: a member's pull request builds and tests nothing of its own, no release and
-// no image (inputs.mjs suiteScope; PIPT-107, PIPT-110). Without it the repository is in no world.
+// --world is the root of the world the repository is in, the root naming itself (world.mjs
+// worldOf), as the scope job reads it: a world repository's pull request builds and tests nothing
+// of its own, no release and no image (inputs.mjs suiteScope; PIPT-107, PIPT-110, PIPT-120).
+// Without it the repository is in no world.
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';

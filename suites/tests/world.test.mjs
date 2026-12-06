@@ -79,8 +79,8 @@ test('a member is found through the root, read as anvil reads it', async () => {
   const log = () => {};
   assert.equal(await worldOf('ordos/tuner', {token: 'read', get, base, log}), 'ordos/ordos');
   assert.equal(await worldOf('ordos/music-core', {token: 'read', get, base, log}), 'ordos/ordos');
-  // The root is no member of its own world: its build is the world's.
-  assert.equal(await worldOf('ordos/ordos', {token: 'read', get, base, log}), '');
+  // The root names itself: its pull requests are checked in its world's batch too (PIPT-120).
+  assert.equal(await worldOf('ordos/ordos', {token: 'read', get, base, log}), 'ordos/ordos');
   assert.equal(await worldOf('romaine-life/tool', {token: 'read', get, base, log}), '');
 });
 
