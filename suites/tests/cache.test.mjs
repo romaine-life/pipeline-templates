@@ -45,7 +45,10 @@ test('with under 50 GB free, the least recently used copies go until it has, wha
     const middle = makeCopy(root, 'r', 'release', now - 2 * day);
     const newest = makeCopy(root, 's', 'test', now - day);
     let free = freeFloor - 2 ** 30;
-    boundCopies(root, {now, space: () => (free += 2 ** 30) - 2 ** 30}); // 49 GB, then 50: one removal frees enough
+    // The order and the stop are what's tested here, so each removal is a plain delete: a real one
+    // can be refused by Windows for a folder made a moment ago, which a held-copy test covers.
+    const remove = ({dir}) => { fs.rmSync(dir, {recursive: true}); return true; };
+    boundCopies(root, {now, remove, space: () => (free += 2 ** 30) - 2 ** 30}); // 49 GB, then 50: one removal frees enough
     assert.equal(fs.existsSync(oldest), false);
     assert.ok(fs.existsSync(middle));
     assert.ok(fs.existsSync(newest));
@@ -246,5 +249,29 @@ test('a run that recorded nothing sweeps nothing', () => {
     sweepCopy(copy, {kind: 'test-win32', started: Date.now(), used: [], log: () => {}});
     assert.equal(unitFolders(copy).length, 1);
     assert.equal(fs.existsSync(`${copy}.uses.json`), false);
+  } finally { fs.rmSync(root, {recursive: true, force: true}); }
+});
+
+// PIPT-121: a pull request's check-build and the release's build share the repository's one copy.
+test("the release check and the release build name the same copy, whatever their job", () => {
+  const build = fs.readFileSync(path.join(import.meta.dirname, '../rust/build.mjs'), 'utf8');
+  assert.match(build, /cargoCache\(`release-\$\{process\.platform\}`, undefined, `build-\$\{process\.platform\}`\)/);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-release-'));
+  try {
+    const script = path.join(root, 'job.mjs');
+    fs.writeFileSync(script, `import {cargoCache} from ${JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '../rust/cache.mjs')).href)};
+cargoCache('release-' + process.platform, '1.100.0', 'build-' + process.platform);
+process.stdout.write(process.env.CARGO_BUILD_BUILD_DIR || process.env.CARGO_TARGET_DIR);
+`);
+    const dirs = ['check-build', 'build'].map(job => {
+      // Held as a locked run, so the drive's free space can't remove the first copy before the second.
+      const env = {...process.env, CI_CACHE_ROOT: path.join(root, 'cache'), RUNNER_TEMP: path.join(root, 'temp'), GITHUB_JOB: job, GITHUB_REPOSITORY: 'ordos/ordos', CI_CARGO_LOCKED: '1'};
+      for (const name of ['CI_CARGO_COPY', 'CI_REPOSITORY']) delete env[name];
+      const run = spawnSync(process.execPath, [script], {cwd: root, env, encoding: 'utf8'});
+      assert.equal(run.status, 0, run.stderr);
+      return run.stdout;
+    });
+    assert.equal(dirs[0], dirs[1]);
+    assert.equal(dirs[0], path.join(root, 'cache', 'cargo-target', 'ordos-ordos', '1.100.0', `build-${process.platform}`));
   } finally { fs.rmSync(root, {recursive: true, force: true}); }
 });

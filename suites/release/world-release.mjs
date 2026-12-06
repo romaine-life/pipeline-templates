@@ -42,8 +42,9 @@ export {findWorldRelease} from './prior-build.mjs';
 export const marker = worldReleaseMarker;
 // A part's files, named as a prebuild's: what prior-build.mjs download reads by.
 export const artifactName = prebuiltName;
-// The release's own build job's name (release/ci.yml): the build uses its kept build folder
-// (rust/cache.mjs keys it by the job), so the batch's build is as warm as the release's was.
+// The release's own build job's name (release/ci.yml), which the build runs as. Its kept build
+// folder is the one every release-style build of the repository shares (rust/build.mjs, PIPT-121),
+// so the batch's build is as warm as the release's and its pull request's check were.
 export const cacheJob = 'build';
 
 // ---- the plan ----

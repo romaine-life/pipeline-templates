@@ -37,7 +37,14 @@ const manifest = fs.existsSync('Cargo.toml') ? fs.readFileSync('Cargo.toml', 'ut
 const pdb = rustPublishesPdb(manifest), go = rustBuildsGo(manifest);
 // On Linux the cache runs this script again under its lock and exits with it, so it comes
 // before anything the log reports: the phases below are said once.
-cargoCache(`release-${process.platform}`);
+// Every release-style build of a repository (a pull request's check-build, the release's build, a
+// world batch's release, the prebuild) is the same optimized build of its tree, so they share one
+// kept copy, named here rather than by the job: keyed by the job, check-build-win32 and
+// build-win32 each compiled the same crates (ordos#21's check, then batch 28's release, 87 heavy
+// crates twice; PIPT-121). A target and a profile sit in folders of their own inside it, and an
+// overlapping run takes the next copy. It is the release build's own job's name, so its folder
+// was the warm one.
+cargoCache(`release-${process.platform}`, undefined, `build-${process.platform}`);
 const target=process.env.RELEASE_TARGET;
 const features=(process.env.RELEASE_FEATURES || '').split(',').filter(Boolean);
 const noDefault=process.env.RELEASE_NO_DEFAULT==='true';

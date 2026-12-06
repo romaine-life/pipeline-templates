@@ -127,7 +127,7 @@ export function removeCopy({repo, dir, copy}) {
   }
   return true;
 }
-export function boundCopies(root, {now = Date.now(), space = () => driveSpace(root)} = {}) {
+export function boundCopies(root, {now = Date.now(), space = () => driveSpace(root), remove = removeCopy} = {}) {
   const copies = [];
   for (const repo of subfolders(root)) for (const toolchain of subfolders(path.join(root, repo)))
     for (const copy of subfolders(path.join(root, repo, toolchain))) {
@@ -137,7 +137,7 @@ export function boundCopies(root, {now = Date.now(), space = () => driveSpace(ro
   copies.sort((a, b) => a.used - b.used);
   for (const copy of copies) {
     if (now - copy.used < unusedFor && space() >= freeFloor) break;
-    if (removeCopy(copy)) console.log(`Cargo cache removed: ${path.relative(root, copy.dir)}`);
+    if (remove(copy)) console.log(`Cargo cache removed: ${path.relative(root, copy.dir)}`);
   }
 }
 // Inside a copy, the units no recent run used are removed after each run (PIPT-116). Cargo keeps
