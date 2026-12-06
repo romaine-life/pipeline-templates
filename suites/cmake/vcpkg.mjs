@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {hash, kept} from '../lib.mjs';
+import {buildJobs, hash, kept} from '../lib.mjs';
 import {waitingFetch} from '../../actions/waiting-fetch.js';
 
 // A project with a vcpkg.json builds its dependencies through vcpkg in manifest mode, the
@@ -17,7 +17,7 @@ export function vcpkgEnvironment({root = process.env.VCPKG_ROOT, token = process
   const env = {
     VCPKG_DEFAULT_BINARY_CACHE: cache(),
     VCPKG_DISABLE_METRICS: '1',
-    VCPKG_MAX_CONCURRENCY: '4',
+    VCPKG_MAX_CONCURRENCY: buildJobs(),
     X_VCPKG_ASSET_SOURCES: `clear;x-script,"${process.execPath}" "${fetcher}" "{url}" "{dst}";x-block-origin`,
     GIT_CONFIG_COUNT: '1',
     GIT_CONFIG_KEY_0: `url.${server}/microsoft/vcpkg.insteadOf`,

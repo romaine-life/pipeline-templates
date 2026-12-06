@@ -40,7 +40,7 @@ function gbafix(version) {
   const compiler = capture('rustc', ['--version']).replace(/[^\w.-]/g, '-');
   const root = kept(`rust-tools/agb-gbafix/${version}/${compiler}`);
   const executable = path.join(root, 'bin', `agb-gbafix${process.platform === 'win32' ? '.exe' : ''}`);
-  if (!fs.existsSync(executable)) run('cargo', ['install', '--locked', '-j', '4', '--root', root, `agb-gbafix@${version}`],
+  if (!fs.existsSync(executable)) run('cargo', ['install', '--locked', '--root', root, `agb-gbafix@${version}`],
     {cwd: root, env: {CARGO_TARGET_DIR: path.join(root, 'target'), CARGO_BUILD_BUILD_DIR: path.join(root, 'target')}});
   return executable;
 }
@@ -49,7 +49,7 @@ function gbafix(version) {
 export function buildRoms({part, features = [], noDefault = false, folders = gbaFolders()} = {}) {
   if (folders.length !== 1) throw new Error(`a GBA release builds one agb crate, the folder whose .cargo/config.toml builds ${gbaTarget}; this repository has ${folders.length ? folders.join(', ') : 'none'}`);
   const [folder] = folders;
-  run('cargo', ['build', '-j', '4', '--locked', '--release', ...(part?.package ? ['-p', part.package] : ['--workspace']), '--target', gbaTarget,
+  run('cargo', ['build', '--locked', '--release', ...(part?.package ? ['-p', part.package] : ['--workspace']), '--target', gbaTarget,
     ...(noDefault ? ['--no-default-features'] : []), ...(features.length ? ['--features', features.join(',')] : [])], {cwd: folder});
   const metadata = JSON.parse(capture('cargo', ['metadata', '--no-deps', '--format-version', '1'], {cwd: folder}));
   const programs = metadata.packages.filter(pkg => metadata.workspace_members.includes(pkg.id) && (!part?.package || pkg.name === part.package))

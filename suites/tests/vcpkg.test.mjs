@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {vcpkgArguments, vcpkgEnvironment} from '../cmake/vcpkg.mjs';
+import {buildJobs} from '../lib.mjs';
 import {through} from '../cmake/vcpkg-fetch.mjs';
 
 test('vcpkg reads its registry from Forgejo, downloads through Artifact Keeper, and signs in only with a token', () => {
@@ -13,7 +14,7 @@ test('vcpkg reads its registry from Forgejo, downloads through Artifact Keeper, 
   const options = {root, server: 'https://forgejo.romaine.life/', cache: () => 'kept'};
   const env = vcpkgEnvironment({...options, token: 't0k'});
   assert.equal(env.VCPKG_DEFAULT_BINARY_CACHE, 'kept');
-  assert.equal(env.VCPKG_MAX_CONCURRENCY, '4');
+  assert.equal(env.VCPKG_MAX_CONCURRENCY, buildJobs());
   assert.match(env.X_VCPKG_ASSET_SOURCES, /^clear;x-script,".+" ".+vcpkg-fetch\.mjs" "\{url\}" "\{dst\}";x-block-origin$/);
   assert.equal(env.GIT_CONFIG_KEY_0, 'url.https://forgejo.romaine.life/microsoft/vcpkg.insteadOf');
   assert.equal(env.GIT_CONFIG_VALUE_0, 'https://github.com/microsoft/vcpkg');

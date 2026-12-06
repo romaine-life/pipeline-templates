@@ -66,7 +66,7 @@ test('manifest-check is built once from its locked source and kept', t => {
   const program = process.platform === 'win32' ? 'manifest-check.exe' : 'manifest-check';
   const builds = [];
   const build = (command, args) => {
-    builds.push([command, ...args.slice(0, 5)]);
+    builds.push([command, ...args.slice(0, 3)]);
     const target = args[args.indexOf('--target-dir') + 1];
     fs.mkdirSync(path.join(target, 'release'), {recursive: true});
     fs.writeFileSync(path.join(target, 'release', program), 'built');
@@ -75,7 +75,7 @@ test('manifest-check is built once from its locked source and kept', t => {
   assert.equal(path.basename(executable), program);
   assert.equal(fs.readFileSync(executable, 'utf8'), 'built');
   assert.equal(checker({build}), executable);
-  assert.deepEqual(builds, [['cargo', 'build', '--release', '--locked', '-j', '4']]);
+  assert.deepEqual(builds, [['cargo', 'build', '--release', '--locked']]);
 });
 
 // A tool is its pinned download, checked against its SHA-256 and kept.

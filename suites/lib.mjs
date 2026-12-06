@@ -18,9 +18,20 @@ export function suiteCommit(root = templates) {
   if (!/^[0-9a-f]{40,64}$/.test(published)) throw new Error(`${manifest}: gitHead ${published} is not a commit`);
   return published;
 }
-// A child's environment: this process's, the caller's additions, and every build tool held to 4 jobs.
-export const childEnvironment = (env = {}) => ({...process.env, ...env,
-  GOMAXPROCS: '4', CARGO_BUILD_JOBS: '4', CMAKE_BUILD_PARALLEL_LEVEL: '4', DOTNET_PROCESSOR_COUNT:'4', UV_CONCURRENT_BUILDS:'4', OMP_NUM_THREADS:'4', OPENBLAS_NUM_THREADS:'4'});
+// How many jobs each build tool runs at once is the runner's (PIPT-118): its envs set these on
+// nelsonpc, Nelson's gaming PC, to 4 (nelsong6/forgejo-runner, NFR-3), and upstairspc's and the
+// cluster's set none, so their builds use every core the job sees. Outside CI (pull-request check
+// on a PC) each is 4 unless the environment says otherwise.
+export const parallelism = ['GOMAXPROCS', 'CARGO_BUILD_JOBS', 'CMAKE_BUILD_PARALLEL_LEVEL', 'DOTNET_PROCESSOR_COUNT', 'UV_CONCURRENT_BUILDS', 'OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS'];
+// A child's environment: this process's, the caller's additions, and outside CI every build tool held to 4 jobs.
+export function childEnvironment(env = {}) {
+  const child = {...process.env, ...env};
+  if (!process.env.GITHUB_ACTIONS) for (const name of parallelism) child[name] ??= '4';
+  return child;
+}
+// The job count for a tool that takes it as an argument (cmake --parallel, ctest, vcpkg): the
+// runner's, as CMAKE_BUILD_PARALLEL_LEVEL says it, else every core.
+export const buildJobs = (env = childEnvironment()) => env.CMAKE_BUILD_PARALLEL_LEVEL || String(os.availableParallelism());
 export function run(command, args = [], options = {}) {
   const result = spawnSync(command, args, {stdio: 'inherit', ...options, env: childEnvironment(options.env)});
   if (result.error) throw result.error;

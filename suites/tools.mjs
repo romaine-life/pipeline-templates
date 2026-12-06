@@ -108,7 +108,7 @@ export async function tool(name) {
       // set, fetched through GOPROXY (Artifact Keeper on the runner) and checked against go.sum.
       run(tar, ['-xf', archive, '-C', temp]);
       const built = path.join(temp, path.basename(binary));
-      run('go', ['build', '-p', '4', fullPackage.modules ? '-mod=readonly' : '-mod=vendor', '-trimpath', '-ldflags=-s -w', '-o', built, '.'],
+      run('go', ['build', fullPackage.modules ? '-mod=readonly' : '-mod=vendor', '-trimpath', '-ldflags=-s -w', '-o', built, '.'],
         {cwd: path.join(temp, fullPackage.go), env: {CGO_ENABLED: '0', GOFLAGS: '', GOTOOLCHAIN: 'local'}});
       fs.mkdirSync(path.dirname(executable), {recursive: true});
       try { fs.renameSync(built, executable); }

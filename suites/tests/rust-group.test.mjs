@@ -261,7 +261,6 @@ test('the group workflow plans once, then runs each language on each platform wh
     const testStep = rust.steps.find(step => step.run === `node _ci/suites/rust/group.mjs test ${platform}`);
     assert.deepEqual(Object.keys(testStep.env), ['GROUP', 'WORLD', 'PRIVATE_GIT_TOKEN']);
   }
-  assert.equal(workflow.env.CARGO_BUILD_JOBS, '4');
   const linux = workflow.jobs['rust-linux'].steps;
   assert.equal(linux.find(step => step.run === 'node _ci/suites/rust/group.mjs services').if, "needs.plan.outputs.rust-services == 'true'");
   assert.deepEqual(linux.at(-1), {name: 'Remove job services', if: 'always()', run: 'node _ci/suites/services.mjs stop'});

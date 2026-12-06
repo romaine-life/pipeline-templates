@@ -348,7 +348,6 @@ test('the group workflow is a dispatch with pr and group, planned once and teste
   assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ['pr', 'group']);
   assert.deepEqual(workflow.concurrency, {group: 'suite-go-group-${{ github.repository }}-${{ inputs.pr }}', 'cancel-in-progress': true});
   assert.deepEqual(Object.keys(workflow.jobs), ['plan', 'test-linux', 'test-windows']);
-  assert.equal(workflow.env.GOMAXPROCS, ci.env.GOMAXPROCS);
   for (const platform of ['linux', 'windows']) {
     const job = workflow.jobs[`test-${platform}`], own = ci.jobs[`check-test-${platform}`];
     assert.equal(job['runs-on'], own['runs-on']);

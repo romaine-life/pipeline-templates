@@ -603,7 +603,7 @@ decode and validation an install runs, so the suite keeps no copy of its rules. 
 at-update refuses fails the pull request with its error, which is the error each PC's install
 would give, and never ships. The read is the at-app crate, which at-update parses every
 manifest with (a `.json` file as `at-app.json`, any other as `at-app.toml`), built as
-`release/manifest-check` (a few small crates, four jobs) once per source
+`release/manifest-check` (a few small crates, at the runner's job count) once per source
 and kept: in CI on the runner, for `pull-request check` on the home PC. It names at-app by git
 tag, which stays, where a release's files are pruned after ten releases and left the at-update
 release the check once downloaded gone (ORD-44). The tag moves when at-update's at-app does:

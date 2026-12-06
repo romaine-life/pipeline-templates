@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {output, safePath, suiteCommit} from '../lib.mjs';
+import {childEnvironment, output, safePath, suiteCommit} from '../lib.mjs';
 import {config} from '../config.mjs';
 import {testJobs} from '../inputs.mjs';
 import {validTopic} from '../topics.mjs';
@@ -347,7 +347,7 @@ export const resultLine = (platform, members) => `${marker} ${JSON.stringify({pl
 
 // ---- what the job runs ----
 
-const goEnv = (extra = {}) => ({...process.env, GOMAXPROCS: '4', ...extra});
+const goEnv = (extra = {}) => childEnvironment(extra);
 function git(args, env, cwd) {
   return new Promise((resolve, reject) => {
     const child = spawn('git', args, {cwd, env, stdio: ['ignore', 'ignore', 'pipe']});
@@ -457,8 +457,8 @@ export async function test(group, plan, platform, {root = '.'} = {}) {
   const packages = [...selected.values()].flat();
   const failed = new Map(), fail = pkg => { const {repo} = owner(pkg, modules); if (!failed.has(repo)) failed.set(repo, []); failed.get(repo).push(pkg); };
   if (packages.length) {
-    console.log(`== go vet -p 4 (${packages.length} packages)`);
-    const vet = goCapture(['vet', '-p', '4', ...packages], go);
+    console.log(`== go vet (${packages.length} packages)`);
+    const vet = goCapture(['vet', ...packages], go);
     process.stdout.write(vet.stdout + vet.stderr);
     if (vet.status !== 0) {
       const named = (result, pkgs) => vetFailures(result.stdout + result.stderr).filter(pkg => pkgs.includes(pkg));
@@ -466,21 +466,21 @@ export async function test(group, plan, platform, {root = '.'} = {}) {
       // A failure vet names no package for (a load error) is found by vetting each member alone.
       if (found.length) found.forEach(fail);
       else for (const pkgs of selected.values()) {
-        const one = goCapture(['vet', '-p', '4', ...pkgs], go);
+        const one = goCapture(['vet', ...pkgs], go);
         if (one.status !== 0) (named(one, pkgs).length ? named(one, pkgs) : pkgs).forEach(fail);
       }
     }
-    console.log(`== go test -p 4 (${packages.length} packages; the test cache replays what the change didn't touch)`);
+    console.log(`== go test (${packages.length} packages; the test cache replays what the change didn't touch)`);
     const report = testReport();
-    const status = await goTest(['test', '-p', '4', '-json', ...packages], go, report);
+    const status = await goTest(['test', '-json', ...packages], go, report);
     report.failed(packages, status).forEach(fail);
     // With the go-race topic a member's packages run again under the race detector, which needs
     // cgo; the Linux runner has it (go/test.mjs).
     const race = platform === 'linux' ? members.filter(member => member.race).flatMap(member => selected.get(member.repo) || []) : [];
     if (race.length) {
-      console.log(`== go test -race -p 4 (${race.length} packages of go-race members)`);
+      console.log(`== go test -race (${race.length} packages of go-race members)`);
       const raced = testReport();
-      raced.failed(race, await goTest(['test', '-race', '-p', '4', '-json', ...race], {...go, env: {...env, CGO_ENABLED: '1'}}, raced)).forEach(fail);
+      raced.failed(race, await goTest(['test', '-race', '-json', ...race], {...go, env: {...env, CGO_ENABLED: '1'}}, raced)).forEach(fail);
     }
   }
   const outcome = results(plan, platform, selected, failed);

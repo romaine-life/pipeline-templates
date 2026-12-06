@@ -188,8 +188,8 @@ test("each member's workspace is tested with the world's lock and every changed 
     const goosDir = path.join('_group', 'ordos', 'goos'), musicDir = path.join('_group', 'ordos', 'music-core');
     const patch = repo => path.resolve(root, '_group', `world-patch-ordos.${repo}.toml`);
     assert.deepEqual(calls, [
-      [goosDir, `fetch --config ${patch('goos')}`], [goosDir, `test -j 4 --locked --workspace --config ${patch('goos')}`],
-      [musicDir, `fetch --config ${patch('music-core')}`], [musicDir, `test -j 4 --locked --workspace --config ${patch('music-core')}`],
+      [goosDir, `fetch --config ${patch('goos')}`], [goosDir, `test --locked --workspace --config ${patch('goos')}`],
+      [musicDir, `fetch --config ${patch('music-core')}`], [musicDir, `test --locked --workspace --config ${patch('music-core')}`],
     ]);
     for (const dir of [goosDir, musicDir]) assert.equal(fs.readFileSync(path.join(clones, dir, 'Cargo.lock'), 'utf8'), worldLock);
     const goosPath = JSON.stringify(path.join(clones, goosDir).split(path.sep).join('/'));

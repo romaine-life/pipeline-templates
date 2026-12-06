@@ -24,7 +24,7 @@ import path from 'node:path';
 import TOML from '@iarna/toml';
 import {config} from '../config.mjs';
 import {testJobs} from '../inputs.mjs';
-import {request} from '../lib.mjs';
+import {childEnvironment, request} from '../lib.mjs';
 import {declaresWorld, server} from '../world.mjs';
 import {cloneRepositories, libraries, kindOf, workspaceDir} from '../go/group.mjs';
 import {checkout, defaultClones, gba, patchFile} from './patch.mjs';
@@ -201,12 +201,12 @@ function cargo(args, {cwd, env}) {
 // Each world member's own tests on platform, after the root's: its workspace, with the world's
 // lock in place of its own and the changed members patched in, in the root's build folder (the
 // job's kept copy, rust/group.mjs). Returns {repo: {result, failed, seconds}}.
-export async function testWorld(group, world, platform, {root = '.', clones = defaultClones(), jobs = 4, run = cargo} = {}) {
+export async function testWorld(group, world, platform, {root = '.', clones = defaultClones(), run = cargo} = {}) {
   const tested = world.members.filter(member => member[platform]);
   if (!tested.length) return {};
   const lock = fs.readFileSync(worldLockFile(root), 'utf8'), started = Date.now();
   rustEnvironment(process.env.PRIVATE_GIT_TOKEN, lock);
-  const shared = {...process.env, CARGO_BUILD_JOBS: String(jobs)};
+  const shared = childEnvironment();
   const nodes = libraries(group).filter(library => kindOf(library) === 'cargo')
     .map(library => ({key: library.module, repo: library.repo.toLowerCase(), dir: path.join(checkout(group, library.repo, root, clones), library.dir)}));
   const outcome = {};
@@ -223,7 +223,7 @@ export async function testWorld(group, world, platform, {root = '.', clones = de
       fs.writeFileSync(ownFile, lock);
       const env = {...shared, ...(platform === 'linux' ? testToolEnvironment(member.tools) : {})};
       if (await run(['fetch', '--config', patch], {cwd: dir, env}) !== 0) failed.push('cargo fetch');
-      else if (await run(['test', '-j', String(jobs), '--locked', '--workspace', '--config', patch], {cwd: dir, env}) !== 0) failed.push('cargo test');
+      else if (await run(['test', '--locked', '--workspace', '--config', patch], {cwd: dir, env}) !== 0) failed.push('cargo test');
     }
     outcome[member.repo] = {result: failed.length ? 'fail' : 'pass', failed, seconds: Math.round((Date.now() - began) / 1000)};
     console.log(`${member.repo}: ${outcome[member.repo].result} (${seconds(began)})`);

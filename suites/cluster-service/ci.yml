@@ -12,8 +12,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-  GOMAXPROCS: '4'
-  CARGO_BUILD_JOBS: '4'
 jobs:
   scope:
     enable-openid-connect: true

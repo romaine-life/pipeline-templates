@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import {capture, kept, run, hash} from '../lib.mjs';
+import {buildJobs, capture, kept, run, hash} from '../lib.mjs';
 import {tool} from '../tools.mjs';
 import {msvc} from './msvc.mjs';
 import {vcpkg} from './vcpkg.mjs';
@@ -27,7 +27,7 @@ export async function configureBuild() {
   else process.env.SCCACHE_SERVER_UDS=path.join(server,'server.sock');
   try {
     run('cmake',['--preset','ci','-B',dir,`-DCMAKE_MAKE_PROGRAM=${await tool('ninja')}`,`-DCMAKE_C_COMPILER_LAUNCHER=${compilerCache}`,`-DCMAKE_CXX_COMPILER_LAUNCHER=${compilerCache}`,...dependencies]);
-    run('cmake',['--build',dir,'--config','Release','--parallel','4']);
+    run('cmake',['--build',dir,'--config','Release','--parallel',buildJobs()]);
   } finally {
     // A build that failed before its first compile started no server to stop.
     try { run(compilerCache,['--stop-server']); } catch {}
@@ -41,5 +41,5 @@ function freePort() {
   });
 }
 if (process.argv[1]?.endsWith('/cmake/test.mjs') || process.argv[1]?.endsWith('\\cmake\\test.mjs')) {
-  run('ctest',['--test-dir',await configureBuild(),'-C','Release','--output-on-failure','--parallel','4']);
+  run('ctest',['--test-dir',await configureBuild(),'-C','Release','--output-on-failure','--parallel',buildJobs()]);
 }

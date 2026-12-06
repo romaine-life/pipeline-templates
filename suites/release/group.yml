@@ -20,8 +20,6 @@ concurrency:
   cancel-in-progress: true
 env:
   DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-  GOMAXPROCS: '4'
-  CARGO_BUILD_JOBS: '4'
 jobs:
   # Runs no repository's code: it reads the plan, makes each planned commit again and checks it is
   # the plan's, and attests each member's build fingerprint at its planned tag (CI_PREBUILT_V1).

@@ -34,14 +34,14 @@ for (const [folder, file] of patches) {
   run('cargo', ['fetch', '--config', file], {cwd: folder});
 }
 if (!gba.includes('.')) {
-  await runCargoRecorded(['clippy', '-j', '4', ...args, ...patch('.'), '--all-targets', '--', '-D', 'warnings']);
+  await runCargoRecorded(['clippy', ...args, ...patch('.'), '--all-targets', '--', '-D', 'warnings']);
   // The tools its test-tool- topics select, set up for the tests on Linux (tools.mjs), and on
   // Windows what its release downloads for its Windows build, on PATH (downloads.mjs).
   const tools = {...testToolEnvironment(config().rust?.testTools), ...await testDownloadEnvironment(config())};
-  await runCargoRecorded(['test', '-j', '4', ...args, ...patch('.')], {env: tools});
+  await runCargoRecorded(['test', ...args, ...patch('.')], {env: tools});
 }
 // A GBA crate (gba.mjs) is linted in its own folder, for the GBA, as its release builds it; its
 // programs run only on the console, so there are no host tests to run.
-for (const folder of gba) await runCargoRecorded(['clippy', '-j', '4', ...args, ...patch(folder), '--release', '--', '-D', 'warnings'], {cwd: folder});
+for (const folder of gba) await runCargoRecorded(['clippy', ...args, ...patch(folder), '--release', '--', '-D', 'warnings'], {cwd: folder});
 // Cargo's records of what this run compiled name no file the scope wouldn't count (inputs-proof.mjs).
 await proveInputs({start, cfg: config()});

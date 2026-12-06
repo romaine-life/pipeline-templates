@@ -22,7 +22,7 @@ import {fileURLToPath} from 'node:url';
 import {config} from '../config.mjs';
 import {testJobs} from '../inputs.mjs';
 import {rustBuildsGo, rustMakes} from '../layout.mjs';
-import {output} from '../lib.mjs';
+import {childEnvironment, output} from '../lib.mjs';
 import {cargoCache} from './cache.mjs';
 import {cargoRecorded} from './units.mjs';
 import {startServices} from '../services.mjs';
@@ -239,12 +239,12 @@ export function patchIntoConfig(dir, text, log = console.log) {
   return true;
 }
 
-// jobs is cargo's -j: 4 in the job, as every suite job builds. The build folder is the caller's
+// Cargo's job count is the runner's (lib.mjs childEnvironment). The build folder is the caller's
 // (CARGO_TARGET_DIR and CARGO_BUILD_BUILD_DIR, which cargoCache sets in the job).
-export async function test(group, plan, platform, {root = '.', clones = defaultClones(), jobs = 4} = {}) {
+export async function test(group, plan, platform, {root = '.', clones = defaultClones()} = {}) {
   const all = workspaces(group, plan, platform, root, clones).filter(workspace => fs.existsSync(workspace.patch));
   rustEnvironment(process.env.PRIVATE_GIT_TOKEN, all.map(workspace => fs.readFileSync(path.join(workspace.dir, 'Cargo.lock'), 'utf8')).join('\n'));
-  const shared = {...process.env, CARGO_BUILD_JOBS: String(jobs)};
+  const shared = childEnvironment();
   if (makes(all)) await makeTools(shared);
   const nodes = rustNodes(group, plan, platform, root, clones);
   const selected = new Map(), failed = new Map();
@@ -269,8 +269,8 @@ export async function test(group, plan, platform, {root = '.', clones = defaultC
     if (!packages.length) continue;
     add(selected, workspace.repo, packages.map(pkg => pkg.name));
     const specs = packages.flatMap(pkg => ['-p', pkg.id]), names = packages.map(pkg => pkg.name);
-    if (await cargoBuild(['clippy', '-j', String(jobs), '--locked', ...patch, ...specs, '--all-targets', '--', '-D', 'warnings'], {cwd, env}) !== 0) add(failed, workspace.repo, names.map(name => `${name} (clippy)`));
-    if (await cargoBuild(['test', '-j', String(jobs), '--locked', ...patch, ...specs], {cwd, env}) !== 0) add(failed, workspace.repo, names.map(name => `${name} (test)`));
+    if (await cargoBuild(['clippy', '--locked', ...patch, ...specs, '--all-targets', '--', '-D', 'warnings'], {cwd, env}) !== 0) add(failed, workspace.repo, names.map(name => `${name} (clippy)`));
+    if (await cargoBuild(['test', '--locked', ...patch, ...specs], {cwd, env}) !== 0) add(failed, workspace.repo, names.map(name => `${name} (test)`));
   }
   const outcome = results(plan, platform, selected, failed);
   console.log(`== ${platform} results`);

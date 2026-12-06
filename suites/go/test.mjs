@@ -26,11 +26,11 @@ if (!native && !wasm) throw new Error('no Go packages build here, and no js/wasm
 // An OpenTofu provider's tests run through tofu (environment.mjs, tofuAcceptance).
 if (config().release?.tofuProvider) tofuAcceptance();
 if (native) {
-  run('go', ['vet', '-p', '4', './...']);
-  run('go', ['test', '-p', '4', './...']);
+  run('go', ['vet', './...']);
+  run('go', ['test', './...']);
 }
 // With the go-race topic every package's tests run again under the race detector. It
 // needs cgo, which the Linux runner has, so it runs there.
 const race = config().go?.race || [];
-if (race.length && process.platform === 'linux') run('go', ['test', '-race', '-p', '4', ...race], {env: {CGO_ENABLED: '1'}});
-if (wasm) run('go', ['vet', '-p', '4', './...'], {env: {GOOS: 'js', GOARCH: 'wasm'}});
+if (race.length && process.platform === 'linux') run('go', ['test', '-race', ...race], {env: {CGO_ENABLED: '1'}});
+if (wasm) run('go', ['vet', './...'], {env: {GOOS: 'js', GOARCH: 'wasm'}});

@@ -15,8 +15,6 @@ env:
   # onnxruntime-node's install fetches a ~200 MB CUDA provider from GitHub on Linux x64; no
   # runner has a GPU, and the fetch reaches outside Artifact Keeper.
   ONNXRUNTIME_NODE_INSTALL_CUDA: skip
-  GOMAXPROCS: '4'
-  CARGO_BUILD_JOBS: '4'
 jobs:
   scope:
     enable-openid-connect: true

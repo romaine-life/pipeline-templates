@@ -80,7 +80,7 @@ async function compile() {
   const compiled = process.env;
   if (rustStampsAtRun(manifest)) process.env = compileEnvironment(compiled, true);
   try {
-    await runCargo([build, '-j', '4', '--locked', '--release', ...patch, ...(part?.package ? ['-p', part.package] : ['--workspace']), ...(target ? ['--target',buildTarget] : []),
+    await runCargo([build, '--locked', '--release', ...patch, ...(part?.package ? ['-p', part.package] : ['--workspace']), ...(target ? ['--target',buildTarget] : []),
       ...(noDefault ? ['--no-default-features'] : []), ...(features?.length ? ['--features', features.join(',')] : [])]);
   } finally { process.env = compiled; }
 }

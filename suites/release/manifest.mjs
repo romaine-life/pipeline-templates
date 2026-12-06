@@ -18,15 +18,15 @@ const crate = path.join(path.dirname(fileURLToPath(import.meta.url)), 'manifest-
 const program = process.platform === 'win32' ? 'manifest-check.exe' : 'manifest-check';
 
 // manifest-check, built once per source (its Cargo.toml, lock and main.rs) and kept, like the
-// suites' other tools. The build takes four jobs and the crates through cargo's own sources
-// (Artifact Keeper on a runner, after home-cache).
+// suites' other tools. The build takes the runner's job count (lib.mjs childEnvironment) and the
+// crates through cargo's own sources (Artifact Keeper on a runner, after home-cache).
 export function checker({build = runCommand} = {}) {
   const source = ['Cargo.toml', 'Cargo.lock', 'src/main.rs'].map(name => fs.readFileSync(path.join(crate, name)));
   const root = kept(`tools/manifest-check/${hash(Buffer.concat(source)).slice(0, 16)}`);
   const executable = path.join(root, program);
   if (fs.existsSync(executable)) return executable;
   const target = path.join(root, 'target');
-  build('cargo', ['build', '--release', '--locked', '-j', '4', '--manifest-path', path.join(crate, 'Cargo.toml'), '--target-dir', target]);
+  build('cargo', ['build', '--release', '--locked', '--manifest-path', path.join(crate, 'Cargo.toml'), '--target-dir', target]);
   const temp = `${executable}.${process.pid}`;
   fs.copyFileSync(path.join(target, 'release', program), temp);
   try { fs.renameSync(temp, executable); }
