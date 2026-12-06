@@ -234,6 +234,26 @@ test("the tags give a PR's build its version, and attest is the fingerprint the 
   } finally { repo.remove(); }
 });
 
+// A world member's pull request (--world, as the scope job reads world.mjs) builds and tests
+// nothing of its own: no release build, no image and no Rust tests, as its own scope jobs decide
+// (PIPT-107, PIPT-110); its cheap checks still run.
+test("a world member's decision builds no release, image or test of its own", async () => {
+  const repo = fixture(releaseFiles, {'src/main.rs': 'fn main() { println!(); }\n'});
+  try {
+    const member = ['ci-rust', 'rust-test-linux', 'ci-cluster-service', 'cluster-image'], release = ['ci-release', 'release-rust'];
+    const decided = (topics, world) => decide({dir: repo.dir, base: repo.base, head: repo.head, repository: 'ordos/probe', topics, tags, ...(world ? {world} : {})});
+    const outside = await decided(member), inside = await decided(member, 'ordos/ordos');
+    assert.deepEqual([outside.suites['cluster-service'].jobs['check-image'], outside.suites.rust.jobs['check-test-linux']], [true, true]);
+    assert.deepEqual([inside.suites['cluster-service'].jobs['check-image'], inside.suites.rust.jobs['check-test-linux']], [false, false]);
+    assert.equal(inside.suites['cluster-service'].outputs.world, 'ordos/ordos');
+    assert.equal(inside.suites.rust.jobs['check-format'], outside.suites.rust.jobs['check-format']);
+    assert.equal((await decided(release)).suites.release.jobs['check-build'], true);
+    assert.equal((await decided(release, 'ordos/ordos')).suites.release.jobs['check-build'], false);
+    await assert.rejects(decide({dir: repo.dir, base: repo.base, head: repo.head, repository: 'ordos/probe', topics: member, world: 'not a repo'}), /world must be its root's owner\/name/);
+    assert.equal(parseArguments(['--dir', '.', '--base', 'b', '--head', 'h', '--repo', 'o/n', '--topics', '', '--world', 'ordos/ordos']).world, 'ordos/ordos');
+  } finally { repo.remove(); }
+});
+
 // A pull request's companions (companions.mjs) reach the release suite too (MQ-31): check-build
 // builds with them, so their heads are in its package check's fingerprint and in the build the
 // scope job attests. A merge builds with none, so it never publishes a pull request's build that

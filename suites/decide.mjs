@@ -9,7 +9,7 @@
 // the jobs and outputs it names, the plan its jobs read as github.event.plan.
 //
 //   node suites/decide.mjs --dir <checkout> --base <sha> --head <sha> --repo <owner/name> --topics <topic,topic,...>
-//     [--passes <file>] [--tags <file>] [--pr <number>] [--companions <file>]
+//     [--passes <file>] [--tags <file>] [--pr <number>] [--companions <file>] [--world <owner/name>]
 //
 // --passes is the repository's recorded passes, {"<fingerprint>": {"sha", "url", "covered"}}: a
 // changed check whose fingerprint is there is reused, and its outputs read as passed. --tags is
@@ -24,6 +24,9 @@
 // request's upstream companions, [{"repo", "number", "sha"}], as the scope job reads them
 // (companions.mjs): the go and rust suites' tests and the release suite's check-build build with
 // them, and their heads are in those checks' fingerprints and the release's attested build.
+// --world is the root of the world the repository is a member of (world.mjs worldOf), as the
+// scope job reads it: a member's pull request builds and tests nothing of its own, no release and
+// no image (inputs.mjs suiteScope; PIPT-107, PIPT-110). Without it the repository is in no world.
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -101,7 +104,7 @@ function scopeJob(suite, {scope, release, tags, cfg, repository, entries, compan
   return {outputs, attest};
 }
 
-async function decideIn({dir, base, head, repository, topics, passes = {}, tags, pr = null, companions = []}) {
+async function decideIn({dir, base, head, repository, topics, passes = {}, tags, pr = null, companions = [], world = ''}) {
   if (!dir) throw new Error('decide needs the checkout (dir)');
   if (!commit.test(base || '')) throw new Error(`base must be a full commit hash, not ${base}`);
   if (!commit.test(head || '')) throw new Error(`head must be a full commit hash, not ${head}`);
@@ -110,6 +113,7 @@ async function decideIn({dir, base, head, repository, topics, passes = {}, tags,
   if (!passes || typeof passes !== 'object' || Array.isArray(passes) || Object.entries(passes).some(([fingerprint, pass]) => !/^[0-9a-f]{64}$/.test(fingerprint) || !commit.test(pass?.sha || '') || typeof pass.url !== 'string')) throw new Error('passes must map check fingerprints to the pass each records, {sha, url, covered}');
   if (tags !== undefined && (!Array.isArray(tags) || tags.some(tag => typeof tag?.name !== 'string'))) throw new Error('tags must be a list of the repository\'s tags, [{name, sha}]');
   if (pr !== null && !Number.isSafeInteger(pr)) throw new Error(`pr must be a pull request number, not ${pr}`);
+  if (world !== '' && !/^[\w.-]+\/[\w.-]+$/.test(world)) throw new Error(`world must be its root's owner/name, not ${world}`);
   parseCompanions(JSON.stringify(companions));
   const from = process.cwd(), named = process.env.CI_REPOSITORY;
   process.chdir(dir);
@@ -126,7 +130,7 @@ async function decideIn({dir, base, head, repository, topics, passes = {}, tags,
     for (const suite of ['default', ...cfg.suites]) {
       const entriesOf = await checkEntries(suite, cfg, {suiteSHA: suitesSHA, repository, entries, companions});
       const passOf = key => passes[entriesOf[key]?.fingerprint];
-      const {outputs: scope, touched} = await suiteScope(suite, {cfg, files, base, repository, event: 'pull_request', suiteSHA: suitesSHA, passed: key => Boolean(passOf(key)), companions});
+      const {outputs: scope, touched} = await suiteScope(suite, {cfg, files, base, repository, event: 'pull_request', suiteSHA: suitesSHA, passed: key => Boolean(passOf(key)), companions, world});
       const checks = {};
       for (const [key, entry] of Object.entries(entriesOf)) {
         const pass = touched[key] === true ? passOf(key) : undefined;
@@ -143,9 +147,9 @@ async function decideIn({dir, base, head, repository, topics, passes = {}, tags,
   }
 }
 
-const usage = 'usage: decide.mjs --dir <checkout> --base <sha> --head <sha> --repo <owner/name> --topics <topic,topic,...> [--passes <file>] [--tags <file>] [--pr <number>] [--companions <file>]';
+const usage = 'usage: decide.mjs --dir <checkout> --base <sha> --head <sha> --repo <owner/name> --topics <topic,topic,...> [--passes <file>] [--tags <file>] [--pr <number>] [--companions <file>] [--world <owner/name>]';
 export function parseArguments(args) {
-  const flags = {'--dir': 'dir', '--base': 'base', '--head': 'head', '--repo': 'repository', '--topics': 'topics', '--passes': 'passes', '--tags': 'tags', '--pr': 'pr', '--companions': 'companions'};
+  const flags = {'--dir': 'dir', '--base': 'base', '--head': 'head', '--repo': 'repository', '--topics': 'topics', '--passes': 'passes', '--tags': 'tags', '--pr': 'pr', '--companions': 'companions', '--world': 'world'};
   const change = {};
   for (let i = 0; i < args.length; i += 2) {
     const name = flags[args[i]];
