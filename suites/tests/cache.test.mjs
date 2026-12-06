@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {boundCopies, cargoHomeFor, claimCopy, freeFloor, targetDirectory} from '../rust/cache.mjs';
+import {boundCopies, cargoHomeFor, claimCopy, freeFloor, sweepCopy, targetDirectory, unitFolders} from '../rust/cache.mjs';
 const day = 24 * 3600 * 1000;
 const makeCopy = (root, repo, copy, usedAt) => {
   const dir = path.join(root, repo, '1.100.0', copy);
@@ -206,4 +206,45 @@ process.stdin.resume();
     for (const child of runs) if (child.exitCode === null) child.kill();
     fs.rmSync(root, {recursive: true, force: true});
   }
+});
+
+// The sweep (PIPT-116): a copy keeps the units its last runs of each kind used, within a week.
+const unitDir = (root, unit, at) => { const dir = path.join(root, ...unit.split('/')); fs.mkdirSync(path.join(dir, 'out'), {recursive: true}); fs.utimesSync(dir, at / 1000, at / 1000); return dir; };
+test('a copy keeps only the units its recent runs used, and anything written during this run', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-sweep-')), now = Date.now(), started = now - 60e3;
+  try {
+    const copy = path.join(root, 'copy'), old = now - 3600e3;
+    const units = ['debug/build/aes/1111111111111111', 'debug/build/aes/2222222222222222', 'debug/build/zip/3333333333333333',
+      'x86_64-pc-windows-msvc/release/build/ordos/4444444444444444', 'debug/build/new/5555555555555555', 'debug/build/group/6666666666666666'];
+    for (const unit of units.slice(0, 4)) unitDir(copy, unit, old);
+    unitDir(copy, units[4], now); // written during this run, by a cargo the recorder didn't see
+    unitDir(copy, units[5], old);
+    fs.writeFileSync(path.join(copy, 'debug', 'ordos-made'), 'made'); // not a unit: left alone
+    assert.deepEqual(unitFolders(copy).sort(), [...units].sort());
+    // A group test four days ago used one unit; five pull-request tests since used others.
+    const runs = [...Array.from({length: 5}, (_, i) => ({at: now - (i + 2) * 3600e3, kind: 'test-win32', units: [units[1]]})),
+      {at: now - 4 * 24 * 3600e3, kind: 'group-windows', units: [units[5]]}, {at: now - 8 * 3600e3, kind: 'test-win32', units: [units[2]]}];
+    fs.writeFileSync(`${copy}.uses.json`, JSON.stringify(runs));
+    const logged = [];
+    sweepCopy(copy, {kind: 'test-win32', started, used: [units[0]], now, log: line => logged.push(line)});
+    const left = unitFolders(copy).sort();
+    assert.deepEqual(left, [units[0], units[1], units[4], units[5]].sort(), "this run's, the last five test runs', the group test's, and one written now");
+    assert.ok(fs.existsSync(path.join(copy, 'debug', 'ordos-made')));
+    assert.match(logged.at(-1), /removed 2 of 6 unit folders/);
+    const kept = JSON.parse(fs.readFileSync(`${copy}.uses.json`, 'utf8'));
+    assert.deepEqual(kept.map(run => run.kind), ['test-win32', 'test-win32', 'test-win32', 'test-win32', 'test-win32', 'group-windows'], 'the oldest test run beyond five is dropped');
+    // A week later the group test's units go with its run.
+    sweepCopy(copy, {kind: 'test-win32', started: now + 8 * 24 * 3600e3, used: [units[0]], now: now + 8 * 24 * 3600e3, log: () => {}});
+    assert.deepEqual(unitFolders(copy).sort(), [units[0]]);
+  } finally { fs.rmSync(root, {recursive: true, force: true}); }
+});
+test('a run that recorded nothing sweeps nothing', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-sweep-'));
+  try {
+    const copy = path.join(root, 'copy');
+    unitDir(copy, 'debug/build/aes/1111111111111111', Date.now() - 3600e3);
+    sweepCopy(copy, {kind: 'test-win32', started: Date.now(), used: [], log: () => {}});
+    assert.equal(unitFolders(copy).length, 1);
+    assert.equal(fs.existsSync(`${copy}.uses.json`), false);
+  } finally { fs.rmSync(root, {recursive: true, force: true}); }
 });

@@ -102,7 +102,7 @@ export const freeFloor = 50 * 2 ** 30;
 const lastUse = dir => { try { return fs.statSync(`${dir}.used`).mtimeMs; } catch { return fs.statSync(dir).mtimeMs; } };
 const subfolders = dir => fs.readdirSync(dir, {withFileTypes: true}).filter(e => e.isDirectory()).map(e => e.name);
 export const driveSpace = dir => { const s = fs.statfsSync(dir); return s.bavail * s.bsize; };
-function removeCopy({repo, dir, copy}) {
+export function removeCopy({repo, dir, copy}) {
   if (process.platform === 'linux') {
     // The lock file goes too, while still held, so its emptied folders can go; a run arriving
     // later makes a new one.
@@ -120,7 +120,7 @@ function removeCopy({repo, dir, copy}) {
     } catch (error) { console.log(`Cargo cache not removed: ${dir} (${error.code})`); return false; }
     finally { release(file); }
   }
-  for (const file of [`${dir}.used`, `${dir}.uses.run`]) fs.rmSync(file, {force: true});
+  for (const file of [`${dir}.used`, `${dir}.uses.run`, usesFile(dir)]) fs.rmSync(file, {force: true});
   fs.rmSync(path.join(cacheRoot(), 'cargo-home', hash(`${repo}/${copy}`).slice(0, 12)), {recursive: true, force: true});
   for (const parent of [path.dirname(dir), path.dirname(path.dirname(dir))]) {
     try { fs.rmdirSync(parent); } catch { break; } // only once it is empty
@@ -139,6 +139,54 @@ export function boundCopies(root, {now = Date.now(), space = () => driveSpace(ro
     if (now - copy.used < unusedFor && space() >= freeFloor) break;
     if (removeCopy(copy)) console.log(`Cargo cache removed: ${path.relative(root, copy.dir)}`);
   }
+}
+// Inside a copy, the units no recent run used are removed after each run (PIPT-116). Cargo keeps
+// every unit it ever built (`<profile>/build/<package>/<unit hash>/`) and never removes one a later
+// build stops using, so a copy grew with every lock and feature change: ordos's pull-request test
+// copy on nelsonpc was 54 GB on 2026-12-06, with 105 unit folders of ordos itself. Each run records
+// the units it used from cargo's messages (units.mjs; Windows keeps no access times, and cargo
+// writes nothing for a fresh unit), and at its end, still holding the copy, keeps every unit the
+// last 5 runs of each kind (its job: a pull request's test, a group test, a release) used within
+// 7 days, and anything written during the run, and removes the rest. A run that recorded nothing
+// (one that failed before building, or a build not run through units.mjs) sweeps nothing. The
+// copy's runs are in `<copy>.uses.json`, newest first.
+const sweepRuns = 5, sweepFor = 7 * 24 * 3600 * 1000;
+const usesFile = dir => `${dir}.uses.json`;
+const subfoldersOf = dir => { try { return subfolders(dir); } catch (error) { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return []; throw error; } };
+// Every unit folder in a copy, as units.mjs unitOf names them: under `<profile>/build/`, the
+// profile one folder deep (debug) or two with a target (x86_64-pc-windows-msvc/release).
+export function unitFolders(dir) {
+  const found = [];
+  const look = rel => {
+    const build = path.join(dir, ...rel.split('/'), 'build');
+    for (const pkg of subfoldersOf(build)) for (const unit of subfoldersOf(path.join(build, pkg))) if (/^[0-9a-f]{16}$/.test(unit)) found.push(`${rel}/build/${pkg}/${unit}`);
+  };
+  for (const top of subfoldersOf(dir)) {
+    look(top);
+    for (const sub of subfoldersOf(path.join(dir, top))) if (sub !== 'build') look(`${top}/${sub}`);
+  }
+  return found;
+}
+export function sweepCopy(dir, {kind, started, used, now = Date.now(), log = console.log}) {
+  if (!used.length) return; // the report has said no crate was built through the recorder
+  let runs = [];
+  try { runs = JSON.parse(fs.readFileSync(usesFile(dir), 'utf8')); } catch { /* none yet, or unreadable: this run alone */ }
+  const counts = new Map();
+  runs = [{at: started, kind, units: [...new Set(used)]}, ...(Array.isArray(runs) ? runs : [])].filter(run => now - run.at < sweepFor && Array.isArray(run.units))
+    .filter(run => { const n = (counts.get(run.kind) || 0) + 1; counts.set(run.kind, n); return n <= sweepRuns; });
+  fs.writeFileSync(usesFile(dir), JSON.stringify(runs));
+  const keep = new Set(runs.flatMap(run => run.units)), units = unitFolders(dir);
+  let removed = 0;
+  for (const unit of units) {
+    if (keep.has(unit)) continue;
+    const full = path.join(dir, ...unit.split('/'));
+    try {
+      if (fs.statSync(full).mtimeMs >= started) continue; // written during this run
+      fs.rmSync(full, {recursive: true});
+      removed++;
+    } catch (error) { log(`Cargo sweep: ${unit} not removed (${error.code})`); }
+  }
+  log(`Cargo sweep: removed ${removed} of ${units.length} unit folders that the copy's last runs didn't use (${keep.size} kept for ${runs.length} runs)`);
 }
 // Cargo's home kept for one build folder copy (a repository's job's copy), for a build that mustn't
 // use the runner's own (anvil's prebuild, whose plan holds crates at predicted tags:
@@ -187,12 +235,15 @@ export function cargoCache(job, toolchain = capture('rustc', ['--version']).repl
   fs.writeFileSync(`${shared}.used`, ''); // its time is the copy's last use
   // What this run's builds compile is recorded here (units.mjs) and reported at its end, before
   // the claim is released (claimCopy's own exit handler), warm or cold (PIPT-117).
-  const record = `${shared}.uses.run`;
+  const record = `${shared}.uses.run`, started = Date.now();
   fs.writeFileSync(record, '');
   process.env.CI_CARGO_USES = record;
   process.prependListener('exit', () => {
-    try { reportBuild(buildReport(summarize(fs.readFileSync(record, 'utf8')), {folder: shared, existed})); }
+    let summary;
+    try { summary = summarize(fs.readFileSync(record, 'utf8')); reportBuild(buildReport(summary, {folder: shared, existed})); }
     catch (error) { console.log(`Cargo build report failed: ${error.message}`); }
+    // Then the units no recent run used go (sweepCopy, PIPT-116).
+    try { if (summary) sweepCopy(shared, {kind: job, started, used: summary.units}); } catch (error) { console.log(`Cargo sweep failed: ${error.message}`); }
   });
   if (process.env.CI_CARGO_HOME_BESIDE === '1') process.env.CARGO_HOME = cargoHomeFor(repo, copy);
   // In CI the binaries and their dependency lists come out into this job's own temporary folder;
