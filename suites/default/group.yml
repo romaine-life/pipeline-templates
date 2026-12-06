@@ -229,7 +229,8 @@ jobs:
       cargo-build: ${{ steps.cargo.outputs.cargo-build }}
   rust-windows:
     enable-openid-connect: true
-    runs-on: windows-latest
+    # A world batch's Windows builds run where the root's kept build folders stay warm (world.mjs worldRunner, PIPT-123).
+    runs-on: ${{ needs.plan.outputs.world != '' && 'world-build' || 'windows-latest' }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -292,7 +293,8 @@ jobs:
     name: release (${{ matrix.toolchain }}, ${{ matrix.target || matrix.runner }})
     needs: plan
     if: needs.plan.outputs.release != ''
-    runs-on: ${{ matrix.runner }}
+    # A world batch's Windows builds run where the root's kept build folders stay warm (world.mjs worldRunner, PIPT-123).
+    runs-on: ${{ matrix.runner == 'windows-latest' && 'world-build' || matrix.runner }}
     strategy:
       fail-fast: false
       # As the image job's: with no release, one placeholder entry, which `if` keeps from running.

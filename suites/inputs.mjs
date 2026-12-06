@@ -9,6 +9,7 @@ import {ownPackage} from './packages.mjs';
 import {pinnedSeries} from './release/snapshots.mjs';
 import {releaseOwn} from './release/inputs.mjs';
 import {setsTopic} from './topics.mjs';
+import {windowsRunner} from './world.mjs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 export {inputs,matches,relevant} from './input-patterns.mjs';
@@ -141,6 +142,8 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
   output('service-test', tests.services);
   output('parse-legacy', suite === 'powershell' && cfg.powershell?.windowsPowerShell === true && run('powershell.parse', 'windows-legacy'));
   output('suite-sha', suiteSHA);
+  // The runner a Windows build asks for: the world's machine for a world root (world.mjs, PIPT-123).
+  output('windows-runner', windowsRunner(fs.existsSync('Cargo.toml') ? fs.readFileSync('Cargo.toml', 'utf8') : null));
   output('windows-powershell', cfg.powershell?.windowsPowerShell === true);
   output('source-release', cfg.docs?.release === true);
   output('joined-image', cfg.release?.image || '');

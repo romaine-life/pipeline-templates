@@ -17,6 +17,14 @@ export const cargoTopic = 'anvil-cargo';
 const owners = ['romaine-life', 'nelsong6', 'ordos'];
 export const server = (env = process.env) => (env.GITHUB_SERVER_URL || 'https://forgejo.romaine.life').replace(/\/$/, '');
 
+// The runner label of the machine that builds the world on Windows (PIPT-123, nelsong6/forgejo-runner
+// NFR-5: upstairspc's runner). Kept build folders are per machine, so the root's Windows test,
+// check-build and release and a world batch's Windows jobs all run there, where its copies stay warm:
+// batch 209 landed on the other runner, whose ordos copy was a day old, and compiled cold.
+export const worldRunner = 'world-build';
+// The runner a repository's Windows builds ask for: the world's for a world root, else any.
+export const windowsRunner = manifest => declaresWorld(manifest) ? worldRunner : 'windows-latest';
+
 // Whether a root Cargo.toml declares a world.
 export function declaresWorld(text) {
   if (!text) return false;

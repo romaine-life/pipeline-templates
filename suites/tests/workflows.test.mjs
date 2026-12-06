@@ -32,7 +32,8 @@ test('platform checks are fixed jobs with independent conditions and complete co
     assert.equal(workflow.jobs['check-test'],undefined);
     for(const [platform,runner] of [['linux','ubuntu-latest'],['windows','windows-latest']]) {
       const name=`check-test-${platform}`,job=workflow.jobs[name];
-      assert.equal(job['runs-on'],runner);assert.equal(job.strategy,undefined);assert.equal(job.env,undefined);
+      // The rust suite's Windows tests ask for the world's runner when the repository is a world root (PIPT-123).
+      assert.equal(job['runs-on'],suite==='rust'&&platform==='windows'?"${{ github.event.plan.outputs.windows-runner || needs.scope.outputs.windows-runner || 'windows-latest' }}":runner);assert.equal(job.strategy,undefined);assert.equal(job.env,undefined);
       assert.equal(job.if,`github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.test-${platform} == 'true' || needs.scope.outputs.test-${platform} == 'true')`);
       assert.equal(workflow.jobs.scope.outputs[`test-${platform}`],`\${{ steps.scope.outputs.test-${platform} }}`);
       assert.ok(workflow.jobs['reused-checks'].needs.includes(name));

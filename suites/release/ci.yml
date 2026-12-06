@@ -115,6 +115,7 @@ jobs:
       delivered: ${{ steps.delivered.outputs.delivered }}
       fingerprints: ${{ steps.scope.outputs.fingerprints }}
       suite-sha: ${{ steps.scope.outputs.suite-sha }}
+      windows-runner: ${{ steps.scope.outputs.windows-runner }}
       reuse: ${{ steps.scope.outputs.reuse }}
       service-test: ${{ steps.scope.outputs.service-test }}
       parse-legacy: ${{ steps.scope.outputs.parse-legacy }}
@@ -328,7 +329,8 @@ jobs:
     - reserve
     if: github.event_name != 'pull_request' && !inputs.release-tag && needs.reserve.outputs.published == 'false' && needs.scope.outputs.has-local
       == 'true' && needs.reserve.outputs.prior-run == '' && needs.scope.outputs.assets-from == ''
-    runs-on: ${{ matrix.runner }}
+    # The world root's Windows builds run where their kept build folders stay warm (world.mjs windowsRunner, PIPT-123).
+    runs-on: ${{ matrix.runner == 'windows-latest' && needs.scope.outputs.windows-runner || matrix.runner }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.scope.outputs.matrix) }}
@@ -625,7 +627,8 @@ jobs:
     name: check-build (${{ matrix.toolchain }}, ${{ matrix.target || matrix.runner }})
     needs: scope
     if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.build == 'true' || needs.scope.outputs.build == 'true') && (github.event.plan.outputs.has-local == 'true' || needs.scope.outputs.has-local == 'true')
-    runs-on: ${{ matrix.runner }}
+    # The world root's Windows builds run where their kept build folders stay warm (world.mjs windowsRunner, PIPT-123).
+    runs-on: ${{ matrix.runner == 'windows-latest' && (github.event.plan.outputs.windows-runner || needs.scope.outputs.windows-runner) || matrix.runner }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(github.event.plan.outputs.matrix || needs.scope.outputs.matrix) }}

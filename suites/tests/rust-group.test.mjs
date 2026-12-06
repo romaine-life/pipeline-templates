@@ -248,7 +248,8 @@ test('the group workflow plans once, then runs each language on each platform wh
     assert.deepEqual(go.steps.map(step => step.run || step.uses), before.steps.map(step => step.run || step.uses));
     assert.equal(go.if, `needs.plan.outputs.go-${platform} == 'true'`);
     const rust = workflow.jobs[`rust-${platform}`], own = rustCi.jobs[`check-test-${platform}`];
-    assert.equal(rust['runs-on'], own['runs-on']);
+    // A world batch's Windows job runs on the world's runner, any other group test's where its own tests would (PIPT-123).
+    assert.equal(rust['runs-on'], platform === 'windows' ? "${{ needs.plan.outputs.world != '' && 'world-build' || 'windows-latest' }}" : own['runs-on']);
     assert.deepEqual(rust.defaults, own.defaults);
     assert.equal(rust.needs, 'plan');
     assert.equal(rust.if, `needs.plan.outputs.rust-${platform} == 'true'`);

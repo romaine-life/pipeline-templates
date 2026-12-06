@@ -187,7 +187,7 @@ test("the group workflow's release job builds each planned part and keeps it und
   assert.equal(workflow.jobs.plan.outputs['release-tag'], '${{ steps.plan.outputs.release-tag }}');
   const job = workflow.jobs.release;
   assert.equal(job.if, "needs.plan.outputs.release != ''");
-  assert.equal(job['runs-on'], '${{ matrix.runner }}');
+  assert.equal(job['runs-on'], "${{ matrix.runner == 'windows-latest' && 'world-build' || matrix.runner }}");
   assert.equal(job.name, 'release (${{ matrix.toolchain }}, ${{ matrix.target || matrix.runner }})');
   const build = job.steps.find(step => step.run === 'node _ci/suites/release/world-release.mjs build');
   assert.equal(build.env.VERSION, '${{ needs.plan.outputs.release-tag }}');
@@ -201,4 +201,13 @@ test("the group workflow's release job builds each planned part and keeps it und
   const release = YAML.parse(fs.readFileSync(path.join(suites, 'release', 'ci.yml'), 'utf8')).jobs.build;
   const actions = steps => steps.map(step => step.uses).filter(uses => uses?.startsWith('./_ci/actions/') && !['./_ci/actions/setup-node', './_ci/actions/setup-python'].includes(uses));
   assert.deepEqual(actions(job.steps), actions(release.steps));
+});
+
+// PIPT-123: a world root's Windows builds ask for the world's runner; any other repository's for any.
+test("a world root's Windows builds ask for the runner that keeps its warm folders", async () => {
+  const {windowsRunner, worldRunner} = await import('../world.mjs');
+  assert.equal(worldRunner, 'world-build');
+  assert.equal(windowsRunner('[package]\nname = "ordos"\n[package.metadata.anvil]\nworld = true\n'), 'world-build');
+  assert.equal(windowsRunner('[package]\nname = "kb"\n'), 'windows-latest');
+  assert.equal(windowsRunner(null), 'windows-latest');
 });

@@ -48,6 +48,7 @@ jobs:
     outputs:
       fingerprints: ${{ steps.scope.outputs.fingerprints }}
       suite-sha: ${{ steps.scope.outputs.suite-sha }}
+      windows-runner: ${{ steps.scope.outputs.windows-runner }}
       reuse: ${{ steps.scope.outputs.reuse }}
       service-test: ${{ steps.scope.outputs.service-test }}
       parse-legacy: ${{ steps.scope.outputs.parse-legacy }}
@@ -137,7 +138,8 @@ jobs:
       cargo-build: ${{ steps.cargo.outputs.cargo-build }}
   check-test-windows:
     enable-openid-connect: true
-    runs-on: windows-latest
+    # The world root's Windows builds run where their kept build folders stay warm (world.mjs windowsRunner, PIPT-123).
+    runs-on: ${{ github.event.plan.outputs.windows-runner || needs.scope.outputs.windows-runner || 'windows-latest' }}
     steps:
     - uses: actions/checkout@v4
       with:

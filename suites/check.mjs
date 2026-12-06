@@ -73,7 +73,10 @@ export function plan(suite, outputs, cfg, platform = process.platform, started) 
   for (const [id, job] of Object.entries(workflow.jobs)) {
     if (!id.startsWith('check-') || !started[id]) continue;
     const terms = condition(job.if);
-    const on = job['runs-on'] === 'windows-latest' ? 'win32' : 'linux';
+    // A Windows job asks for windows-latest, or for the world's runner with windows-latest the fallback
+    // (rust/ci.yml check-test-windows, PIPT-123); a matrix job's runner is its matrix's.
+    const runsOn = String(job['runs-on']);
+    const on = runsOn === 'windows-latest' || runsOn.endsWith("|| 'windows-latest' }}") ? 'win32' : 'linux';
     const services = job.steps.some(s => /suites\/services\.mjs start/.test(s.run || ''));
     if (ciOnly[`${suite}/${id}`]) { jobs.push({name: `${suite}/${id}`, skip: ciOnly[`${suite}/${id}`]}); continue; }
     for (const values of matrixJobs(job, outputs)) {
