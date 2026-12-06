@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {capture, hash, kept} from '../lib.mjs';
+import {cacheRoot, capture, hash, kept} from '../lib.mjs';
+import {currentRepository} from '../config.mjs';
 
 export function targetDirectory(root, toolchain, job) {
   if (![toolchain, job].every(v => /^[\w.+-]+$/.test(v))) throw new Error('invalid Cargo cache key');
@@ -41,24 +42,75 @@ const alive = pid => {
 // Where jobs run as processes on the host (the Windows runner), a copy is claimed by creating
 // `<copy>.claim` holding this process's id, removed when the process ends. A claim whose process
 // is gone is renamed away first, so of two runs taking it over only one creates the new claim.
+function claim(file) {
+  for (;;) {
+    try { fs.writeFileSync(file, String(process.pid), {flag: 'wx'}); return true; }
+    catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      let owner;
+      try { owner = Number(fs.readFileSync(file, 'utf8')); } catch (read) { if (read.code === 'ENOENT') continue; throw read; }
+      if (alive(owner)) return false;
+      try { fs.renameSync(file, `${file}.${process.pid}.gone`); fs.rmSync(`${file}.${process.pid}.gone`); }
+      catch (taken) { if (taken.code !== 'ENOENT') throw taken; }
+    }
+  }
+}
+const release = file => { try { if (fs.readFileSync(file, 'utf8') === String(process.pid)) fs.rmSync(file); } catch { /* already gone */ } };
 export function claimCopy(dir, key) {
   fs.mkdirSync(dir, {recursive: true});
   for (let n = 1; ; n++) {
     const copy = copyName(key, n), file = path.join(dir, `${copy}.claim`);
-    try { fs.writeFileSync(file, String(process.pid), {flag: 'wx'}); }
-    catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      let owner;
-      try { owner = Number(fs.readFileSync(file, 'utf8')); } catch (read) { if (read.code === 'ENOENT') { n--; continue; } throw read; }
-      if (alive(owner)) continue;
-      try { fs.renameSync(file, `${file}.${process.pid}.gone`); fs.rmSync(`${file}.${process.pid}.gone`); }
-      catch (taken) { if (taken.code !== 'ENOENT') throw taken; }
-      n--; continue;
-    }
-    process.on('exit', () => {
-      try { if (fs.readFileSync(file, 'utf8') === String(process.pid)) fs.rmSync(file); } catch { /* already gone */ }
-    });
+    if (!claim(file)) continue;
+    process.on('exit', () => release(file));
     return copy;
+  }
+}
+// The build folders are bounded across every repository: a copy not used for two weeks is
+// removed, and while the drive has less than a tenth of its space free, the least recently used
+// copies go first until it has. A copy a run holds is left. Before this, nothing removed a
+// repository's folders, and local checks named one per worktree, which filled nelsonpc's D: with
+// 479 GB in 291 folders on 2026-12-05 (ORD-46).
+const unusedFor = 14 * 24 * 3600 * 1000, freeShare = 0.1;
+const lastUse = dir => { try { return fs.statSync(`${dir}.used`).mtimeMs; } catch { return fs.statSync(dir).mtimeMs; } };
+const subfolders = dir => fs.readdirSync(dir, {withFileTypes: true}).filter(e => e.isDirectory()).map(e => e.name);
+export const driveSpace = dir => { const s = fs.statfsSync(dir); return {free: s.bavail * s.bsize, size: s.blocks * s.bsize}; };
+function removeCopy({repo, dir, copy}) {
+  if (process.platform === 'linux') {
+    // The lock file goes too, while still held, so its emptied folders can go; a run arriving
+    // later makes a new one.
+    const result = spawnSync('flock', ['-n', '-x', `${dir}.lock`, process.execPath, '-e',
+      'const fs = require("node:fs"); fs.rmSync(process.argv[1], {recursive:true,force:true}); fs.rmSync(`${process.argv[1]}.lock`, {force:true})', dir], {stdio: 'inherit'});
+    if (result.error) throw result.error;
+    if (result.status !== 0) return false;
+  } else {
+    const file = `${dir}.claim`;
+    if (!claim(file)) return false;
+    try {
+      const removing = dir.endsWith('.removing') ? dir : `${dir}.removing`;
+      if (removing !== dir) fs.renameSync(dir, removing);
+      fs.rmSync(removing, {recursive: true});
+    } catch (error) { console.log(`Cargo cache not removed: ${dir} (${error.code})`); return false; }
+    finally { release(file); }
+  }
+  fs.rmSync(`${dir}.used`, {force: true});
+  fs.rmSync(path.join(cacheRoot(), 'cargo-home', hash(`${repo}/${copy}`).slice(0, 12)), {recursive: true, force: true});
+  for (const parent of [path.dirname(dir), path.dirname(path.dirname(dir))]) {
+    try { fs.rmdirSync(parent); } catch { break; } // only once it is empty
+  }
+  return true;
+}
+export function boundCopies(root, {now = Date.now(), space = () => driveSpace(root)} = {}) {
+  const copies = [];
+  for (const repo of subfolders(root)) for (const toolchain of subfolders(path.join(root, repo)))
+    for (const copy of subfolders(path.join(root, repo, toolchain))) {
+      const dir = path.join(root, repo, toolchain, copy);
+      copies.push({repo, copy, dir, used: copy.endsWith('.removing') ? 0 : lastUse(dir)});
+    }
+  copies.sort((a, b) => a.used - b.used);
+  for (const copy of copies) {
+    const {free, size} = space();
+    if (now - copy.used < unusedFor && free >= size * freeShare) break;
+    if (removeCopy(copy)) console.log(`Cargo cache removed: ${path.relative(root, copy.dir)}`);
   }
 }
 // Cargo's home kept for one build folder copy (a repository's job's copy), for a build that mustn't
@@ -79,8 +131,11 @@ export function cargoHomeFor(repo, copy, env = process.env) {
   } else fs.rmSync(own, {force: true});
   return home;
 }
+// A repository's folder is named for the repository, never the folder a check runs in, so every
+// worktree of a repository builds in the same warm copies CI does (ORD-46, AHT-233).
 export function cargoCache(job, toolchain = capture('rustc', ['--version']).replace(/[^\w.+-]/g, '-')) {
-  const repo = (process.env.GITHUB_REPOSITORY || path.basename(process.cwd())).replace(/[^\w.-]/g, '-');
+  const repo = currentRepository().replace(/[^\w.-]/g, '-');
+  if (process.env.CI_CARGO_LOCKED !== '1') boundCopies(kept('cargo-target'));
   const root = kept(`cargo-target/${repo}`);
   const key = process.env.GITHUB_JOB ? `${process.env.GITHUB_JOB}-${process.platform}` : job;
   if (process.platform === 'linux' && process.env.CI_CARGO_LOCKED !== '1') {
@@ -99,6 +154,7 @@ export function cargoCache(job, toolchain = capture('rustc', ['--version']).repl
   }
   const copy = process.env.CI_CARGO_COPY || (process.platform === 'linux' ? key : claimCopy(path.join(root, toolchain), key));
   const shared = targetDirectory(root, toolchain, copy);
+  fs.writeFileSync(`${shared}.used`, ''); // its time is the copy's last use
   if (process.env.CI_CARGO_HOME_BESIDE === '1') process.env.CARGO_HOME = cargoHomeFor(repo, copy);
   // In CI the binaries and their dependency lists come out into this job's own temporary folder;
   // the compiled crates stay in the kept copy (Cargo's build-dir).

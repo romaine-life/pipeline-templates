@@ -5,7 +5,72 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {cargoHomeFor, claimCopy, targetDirectory} from '../rust/cache.mjs';
+import {boundCopies, cargoHomeFor, claimCopy, targetDirectory} from '../rust/cache.mjs';
+const day = 24 * 3600 * 1000;
+const makeCopy = (root, repo, copy, usedAt) => {
+  const dir = path.join(root, repo, '1.100.0', copy);
+  fs.mkdirSync(dir, {recursive: true});
+  fs.writeFileSync(path.join(dir, 'compiled'), 'kept');
+  fs.writeFileSync(`${dir}.used`, '');
+  fs.utimesSync(`${dir}.used`, usedAt / 1000, usedAt / 1000);
+  return dir;
+};
+// Nothing bounded the build folders, and local checks made one per worktree: 479 GB filled
+// nelsonpc's D: (ORD-46).
+test('a build folder copy unused for two weeks is removed, unless a run holds it', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-bound-')), now = Date.now();
+  let holder;
+  try {
+    const old = makeCopy(root, 'a-old', 'test', now - 15 * day);
+    const recent = makeCopy(root, 'a-recent', 'test', now - day);
+    const held = makeCopy(root, 'a-held', 'test', now - 30 * day);
+    if (process.platform === 'linux') {
+      holder = spawn('flock', ['-x', `${held}.lock`, process.execPath, '-e', 'process.stdout.write("locked"); process.stdin.resume()'], {stdio: ['pipe', 'pipe', 'inherit']});
+      await new Promise((resolve, reject) => { holder.stdout.once('data', resolve); holder.once('error', reject); });
+    } else fs.writeFileSync(`${held}.claim`, String(process.pid));
+    boundCopies(root, {now, space: () => ({free: 50, size: 100})});
+    assert.equal(fs.existsSync(old), false);
+    assert.equal(fs.existsSync(path.join(root, 'a-old')), false, 'an emptied repository folder goes too');
+    assert.ok(fs.existsSync(recent));
+    assert.ok(fs.existsSync(held));
+  } finally {
+    if (holder) { const exit = new Promise(resolve => holder.once('exit', resolve)); holder.stdin.end(); await exit; }
+    fs.rmSync(root, {recursive: true, force: true});
+  }
+});
+test('with under a tenth of the drive free, the least recently used copies go until it has', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-space-')), now = Date.now();
+  try {
+    const oldest = makeCopy(root, 'r', 'test', now - 3 * day);
+    const middle = makeCopy(root, 'r', 'release', now - 2 * day);
+    const newest = makeCopy(root, 's', 'test', now - day);
+    let free = 4;
+    boundCopies(root, {now, space: () => ({free: free++ * 2, size: 100})}); // 8, then 10: one removal frees enough
+    assert.equal(fs.existsSync(oldest), false);
+    assert.ok(fs.existsSync(middle));
+    assert.ok(fs.existsSync(newest));
+  } finally { fs.rmSync(root, {recursive: true, force: true}); }
+});
+// A check in a worktree, whose folder is named for its branch, builds in the repository's folder.
+test("a check outside CI builds in its repository's folder, named from the git remote", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-repo-'));
+  try {
+    const worktree = path.join(root, 'ATT-117-stat');
+    fs.mkdirSync(worktree);
+    spawnSync('git', ['init', '-q'], {cwd: worktree});
+    spawnSync('git', ['remote', 'add', 'origin', 'https://forgejo.example/romaine-life/at-terminal.git'], {cwd: worktree});
+    const script = path.join(root, 'job.mjs');
+    fs.writeFileSync(script, `import {cargoCache} from ${JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '../rust/cache.mjs')).href)};
+cargoCache('test', '1.100.0');
+process.stdout.write(process.env.CARGO_TARGET_DIR);
+`);
+    const env = {...process.env, CI_CACHE_ROOT: path.join(root, 'cache')};
+    for (const name of ['CI_CARGO_LOCKED', 'CI_CARGO_COPY', 'GITHUB_JOB', 'GITHUB_REPOSITORY', 'CI_REPOSITORY', 'RUNNER_TEMP']) delete env[name];
+    const run = spawnSync(process.execPath, [script], {cwd: worktree, env, encoding: 'utf8'});
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, path.join(root, 'cache', 'cargo-target', 'romaine-life-at-terminal', '1.100.0', 'test'));
+  } finally { fs.rmSync(root, {recursive: true, force: true}); }
+});
 test('Cargo reuses each job folder and removes the old toolchain only', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-cache-'));
   try {
