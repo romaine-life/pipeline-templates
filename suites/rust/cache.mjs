@@ -66,14 +66,17 @@ export function claimCopy(dir, key) {
   }
 }
 // The build folders are bounded across every repository: a copy not used for two weeks is
-// removed, and while the drive has less than a tenth of its space free, the least recently used
-// copies go first until it has. A copy a run holds is left. Before this, nothing removed a
-// repository's folders, and local checks named one per worktree, which filled nelsonpc's D: with
-// 479 GB in 291 folders on 2026-12-05 (ORD-46).
-const unusedFor = 14 * 24 * 3600 * 1000, freeShare = 0.1;
+// removed, and while the drive has less than 50 GB free, the least recently used copies go first
+// until it has. A copy a run holds is left. Before this, nothing removed a repository's folders,
+// and local checks named one per worktree, which filled nelsonpc's D: with 479 GB in 291 folders
+// on 2026-12-05 (ORD-46). The floor is fixed, not a share of the drive: a tenth of upstairspc's
+// 3.25 TB D: held 325 GB empty and was 11 GB from evicting warm copies on 2026-12-06, while warm
+// caches are not evicted to save disk (kb warm-build-caches-not-size-limited; PIPT-115).
+const unusedFor = 14 * 24 * 3600 * 1000;
+export const freeFloor = 50 * 2 ** 30;
 const lastUse = dir => { try { return fs.statSync(`${dir}.used`).mtimeMs; } catch { return fs.statSync(dir).mtimeMs; } };
 const subfolders = dir => fs.readdirSync(dir, {withFileTypes: true}).filter(e => e.isDirectory()).map(e => e.name);
-export const driveSpace = dir => { const s = fs.statfsSync(dir); return {free: s.bavail * s.bsize, size: s.blocks * s.bsize}; };
+export const driveSpace = dir => { const s = fs.statfsSync(dir); return s.bavail * s.bsize; };
 function removeCopy({repo, dir, copy}) {
   if (process.platform === 'linux') {
     // The lock file goes too, while still held, so its emptied folders can go; a run arriving
@@ -108,8 +111,7 @@ export function boundCopies(root, {now = Date.now(), space = () => driveSpace(ro
     }
   copies.sort((a, b) => a.used - b.used);
   for (const copy of copies) {
-    const {free, size} = space();
-    if (now - copy.used < unusedFor && free >= size * freeShare) break;
+    if (now - copy.used < unusedFor && space() >= freeFloor) break;
     if (removeCopy(copy)) console.log(`Cargo cache removed: ${path.relative(root, copy.dir)}`);
   }
 }

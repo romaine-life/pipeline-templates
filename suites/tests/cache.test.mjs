@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {boundCopies, cargoHomeFor, claimCopy, targetDirectory} from '../rust/cache.mjs';
+import {boundCopies, cargoHomeFor, claimCopy, freeFloor, targetDirectory} from '../rust/cache.mjs';
 const day = 24 * 3600 * 1000;
 const makeCopy = (root, repo, copy, usedAt) => {
   const dir = path.join(root, repo, '1.100.0', copy);
@@ -28,7 +28,7 @@ test('a build folder copy unused for two weeks is removed, unless a run holds it
       holder = spawn('flock', ['-x', `${held}.lock`, process.execPath, '-e', 'process.stdout.write("locked"); process.stdin.resume()'], {stdio: ['pipe', 'pipe', 'inherit']});
       await new Promise((resolve, reject) => { holder.stdout.once('data', resolve); holder.once('error', reject); });
     } else fs.writeFileSync(`${held}.claim`, String(process.pid));
-    boundCopies(root, {now, space: () => ({free: 50, size: 100})});
+    boundCopies(root, {now, space: () => freeFloor});
     assert.equal(fs.existsSync(old), false);
     assert.equal(fs.existsSync(path.join(root, 'a-old')), false, 'an emptied repository folder goes too');
     assert.ok(fs.existsSync(recent));
@@ -38,14 +38,14 @@ test('a build folder copy unused for two weeks is removed, unless a run holds it
     fs.rmSync(root, {recursive: true, force: true});
   }
 });
-test('with under a tenth of the drive free, the least recently used copies go until it has', () => {
+test('with under 50 GB free, the least recently used copies go until it has, whatever the drive size', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-space-')), now = Date.now();
   try {
     const oldest = makeCopy(root, 'r', 'test', now - 3 * day);
     const middle = makeCopy(root, 'r', 'release', now - 2 * day);
     const newest = makeCopy(root, 's', 'test', now - day);
-    let free = 4;
-    boundCopies(root, {now, space: () => ({free: free++ * 2, size: 100})}); // 8, then 10: one removal frees enough
+    let free = freeFloor - 2 ** 30;
+    boundCopies(root, {now, space: () => (free += 2 ** 30) - 2 ** 30}); // 49 GB, then 50: one removal frees enough
     assert.equal(fs.existsSync(oldest), false);
     assert.ok(fs.existsSync(middle));
     assert.ok(fs.existsSync(newest));
