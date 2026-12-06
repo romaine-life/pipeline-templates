@@ -591,16 +591,17 @@ its own token, so the repository needs its line in nelsong6/artifact-keeper's
 ## An app's manifest on a pull request
 
 A pull request that changes an app's `at-app.json` (a repository with the `app` topic) runs
-`check-manifest` (`release/manifest.mjs`, PIPT-72): `at-update manifest check`, at-update's own
-read of the manifest, the decode and validation an install runs, so the suite keeps no copy of
-its rules. A manifest at-update refuses fails the pull request with at-update's error, which is
-the error each PC's install would give, and never ships. at-update is the program its release
-builds for the runner (`at-update-linux-amd64`, or the Windows one for `pull-request check` on a
-home PC), pinned by tag and SHA-256 in `tools.mjs` like the suites' other tools and read from
-Forgejo with the job's read token. The pin moves when at-update's manifest rules do: until it
-does, a manifest using a field the PCs' at-update has just learned fails here.
-pipeline-templates' own `manifest-check-linux` runs the pin on the four manifests at-update
-refused after their releases published, which must fail with its error, and their fixes.
+`check-manifest` (`release/manifest.mjs`, PIPT-72): at-update's own read of the manifest, the
+decode and validation an install runs, so the suite keeps no copy of its rules. A manifest
+at-update refuses fails the pull request with its error, which is the error each PC's install
+would give, and never ships. The read is the at-app crate, which at-update parses every
+manifest with, built as `release/manifest-check` (a few small crates, four jobs) once per source
+and kept: in CI on the runner, for `pull-request check` on the home PC. It names at-app by git
+tag, which stays, where a release's files are pruned after ten releases and left the at-update
+release the check once downloaded gone (ORD-44). The tag moves when at-update's at-app does:
+until it does, a manifest using a field the PCs' at-update has just learned fails here.
+pipeline-templates' own `manifest-check-linux` runs it on the four manifests at-update refused
+after their releases published, which must fail with its error, and their fixes.
 
 ## A landing's apps, delivered together (MQ-11)
 

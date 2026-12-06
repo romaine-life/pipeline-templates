@@ -1,11 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {kept, hash, run} from './lib.mjs';
-import {localToken} from './topics.mjs';
 import {waitingFetch} from '../actions/waiting-fetch.js';
 
 const mirror = 'https://artifacts.home.romaine.life/general';
-const forgejo = 'https://forgejo.romaine.life';
 export const tools = {
   cmake: {
     linux:['3.31.6',`${mirror}/github/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz`,'5a1133ff103c71eb5120e2cc3de922733e7d8a26a98ae716397e8676adb367bf','package/cmake-3.31.6-linux-x86_64/bin/cmake',true],
@@ -76,15 +74,7 @@ export const tools = {
   },
   // A 7z release dependency on Linux (mGBA's development build): GNU tar reads no 7z, Windows' does. 7zr is 7-Zip's standalone 7z-only program.
   sevenZip: ['23.01+dfsg-11', 'https://artifacts.home.romaine.life/debian/ubuntu/pool/universe/7/7zip/7zip_23.01+dfsg-11_amd64.deb', '0f79450d81e64326a862a8645ae1613890e486115101e51e41ca07d929388d87', 'usr/lib/7zip/7zr'],
-  osslsigncode: ['2.8-2', 'https://artifacts.home.romaine.life/debian/ubuntu/pool/universe/o/osslsigncode/osslsigncode_2.8-2_amd64.deb', '1aee7be603102633e80b4c67cd939bba2e16a62813e4a3035696727783f632b0', 'usr/bin/osslsigncode'],
-  // at-update, the home PCs' installer, whose `manifest check` reads an app's at-app.json with
-  // its own parser (release/manifest.mjs, PIPT-72): its release's program, one file, from
-  // Forgejo with a read token. It moves when at-update's manifest rules do, so a manifest using
-  // a new field passes here once the PCs' at-update reads it.
-  atUpdate: {
-    linux:['v0.1.85', `${forgejo}/romaine-life/at-update/releases/download/v0.1.85/at-update-linux-amd64`, '95769fe9fcdebe0243ddce7127cf86fcf8109e95dba040c7cfd55fd4d99fc1ad', 'at-update', {executable: true}],
-    win32:['v0.1.85', `${forgejo}/romaine-life/at-update/releases/download/v0.1.85/at-update-windows-amd64.exe`, 'ad70009eb24457e7320869eefa513d0fd9beb902fd0d0b151dd5aa6827eef703', 'at-update.exe', {executable: true}]
-  }
+  osslsigncode: ['2.8-2', 'https://artifacts.home.romaine.life/debian/ubuntu/pool/universe/o/osslsigncode/osslsigncode_2.8-2_amd64.deb', '1aee7be603102633e80b4c67cd939bba2e16a62813e4a3035696727783f632b0', 'usr/bin/osslsigncode']
 };
 // Windows' own tar (bsdtar) reads zips and tarballs; a GNU tar earlier on PATH, as in Git
 // Bash, takes a C: path for a remote host.
@@ -98,10 +88,7 @@ export async function tool(name) {
   const root = kept(`tools/${name}/${version}`);
   const executable = path.join(root, binary);
   if (fs.existsSync(executable)) return executable;
-  // A release on Forgejo is read with a token: the job's (FORGEJO_TOKEN, from actions/forgejo-token)
-  // or, on a home PC, its sign-in (topics.mjs localToken).
-  const headers = url.startsWith(`${forgejo}/`) ? {Authorization: `token ${localToken()}`} : {};
-  const response = await waitingFetch(url, {headers, redirect: 'error', timeout: 120000});
+  const response = await waitingFetch(url, {redirect: 'error', timeout: 120000});
   if (!response.ok) throw new Error(`${name} download: HTTP ${response.status}`);
   const bytes = Buffer.from(await response.arrayBuffer());
   if (hash(bytes) !== sha) throw new Error(`${name} checksum mismatch: the list has ${sha}, the download is ${hash(bytes)}`);

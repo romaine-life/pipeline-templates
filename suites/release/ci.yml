@@ -711,10 +711,10 @@ jobs:
       env:
         VERSION: ${{ github.event.plan.outputs.check-version || needs.scope.outputs.check-version }}
 
-  # The app's manifest, read by at-update's own parser as an install reads it (PIPT-72): one
-  # at-update refuses fails here with at-update's error, before a release ships it.
+  # The app's manifest, read by at-update's own rules as an install reads it (PIPT-72): one
+  # at-update refuses fails here with its error, before a release ships it. The rules are the
+  # at-app crate, built at its tag as manifest-check (release/manifest.mjs, ORD-44).
   check-manifest:
-    enable-openid-connect: true
     needs: scope
     if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.manifest == 'true' || needs.scope.outputs.manifest == 'true')
     runs-on: ubuntu-latest
@@ -732,13 +732,9 @@ jobs:
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
-    - id: forgejo-read
-      uses: ./_ci/actions/forgejo-token
-      with:
-        access: read
+    - uses: ./_ci/actions/home-cache
+    - uses: ./_ci/actions/rust-toolchain
     - run: node _ci/suites/release/manifest.mjs
-      env:
-        FORGEJO_TOKEN: ${{ steps.forgejo-read.outputs.token }}
 
   deploy-image:
     needs:

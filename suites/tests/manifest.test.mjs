@@ -3,26 +3,27 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {checkManifest} from '../release/manifest.mjs';
+import {checker, checkManifest} from '../release/manifest.mjs';
 import {relevant} from '../input-patterns.mjs';
 import {plan} from '../check.mjs';
 import {tool, tools} from '../tools.mjs';
 
 const temp = t => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'manifest-')); t.after(() => fs.rmSync(dir, {recursive: true, force: true})); return dir; };
 
-// at-update's own check reads the manifest as the repository's, and its error is the check's.
-test('the manifest check is at-update manifest check on the repository\'s at-app.json, failing with its error', async t => {
+// at-update's own rules (manifest-check, on the at-app crate) read the manifest as the
+// repository's, and their error is the check's.
+test('the manifest check is manifest-check on the repository\'s at-app.json, failing with its error', async t => {
   const file = path.join(temp(t), 'at-app.json');
   const calls = [];
   const run = answer => async args => { calls.push(args); return answer; };
   assert.deepEqual(await checkManifest({file, repository: 'o/app', run: run({status: 0})}), {ok: true, message: `${file}: none; at-update installs nothing from o/app`});
   assert.deepEqual(calls, []);
   fs.writeFileSync(file, '{"schema": 1}');
-  assert.deepEqual(await checkManifest({file, repository: 'o/app', run: run({status: 0, stdout: 'o/app: at-app.json reads as at-update v0.1.63 installs it: app\n', stderr: ''})}),
-    {ok: true, message: 'o/app: at-app.json reads as at-update v0.1.63 installs it: app'});
-  const refused = "at-update manifest check: at-app.json: invalid character 'o' in string escape code";
+  assert.deepEqual(await checkManifest({file, repository: 'o/app', run: run({status: 0, stdout: 'o/app: at-app.json reads as at-update installs it: app\n', stderr: ''})}),
+    {ok: true, message: 'o/app: at-app.json reads as at-update installs it: app'});
+  const refused = "at-app.json: invalid character 'o' in string escape code";
   assert.deepEqual(await checkManifest({file, repository: 'o/app', run: run({status: 1, stdout: '', stderr: `${refused}\n`})}), {ok: false, message: refused});
-  assert.deepEqual(calls, [['manifest', 'check', file, 'o/app'], ['manifest', 'check', file, 'o/app']]);
+  assert.deepEqual(calls, [[file, 'o/app'], [file, 'o/app']]);
 });
 
 test('the manifest check runs when the root\'s at-app.json changed, on a PC as in CI', () => {
@@ -37,33 +38,46 @@ test('the manifest check runs when the root\'s at-app.json changed, on a PC as i
   assert.deepEqual(plan('release', {manifest: 'false'}, {}), []);
 });
 
-// at-update is one program per platform from its release on Forgejo, read with a token.
-test('at-update is its pinned release\'s program, downloaded with the Forgejo token and checked', async t => {
-  for (const platform of ['linux', 'win32']) {
-    const [version, url, sha, binary, options] = tools.atUpdate[platform];
-    assert.equal(url, `https://forgejo.romaine.life/romaine-life/at-update/releases/download/${version}/at-update-${platform === 'linux' ? 'linux-amd64' : 'windows-amd64.exe'}`);
-    assert.match(sha, /^[0-9a-f]{64}$/);
-    assert.equal(binary, platform === 'linux' ? 'at-update' : 'at-update.exe');
-    assert.deepEqual(options, {executable: true});
-  }
+// manifest-check is built from its source beside manifest.mjs once, with four jobs and its
+// lock, and kept: a second ask builds nothing.
+test('manifest-check is built once from its locked source and kept', t => {
+  const saved = process.env.CI_CACHE_ROOT;
+  t.after(() => { if (saved === undefined) delete process.env.CI_CACHE_ROOT; else process.env.CI_CACHE_ROOT = saved; });
+  process.env.CI_CACHE_ROOT = temp(t);
+  const program = process.platform === 'win32' ? 'manifest-check.exe' : 'manifest-check';
+  const builds = [];
+  const build = (command, args) => {
+    builds.push([command, ...args.slice(0, 5)]);
+    const target = args[args.indexOf('--target-dir') + 1];
+    fs.mkdirSync(path.join(target, 'release'), {recursive: true});
+    fs.writeFileSync(path.join(target, 'release', program), 'built');
+  };
+  const executable = checker({build});
+  assert.equal(path.basename(executable), program);
+  assert.equal(fs.readFileSync(executable, 'utf8'), 'built');
+  assert.equal(checker({build}), executable);
+  assert.deepEqual(builds, [['cargo', 'build', '--release', '--locked', '-j', '4']]);
+});
+
+// A tool is its pinned download, checked against its SHA-256 and kept.
+test('a tool is its pinned download, checked and kept', async t => {
   const bytes = Buffer.from('#!/bin/sh\necho checked\n'), sha = (await import('node:crypto')).createHash('sha256').update(bytes).digest('hex');
-  const saved = {fetch: globalThis.fetch, root: process.env.CI_CACHE_ROOT, token: process.env.FORGEJO_TOKEN, spec: tools.probe};
+  const saved = {fetch: globalThis.fetch, root: process.env.CI_CACHE_ROOT, spec: tools.probe};
   t.after(() => {
     globalThis.fetch = saved.fetch; tools.probe = saved.spec;
-    for (const [key, value] of [['CI_CACHE_ROOT', saved.root], ['FORGEJO_TOKEN', saved.token]]) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    if (saved.root === undefined) delete process.env.CI_CACHE_ROOT; else process.env.CI_CACHE_ROOT = saved.root;
   });
   process.env.CI_CACHE_ROOT = temp(t);
-  process.env.FORGEJO_TOKEN = 'job-token';
   const asked = [];
-  globalThis.fetch = async (url, options) => { asked.push([url, options.headers, options.redirect]); return new Response(bytes); };
-  const entry = (version, name, pin) => [version, `https://forgejo.romaine.life/o/probe/releases/download/${version}/${name}`, pin, name, {executable: true}];
+  globalThis.fetch = async (url, options) => { asked.push([url, options.redirect]); return new Response(bytes); };
+  const entry = (version, name, pin) => [version, `https://artifacts.home.romaine.life/general/probe/${version}/${name}`, pin, name, {executable: true}];
   tools.probe = {linux: entry('v1', 'probe', sha), win32: entry('v1', 'probe.exe', sha)};
   const program = await tool('probe');
   assert.deepEqual(fs.readFileSync(program), bytes);
   if (process.platform !== 'win32') assert.ok(fs.statSync(program).mode & 0o100, 'executable');
   // Kept: a second ask downloads nothing.
   assert.equal(await tool('probe'), program);
-  assert.deepEqual(asked, [[tools.probe[process.platform][1], {Authorization: 'token job-token'}, 'error']]);
+  assert.deepEqual(asked, [[tools.probe[process.platform][1], 'error']]);
   tools.probe = {linux: entry('v2', 'probe', '0'.repeat(64)), win32: entry('v2', 'probe.exe', '0'.repeat(64))};
   await assert.rejects(tool('probe'), new RegExp(`probe checksum mismatch: the list has 0{64}, the download is ${sha}`));
 });

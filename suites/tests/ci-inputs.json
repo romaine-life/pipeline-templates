@@ -58,15 +58,15 @@
   ],
   "manifest-check": [
     "suites/release/manifest.mjs",
-    "suites/tools.mjs",
+    "suites/release/manifest-check/**",
     "suites/topics.mjs",
     "suites/input-patterns.mjs",
     "suites/config.mjs",
     "suites/lib.mjs",
-    "suites/forgejo-token.mjs",
     "suites/tests/manifest-live.mjs",
     "suites/tests/fixtures/manifests/**",
-    "actions/forgejo-token/**",
+    "actions/home-cache/**",
+    "actions/rust-toolchain/**",
     "actions/suite/**"
   ],
   "artifact-upload": [
