@@ -154,6 +154,7 @@ test('each member is tested where its topics say its rust suite tested it, and t
   assert.equal(parseWorld(''), null);
 });
 
+// Where the members can't be one workspace (PIPT-119), each member's own is tested, as before.
 test("each member's workspace is tested with the world's lock and every changed member patched in, its own included", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rust-world-'));
   try {
@@ -184,7 +185,7 @@ test("each member's workspace is tested with the world's lock and every changed 
     const saved = {...process.env};
     process.env.PRIVATE_GIT_TOKEN = 'token';
     let outcome;
-    try { outcome = await testWorld(group, world, 'windows', {root, clones, run}); } finally { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved); }
+    try { outcome = await testWorld(group, world, 'windows', {root, clones, run, workspaceOf: () => { throw new Error('two packages named x'); }}); } finally { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved); }
     const goosDir = path.join('_group', 'ordos', 'goos'), musicDir = path.join('_group', 'ordos', 'music-core');
     const patch = repo => path.resolve(root, '_group', `world-patch-ordos.${repo}.toml`);
     assert.deepEqual(calls, [
@@ -219,4 +220,48 @@ test("the group workflow's plan reads topics with a read token and hands the wor
     assert.ok(runs.length >= 2);
     for (const step of runs) assert.equal(step.env.WORLD, '${{ needs.plan.outputs.world }}', step.run);
   }
+});
+
+// PIPT-119: the members are one workspace above their clones, fetched and built once, then each
+// member's packages tested on that build, each with its own result.
+test('the world members are tested as one workspace, built once, each keeping its own result', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rust-world-one-'));
+  try {
+    const root = path.join(tmp, 'checkout'), clones = path.join(tmp, 'temp', 'rust-group'), dir = path.join(clones, '_group');
+    fs.mkdirSync(path.join(root, '_group'), {recursive: true});
+    const worldLock = `version = 4\n\n[[package]]\nname = "goos"\nversion = "0.1.0"\nsource = "git+https://${F}/ordos/goos#${sha(4)}"\n`;
+    fs.writeFileSync(worldLockFile(root), worldLock);
+    for (const [repo, manifest] of [['goos', '[package]\nname = "goos"\n\n[workspace]\n'], ['music-core', '[workspace]\nmembers = ["core", "cli"]\n'], ['music-core/core', '[package]\nname = "music-core"\n'], ['music-core/cli', '[package]\nname = "music-cli"\n']]) {
+      fs.mkdirSync(path.join(dir, 'ordos', repo), {recursive: true});
+      fs.writeFileSync(path.join(dir, 'ordos', repo, 'Cargo.toml'), manifest);
+    }
+    const at = (...parts) => path.join(dir, 'ordos', ...parts, 'Cargo.toml');
+    const workspaces = {goos: {root: path.join(dir, 'ordos', 'goos'), packages: [{name: 'goos', manifest: at('goos')}]},
+      'music-core': {root: path.join(dir, 'ordos', 'music-core'), packages: [{name: 'music-core', manifest: at('music-core', 'core')}, {name: 'music-cli', manifest: at('music-core', 'cli')}]}};
+    const group = {repo: 'ordos/ordos', sha: sha(1), libraries: [{repo: 'ordos/goos', sha: sha(4), module: `${F}/ordos/goos#goos`, dir: '.', kind: 'cargo'}], members: []};
+    const world = {members: [{repo: 'ordos/goos', changed: true, windows: true, tools: []}, {repo: 'ordos/music-core', changed: false, windows: true, tools: []}]};
+    const calls = [], seen = {};
+    const run = (args, {cwd}) => {
+      calls.push([path.relative(clones, cwd), args.join(' ')]);
+      if (args[0] === 'fetch') { seen.manifest = fs.readFileSync(path.join(cwd, 'Cargo.toml'), 'utf8'); seen.goos = fs.readFileSync(at('goos'), 'utf8'); seen.virtual = fs.existsSync(path.join(dir, 'ordos', 'music-core', 'Cargo.toml')); }
+      return args[0] === 'test' && args.includes('music-core') && !args.includes('--no-run') ? 101 : 0;
+    };
+    const saved = {...process.env};
+    process.env.PRIVATE_GIT_TOKEN = 'token';
+    let outcome;
+    try { outcome = await testWorld(group, world, 'windows', {root, clones, run, workspaceOf: cloned => workspaces[path.basename(cloned)]}); }
+    finally { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved); }
+    const patch = path.resolve(root, '_group', 'world-patch.toml');
+    assert.deepEqual(calls, [
+      ['_group', `fetch --config ${patch}`],
+      ['_group', `test --locked --no-run --keep-going --config ${patch} -p goos -p music-core -p music-cli`],
+      ['_group', `test --locked --config ${patch} -p goos`],
+      ['_group', `test --locked --config ${patch} -p music-core -p music-cli`],
+    ]);
+    assert.match(seen.manifest, /members = \[\n  "ordos\/goos",\n  "ordos\/music-core\/cli",\n  "ordos\/music-core\/core",\n\]/);
+    assert.doesNotMatch(seen.goos, /\[workspace\]/, "a member's clone is no workspace of its own while the members' is");
+    assert.equal(seen.virtual, false, "a virtual root's manifest is set aside");
+    assert.match(fs.readFileSync(patch, 'utf8'), /^\[patch\."https:\/\/forgejo\.romaine\.life\/ordos\/goos"\]\ngoos = \{ path = /);
+    assert.deepEqual(Object.fromEntries(Object.entries(outcome).map(([repo, {result, failed}]) => [repo, [result, ...failed]])), {'ordos/goos': ['pass'], 'ordos/music-core': ['fail', 'cargo test']});
+  } finally { fs.rmSync(tmp, {recursive: true, force: true}); }
 });

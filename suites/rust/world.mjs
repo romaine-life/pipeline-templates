@@ -4,9 +4,10 @@
 // anvil's group test of the root (ordos) with every changed member's crates as its libraries, is
 // its test. That build runs the root's own tests, and the root's workspace is the root alone, so a
 // member's own tests would run nowhere. Here the same batch also runs, for every member it
-// changes and every member whose crates depend on a changed one, that member's own workspace tests
-// (cargo test --workspace, as its rust suite ran them) with the world's Cargo.lock, on the
-// platforms its topics name, in the batch's one build folder.
+// changes and every member whose crates depend on a changed one, the tests of every package of
+// that member's workspace with the world's Cargo.lock, on the platforms its topics name, in the
+// batch's one build folder. Since PIPT-119 the members are one generated workspace, built once
+// with their features unified as the root's executable has them (world-workspace.mjs).
 //
 // The world's Cargo.lock is the root's at the batch commit, which anvil moved to every changed
 // member's batch commit: it is copied over the member's own lock, so every crate the world builds
@@ -31,6 +32,8 @@ import {checkout, defaultClones, gba, patchFile} from './patch.mjs';
 import {rustEnvironment} from './environment.mjs';
 import {testToolEnvironment} from './tools.mjs';
 import {cargoRecorded} from './units.mjs';
+import {makeWorkspace} from './world-workspace.mjs';
+import {spawnSync} from 'node:child_process';
 
 // Whether a group is a world batch: anvil's build of a root that declares a world, with the root
 // as its one member.
@@ -198,37 +201,114 @@ function cargo(args, {cwd, env}) {
   return cargoRecorded(args, {cwd, env});
 }
 
-// Each world member's own tests on platform, after the root's: its workspace, with the world's
-// lock in place of its own and the changed members patched in, in the root's build folder (the
-// job's kept copy, rust/group.mjs). Returns {repo: {result, failed, seconds}}.
-export async function testWorld(group, world, platform, {root = '.', clones = defaultClones(), run = cargo} = {}) {
+// The workspace of a repository's clone, as cargo reads it before anything changes: its root
+// folder and its packages, each {name, manifest}.
+export function cloneWorkspace(dir) {
+  const result = spawnSync('cargo', ['metadata', '--no-deps', '--format-version', '1'], {cwd: dir, encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'inherit']});
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`cargo metadata failed in ${dir}`);
+  const metadata = JSON.parse(result.stdout), members = new Set(metadata.workspace_members);
+  return {root: metadata.workspace_root, packages: metadata.packages.filter(pkg => members.has(pkg.id)).map(pkg => ({name: pkg.name, manifest: pkg.manifest_path}))};
+}
+
+// The root's own Cargo config, as committed (its build adds the group's patch to the file), so the
+// members build with the flags the root does and share its build folder's crates.
+function rootConfig(root) {
+  const result = spawnSync('git', ['-C', root, 'show', 'HEAD:.cargo/config.toml'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']});
+  return result.status === 0 ? result.stdout : null;
+}
+
+// Each world member's own tests on platform, after the root's, with the world's lock in place of
+// its own and the changed members patched in, in the root's build folder (the job's kept copy,
+// rust/group.mjs). The members are one workspace (world-workspace.mjs, PIPT-119), built once, then
+// each member's packages tested on that build; where that workspace can't be made or fetched,
+// each member's own workspace is tested as before. Returns {repo: {result, failed, seconds}}.
+export async function testWorld(group, world, platform, {root = '.', clones = defaultClones(), run = cargo, workspaceOf = cloneWorkspace, base = server()} = {}) {
   const tested = world.members.filter(member => member[platform]);
   if (!tested.length) return {};
   const lock = fs.readFileSync(worldLockFile(root), 'utf8'), started = Date.now();
   rustEnvironment(process.env.PRIVATE_GIT_TOKEN, lock);
   const shared = childEnvironment();
-  const nodes = libraries(group).filter(library => kindOf(library) === 'cargo')
-    .map(library => ({key: library.module, repo: library.repo.toLowerCase(), dir: path.join(checkout(group, library.repo, root, clones), library.dir)}));
-  const outcome = {};
+  const envOf = member => ({...shared, ...(platform === 'linux' ? testToolEnvironment(member.tools) : {})});
+  const outcome = {}, buildable = [];
   for (const member of tested) {
+    const dir = checkout(group, member.repo, root, clones);
+    if (!fs.existsSync(path.join(dir, 'Cargo.toml'))) outcome[member.repo] = {result: 'fail', failed: ['no Cargo.toml at its root, where its rust suite tests'], seconds: 0};
+    else if (gba(dir)) { console.log(`${member.repo}: a GBA crate, built for the console alone; no host tests`); outcome[member.repo] = {result: 'pass', failed: [], seconds: 0}; }
+    else buildable.push(member);
+  }
+  const together = buildable.length ? await testTogether(group, buildable, {root, clones, run, workspaceOf, base, lock, envOf}) : {};
+  Object.assign(outcome, together || await testEach(group, buildable, {root, clones, run, lock, envOf}));
+  const ordered = Object.fromEntries(tested.map(member => [member.repo, outcome[member.repo]]));
+  console.log(`== ${platform}: world members' tests (${tested.length}, ${seconds(started)} in all)`);
+  for (const [repo, {result, failed, seconds: took}] of Object.entries(ordered)) console.log(`${result.padEnd(4)}  ${repo} (${took}s)${failed.length ? `: ${failed.join(', ')}` : ''}`);
+  return ordered;
+}
+
+const changedNodes = (group, root, clones) => libraries(group).filter(library => kindOf(library) === 'cargo')
+  .map(library => ({key: library.module, repo: library.repo.toLowerCase(), dir: path.join(checkout(group, library.repo, root, clones), library.dir)}));
+
+// The members as one workspace above their clones; null when it can't be made or fetched, for the
+// caller to test each member's own instead.
+async function testTogether(group, members, {root, clones, run, workspaceOf, base, lock, envOf}) {
+  const dir = path.join(clones, workspaceDir), host = new URL(base).hostname.toLowerCase();
+  // Every repository the workspace holds: the tested members, and the changed ones it patches in
+  // (their clones sit in its folder, so cargo would read them as its members too).
+  const repos = new Map(members.map(member => [member.repo, checkout(group, member.repo, root, clones)]));
+  for (const library of libraries(group)) if (kindOf(library) === 'cargo' && library.repo !== group.repo && !repos.has(library.repo)) repos.set(library.repo, checkout(group, library.repo, root, clones));
+  let restore;
+  try {
+    const workspaces = [...repos].map(([repo, cloned]) => ({repo, ...workspaceOf(cloned)}));
+    const packagesOf = new Map(workspaces.map(workspace => [workspace.repo, workspace.packages.map(pkg => pkg.name)]));
+    const nodes = [...changedNodes(group, root, clones), ...workspaces.flatMap(workspace => workspace.packages.map(pkg =>
+      ({key: `${host}/${workspace.repo.toLowerCase()}#${pkg.name}`, repo: workspace.repo.toLowerCase(), dir: path.dirname(pkg.manifest)})))];
+    const owns = [...repos.values()].map(cloned => path.join(cloned, 'Cargo.lock')).filter(file => fs.existsSync(file)).map(file => fs.readFileSync(file, 'utf8'));
+    const {text} = patchFile([lock, ...owns], nodes, null, {self: true});
+    const patch = path.resolve(root, workspaceDir, 'world-patch.toml');
+    fs.writeFileSync(patch, text);
+    restore = makeWorkspace(dir, workspaces.map(workspace => ({repo: workspace.repo, root: workspace.root, packages: workspace.packages.map(pkg => pkg.manifest)})), {lock, config: rootConfig(root)});
+    console.log(`== world members: ${members.length} tested as one workspace of ${workspaces.reduce((n, workspace) => n + workspace.packages.length, 0)} packages in ${dir}`);
+    const all = Object.assign({}, ...members.map(envOf));
+    if (await run(['fetch', '--config', patch], {cwd: dir, env: all}) !== 0) throw new Error("cargo fetch failed in the members' workspace");
+    const spec = member => packagesOf.get(member.repo).flatMap(name => ['-p', name]);
+    // Every member's tests built at once; each member's run below finds them fresh, and builds
+    // again only what failed here, which names its own errors.
+    const built = Date.now();
+    await run(['test', '--locked', '--no-run', '--keep-going', '--config', patch, ...members.flatMap(spec)], {cwd: dir, env: all});
+    console.log(`== world members: built in ${seconds(built)}`);
+    const outcome = {};
+    for (const member of members) {
+      const began = Date.now();
+      console.log(`== ${member.repo}: its packages' tests in the members' workspace`);
+      const status = await run(['test', '--locked', '--config', patch, ...spec(member)], {cwd: dir, env: envOf(member)});
+      outcome[member.repo] = {result: status === 0 ? 'pass' : 'fail', failed: status === 0 ? [] : ['cargo test'], seconds: Math.round((Date.now() - began) / 1000)};
+      console.log(`${member.repo}: ${outcome[member.repo].result} (${seconds(began)})`);
+    }
+    return outcome;
+  } catch (error) {
+    console.log(`::warning title=World members tested one by one::${error.message}; each member's own workspace is tested instead`);
+    restore?.();
+    return null;
+  }
+}
+
+// Each member's own workspace, one after another (before PIPT-119, and where the members can't be
+// one workspace).
+async function testEach(group, members, {root, clones, run, lock, envOf}) {
+  const nodes = changedNodes(group, root, clones), outcome = {};
+  for (const member of members) {
     const dir = checkout(group, member.repo, root, clones), began = Date.now(), failed = [];
     console.log(`== ${member.repo}: its workspace's tests with the world's Cargo.lock`);
-    if (!fs.existsSync(path.join(dir, 'Cargo.toml'))) failed.push('no Cargo.toml at its root, where its rust suite tests');
-    else if (gba(dir)) console.log(`${member.repo}: a GBA crate, built for the console alone; no host tests`);
-    else {
-      const ownFile = path.join(dir, 'Cargo.lock'), own = fs.existsSync(ownFile) ? fs.readFileSync(ownFile, 'utf8') : null;
-      const {text} = patchFile([lock, own].filter(Boolean), nodes, member.repo.toLowerCase(), {self: true});
-      const patch = patchOf(member, root);
-      fs.writeFileSync(patch, text);
-      fs.writeFileSync(ownFile, lock);
-      const env = {...shared, ...(platform === 'linux' ? testToolEnvironment(member.tools) : {})};
-      if (await run(['fetch', '--config', patch], {cwd: dir, env}) !== 0) failed.push('cargo fetch');
-      else if (await run(['test', '--locked', '--workspace', '--config', patch], {cwd: dir, env}) !== 0) failed.push('cargo test');
-    }
+    const ownFile = path.join(dir, 'Cargo.lock'), own = fs.existsSync(ownFile) ? fs.readFileSync(ownFile, 'utf8') : null;
+    const {text} = patchFile([lock, own].filter(Boolean), nodes, member.repo.toLowerCase(), {self: true});
+    const patch = patchOf(member, root);
+    fs.writeFileSync(patch, text);
+    fs.writeFileSync(ownFile, lock);
+    const env = envOf(member);
+    if (await run(['fetch', '--config', patch], {cwd: dir, env}) !== 0) failed.push('cargo fetch');
+    else if (await run(['test', '--locked', '--workspace', '--config', patch], {cwd: dir, env}) !== 0) failed.push('cargo test');
     outcome[member.repo] = {result: failed.length ? 'fail' : 'pass', failed, seconds: Math.round((Date.now() - began) / 1000)};
     console.log(`${member.repo}: ${outcome[member.repo].result} (${seconds(began)})`);
   }
-  console.log(`== ${platform}: world members' tests (${tested.length}, ${seconds(started)} in all)`);
-  for (const [repo, {result, failed, seconds: took}] of Object.entries(outcome)) console.log(`${result.padEnd(4)}  ${repo} (${took}s)${failed.length ? `: ${failed.join(', ')}` : ''}`);
   return outcome;
 }

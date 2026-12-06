@@ -1,0 +1,112 @@
+// The world batch's members tested as one Cargo workspace (PIPT-119). Each member is its own
+// workspace, and testing them one after another rebuilt every crate they share in each one's
+// feature set, with the runner idle between (batch 20: 26 members, 810 s on Windows). What ships
+// is the root's one executable, built from one tree with every member's features unified, so the
+// members are tested the same way: one workspace above their clones whose members are every
+// package of every member's own workspace, with the world's Cargo.lock, the batch's crates patched
+// in, and the root's own Cargo config. It is built once, then each member's tests run on that
+// build, so each keeps its own pass or fail.
+//
+// A member's clone stops being a workspace of its own: its root manifest's [workspace] goes (a
+// virtual root's manifest is set aside), and what its packages take from it (`version.workspace =
+// true`, `serde.workspace = true`, `lints.workspace = true`) is written into each package's
+// manifest, as `cargo package` does, so no two members' workspace settings meet. The clones are
+// the job's own, so nothing else reads them after.
+import fs from 'node:fs';
+import path from 'node:path';
+import TOML from '@iarna/toml';
+
+const slash = file => file.split(path.sep).join('/');
+const dependencyTables = ['dependencies', 'dev-dependencies', 'build-dependencies'];
+// Package fields that name a file, relative to the manifest that holds them.
+const fileFields = new Set(['readme', 'license-file']);
+
+// A workspace's shared settings, from its root manifest: {package, dependencies, lints}, each {}
+// when absent. dir is the workspace root, against which their paths are read.
+export function sharedSettings(manifest, dir) {
+  const workspace = manifest.workspace || {};
+  return {dir, package: workspace.package || {}, dependencies: workspace.dependencies || {}, lints: workspace.lints || {}};
+}
+
+// One dependency that says `workspace = true`, written out from the workspace's entry: its
+// version, source and features with the package's own keys over them (features added, as Cargo
+// adds them), a path made absolute.
+function inheritDependency(name, local, shared, where) {
+  if (!(name in shared.dependencies)) throw new Error(`${where}: ${name} takes its workspace's entry, which has none`);
+  const base = typeof shared.dependencies[name] === 'string' ? {version: shared.dependencies[name]} : {...shared.dependencies[name]};
+  const {workspace, features, ...own} = local;
+  const merged = {...base, ...own};
+  const allFeatures = [...new Set([...(base.features || []), ...(features || [])])];
+  if (allFeatures.length) merged.features = allFeatures; else delete merged.features;
+  if (typeof merged.path === 'string') merged.path = slash(path.resolve(shared.dir, merged.path));
+  return merged;
+}
+
+// A package's manifest with everything it takes from its workspace written in, and no
+// [workspace] of its own or `package.workspace` pointer. pkgDir is the manifest's folder.
+export function inlineManifest(manifest, shared, pkgDir, where = pkgDir) {
+  const out = structuredClone(manifest);
+  delete out.workspace;
+  if (out.package) {
+    delete out.package.workspace;
+    for (const [key, value] of Object.entries(out.package)) {
+      if (value && typeof value === 'object' && value.workspace === true) {
+        if (!(key in shared.package)) throw new Error(`${where}: package.${key} takes its workspace's, which has none`);
+        const inherited = shared.package[key];
+        out.package[key] = fileFields.has(key) && typeof inherited === 'string' ? slash(path.relative(pkgDir, path.resolve(shared.dir, inherited))) : inherited;
+      }
+    }
+  }
+  const tables = [out, ...Object.values(out.target || {})];
+  for (const table of tables) for (const kind of dependencyTables) {
+    for (const [name, value] of Object.entries(table[kind] || {})) {
+      if (value && typeof value === 'object' && value.workspace === true) table[kind][name] = inheritDependency(value.package || name, value, shared, where);
+    }
+  }
+  if (out.lints && out.lints.workspace === true) out.lints = shared.lints;
+  return out;
+}
+
+// The generated workspace's manifest: its members as paths from its folder.
+export function workspaceManifest(dir, packageDirs) {
+  const members = [...new Set(packageDirs.map(pkg => slash(path.relative(dir, pkg))))].sort();
+  return `# A world batch's members, tested as one workspace (pipeline-templates rust/world-workspace.mjs).\n[workspace]\nresolver = "2"\nmembers = [\n${members.map(member => `  ${JSON.stringify(member)},\n`).join('')}]\n`;
+}
+
+// Makes the member clones one workspace at dir: each repository's workspace ({repo, root, packages:
+// [manifest paths]}, read from cargo metadata before anything changes) loses its own [workspace],
+// its packages' manifests take what they inherited, and dir gets the manifest, the world's lock and
+// the root's Cargo config. Returns restore(), which puts every manifest back and removes dir's files.
+export function makeWorkspace(dir, repositories, {lock, config = null}) {
+  const saved = new Map();
+  const keep = file => { if (!saved.has(file)) saved.set(file, fs.existsSync(file) ? fs.readFileSync(file) : null); };
+  const restore = () => {
+    for (const [file, text] of saved) { if (text === null) fs.rmSync(file, {force: true}); else fs.writeFileSync(file, text); }
+    for (const [file] of saved) fs.rmSync(`${file}.member-workspace`, {force: true});
+  };
+  try {
+    const packageDirs = [];
+    for (const {repo, root, packages} of repositories) {
+      const rootFile = path.join(root, 'Cargo.toml'), rootManifest = TOML.parse(fs.readFileSync(rootFile, 'utf8'));
+      const shared = sharedSettings(rootManifest, root);
+      for (const file of packages) {
+        const manifest = path.resolve(file) === path.resolve(rootFile) ? rootManifest : TOML.parse(fs.readFileSync(file, 'utf8'));
+        keep(file);
+        fs.writeFileSync(file, TOML.stringify(inlineManifest(manifest, shared, path.dirname(file), `${repo} ${slash(path.relative(root, file))}`)));
+        packageDirs.push(path.dirname(file));
+      }
+      // A virtual root (no package of its own) is set aside: a manifest with neither is an error.
+      if (!rootManifest.package && rootManifest.workspace) {
+        keep(rootFile);
+        fs.renameSync(rootFile, `${rootFile}.member-workspace`);
+      }
+    }
+    for (const [file, text] of [['Cargo.toml', workspaceManifest(dir, packageDirs)], ['Cargo.lock', lock], ...(config ? [[path.join('.cargo', 'config.toml'), config]] : [])]) {
+      const full = path.join(dir, file);
+      keep(full);
+      fs.mkdirSync(path.dirname(full), {recursive: true});
+      fs.writeFileSync(full, text);
+    }
+    return restore;
+  } catch (error) { restore(); throw error; }
+}
