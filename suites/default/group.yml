@@ -283,7 +283,10 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.images) }}
+      # Forgejo expands the matrix before it reads `if`, and fromJSON('') fails the whole run
+      # ("incomplete matrix"; world batch 21, ordos run 172, had no member with an image): with
+      # none, one placeholder entry, which `if` keeps from running.
+      matrix: ${{ fromJSON(needs.plan.outputs.images || '{"include":[{"repo":"","artifact":""}]}') }}
     steps:
     - uses: actions/checkout@v4
       with:

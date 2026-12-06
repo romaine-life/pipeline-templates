@@ -58,7 +58,7 @@ test("the group workflow's image job builds each planned image and keeps it unde
   const job = workflow.jobs.image;
   // Off until a batch's image can fetch the batch's commits (ORD-48): see the job's comment.
   assert.equal(job.if, "false && needs.plan.outputs.images != ''");
-  assert.equal(job.strategy.matrix, '${{ fromJSON(needs.plan.outputs.images) }}');
+  assert.equal(job.strategy.matrix, `\${{ fromJSON(needs.plan.outputs.images || '{"include":[{"repo":"","artifact":""}]}') }}`);
   const runs = job.steps.map(step => step.run).filter(Boolean);
   assert.ok(runs.indexOf('node _ci/suites/cluster-service/world-image.mjs prepare') < runs.indexOf('node _ci/suites/cluster-service/world-image.mjs build'));
   const upload = job.steps.find(step => step.uses === 'forgejo/upload-artifact@v4');
