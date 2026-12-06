@@ -272,9 +272,10 @@ async function testTogether(group, members, {root, clones, run, workspaceOf, bas
     if (await run(['fetch', '--config', patch], {cwd: dir, env: all}) !== 0) throw new Error("cargo fetch failed in the members' workspace");
     const spec = member => packagesOf.get(member.repo).flatMap(name => ['-p', name]);
     // Every member's tests built at once; each member's run below finds them fresh, and builds
-    // again only what failed here, which names its own errors.
+    // again only what failed here, which names its own errors. --no-fail-fast keeps building the
+    // other members past a failed crate (cargo test has no --keep-going: batch 29 refused it).
     const built = Date.now();
-    await run(['test', '--locked', '--no-run', '--keep-going', '--config', patch, ...members.flatMap(spec)], {cwd: dir, env: all});
+    await run(['test', '--locked', '--no-run', '--no-fail-fast', '--config', patch, ...members.flatMap(spec)], {cwd: dir, env: all});
     console.log(`== world members: built in ${seconds(built)}`);
     const outcome = {};
     for (const member of members) {

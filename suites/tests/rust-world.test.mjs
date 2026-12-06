@@ -254,7 +254,7 @@ test('the world members are tested as one workspace, built once, each keeping it
     const patch = path.resolve(root, '_group', 'world-patch.toml');
     assert.deepEqual(calls, [
       ['_group', `fetch --config ${patch}`],
-      ['_group', `test --locked --no-run --keep-going --config ${patch} -p goos -p music-core -p music-cli`],
+      ['_group', `test --locked --no-run --no-fail-fast --config ${patch} -p goos -p music-core -p music-cli`],
       ['_group', `test --locked --config ${patch} -p goos`],
       ['_group', `test --locked --config ${patch} -p music-core -p music-cli`],
     ]);
