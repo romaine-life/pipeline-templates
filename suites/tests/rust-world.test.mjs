@@ -184,7 +184,7 @@ test("each member's workspace is tested with the world's lock and every changed 
     const saved = {...process.env};
     process.env.PRIVATE_GIT_TOKEN = 'token';
     let outcome;
-    try { outcome = testWorld(group, world, 'windows', {root, clones, run}); } finally { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved); }
+    try { outcome = await testWorld(group, world, 'windows', {root, clones, run}); } finally { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved); }
     const goosDir = path.join('_group', 'ordos', 'goos'), musicDir = path.join('_group', 'ordos', 'music-core');
     const patch = repo => path.resolve(root, '_group', `world-patch-ordos.${repo}.toml`);
     assert.deepEqual(calls, [

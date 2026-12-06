@@ -378,6 +378,7 @@ jobs:
       with:
         access: read
     - run: node _ci/suites/release/build.mjs
+      id: cargo
       env:
         VERSION: ${{ needs.reserve.outputs.tag }}
         RELEASE_TOOLCHAIN: ${{ matrix.toolchain }}
@@ -397,6 +398,9 @@ jobs:
       if: failure()
       env:
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    # What its Rust build compiled, and warm or cold (rust/cache.mjs reportBuild, PIPT-117).
+    outputs:
+      cargo-build: ${{ steps.cargo.outputs.cargo-build }}
   finalize:
     needs:
     - scope
@@ -671,6 +675,7 @@ jobs:
       with:
         access: read
     - run: node _ci/suites/release/build.mjs
+      id: cargo
       env:
         VERSION: ${{ github.event.plan.outputs.check-version || needs.scope.outputs.check-version }}
         RELEASE_TOOLCHAIN: ${{ matrix.toolchain }}
@@ -687,6 +692,9 @@ jobs:
         name: check-release-${{ matrix.id }}
         path: dist/*
         if-no-files-found: error
+    # What its Rust build compiled, and warm or cold (rust/cache.mjs reportBuild, PIPT-117).
+    outputs:
+      cargo-build: ${{ steps.cargo.outputs.cargo-build }}
   check-package:
     enable-openid-connect: true
     needs:

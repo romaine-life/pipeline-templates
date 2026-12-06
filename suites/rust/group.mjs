@@ -24,6 +24,7 @@ import {testJobs} from '../inputs.mjs';
 import {rustBuildsGo, rustMakes} from '../layout.mjs';
 import {output} from '../lib.mjs';
 import {cargoCache} from './cache.mjs';
+import {cargoRecorded} from './units.mjs';
 import {startServices} from '../services.mjs';
 import {cloneRepositories, fetchAccess, fetches, kindOf, libraries, parseGroup, platforms, renderWork, resultLine, workspaceDir} from '../go/group.mjs';
 import {parseGoMod} from '../go/modules.mjs';
@@ -210,6 +211,12 @@ function cargoRun(args, {cwd, env, capture = false}) {
   return result;
 }
 
+// A build, its units recorded for the kept copy's report (units.mjs); resolves with cargo's status.
+function cargoBuild(args, {cwd, env}) {
+  console.log(`$ cargo ${args.join(' ')}`);
+  return cargoRecorded(args, {cwd, env});
+}
+
 // Every go.mod a go.work uses, by its use lines, as one text: what decides how Go fetches.
 function goModsOf(work) {
   const dirs = [...fs.readFileSync(work, 'utf8').matchAll(/^\t(.+)$/gm)].map(match => match[1]);
@@ -262,8 +269,8 @@ export async function test(group, plan, platform, {root = '.', clones = defaultC
     if (!packages.length) continue;
     add(selected, workspace.repo, packages.map(pkg => pkg.name));
     const specs = packages.flatMap(pkg => ['-p', pkg.id]), names = packages.map(pkg => pkg.name);
-    if (cargoRun(['clippy', '-j', String(jobs), '--locked', ...patch, ...specs, '--all-targets', '--', '-D', 'warnings'], {cwd, env}).status !== 0) add(failed, workspace.repo, names.map(name => `${name} (clippy)`));
-    if (cargoRun(['test', '-j', String(jobs), '--locked', ...patch, ...specs], {cwd, env}).status !== 0) add(failed, workspace.repo, names.map(name => `${name} (test)`));
+    if (await cargoBuild(['clippy', '-j', String(jobs), '--locked', ...patch, ...specs, '--all-targets', '--', '-D', 'warnings'], {cwd, env}) !== 0) add(failed, workspace.repo, names.map(name => `${name} (clippy)`));
+    if (await cargoBuild(['test', '-j', String(jobs), '--locked', ...patch, ...specs], {cwd, env}) !== 0) add(failed, workspace.repo, names.map(name => `${name} (test)`));
   }
   const outcome = results(plan, platform, selected, failed);
   console.log(`== ${platform} results`);
@@ -301,9 +308,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     // compiled 2,430 crates in 26 minutes on Windows, 2,348 of them third-party or ours at pinned
     // commits. A run overlapping another (a batch and a pull request) takes the next copy. On Linux
     // this runs the command again under flock and exits with it, so it comes first.
-    cargoCache(`test-${platform}`, undefined, `check-test-${platform}-${process.platform}`);
+    cargoCache(`group-${platform}`, undefined, `check-test-${platform}-${process.platform}`);
     const members = await test(group, plan, platform);
-    const tested = world ? testWorld(group, world, platform) : {};
+    const tested = world ? await testWorld(group, world, platform) : {};
     if ([...Object.values(members), ...Object.values(tested)].some(member => member.result === 'fail')) process.exitCode = 1;
   } else throw new Error('group.mjs prepare <platform> | services | test <platform>');
 }

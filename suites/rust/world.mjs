@@ -21,7 +21,6 @@
 // one's topics from Forgejo, which say where its rust suite tests it.
 import fs from 'node:fs';
 import path from 'node:path';
-import {spawnSync} from 'node:child_process';
 import TOML from '@iarna/toml';
 import {config} from '../config.mjs';
 import {testJobs} from '../inputs.mjs';
@@ -31,6 +30,7 @@ import {cloneRepositories, libraries, kindOf, workspaceDir} from '../go/group.mj
 import {checkout, defaultClones, gba, patchFile} from './patch.mjs';
 import {rustEnvironment} from './environment.mjs';
 import {testToolEnvironment} from './tools.mjs';
+import {cargoRecorded} from './units.mjs';
 
 // Whether a group is a world batch: anvil's build of a root that declares a world, with the root
 // as its one member.
@@ -195,15 +195,13 @@ export async function prepareWorld(group, world, platform, {root = '.', clones =
 const seconds = started => `${Math.round((Date.now() - started) / 1000)}s`;
 function cargo(args, {cwd, env}) {
   console.log(`$ cargo ${args.join(' ')}`);
-  const result = spawnSync('cargo', args, {cwd, env, stdio: 'inherit'});
-  if (result.error) throw result.error;
-  return result.status;
+  return cargoRecorded(args, {cwd, env});
 }
 
 // Each world member's own tests on platform, after the root's: its workspace, with the world's
 // lock in place of its own and the changed members patched in, in the root's build folder (the
 // job's kept copy, rust/group.mjs). Returns {repo: {result, failed, seconds}}.
-export function testWorld(group, world, platform, {root = '.', clones = defaultClones(), jobs = 4, run = cargo} = {}) {
+export async function testWorld(group, world, platform, {root = '.', clones = defaultClones(), jobs = 4, run = cargo} = {}) {
   const tested = world.members.filter(member => member[platform]);
   if (!tested.length) return {};
   const lock = fs.readFileSync(worldLockFile(root), 'utf8'), started = Date.now();
@@ -224,8 +222,8 @@ export function testWorld(group, world, platform, {root = '.', clones = defaultC
       fs.writeFileSync(patch, text);
       fs.writeFileSync(ownFile, lock);
       const env = {...shared, ...(platform === 'linux' ? testToolEnvironment(member.tools) : {})};
-      if (run(['fetch', '--config', patch], {cwd: dir, env}) !== 0) failed.push('cargo fetch');
-      else if (run(['test', '-j', String(jobs), '--locked', '--workspace', '--config', patch], {cwd: dir, env}) !== 0) failed.push('cargo test');
+      if (await run(['fetch', '--config', patch], {cwd: dir, env}) !== 0) failed.push('cargo fetch');
+      else if (await run(['test', '-j', String(jobs), '--locked', '--workspace', '--config', patch], {cwd: dir, env}) !== 0) failed.push('cargo test');
     }
     outcome[member.repo] = {result: failed.length ? 'fail' : 'pass', failed, seconds: Math.round((Date.now() - began) / 1000)};
     console.log(`${member.repo}: ${outcome[member.repo].result} (${seconds(began)})`);

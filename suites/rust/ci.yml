@@ -128,11 +128,15 @@ jobs:
       with:
         access: read
     - run: node _ci/suites/rust/test.mjs
+      id: cargo
       env:
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
         COMPANIONS: ${{ github.event.plan.outputs.companions || needs.scope.outputs.companions }}
     needs: scope
     if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.test-linux == 'true' || needs.scope.outputs.test-linux == 'true')
+    # What its Rust build compiled, and warm or cold (rust/cache.mjs reportBuild, PIPT-117).
+    outputs:
+      cargo-build: ${{ steps.cargo.outputs.cargo-build }}
   check-test-windows:
     enable-openid-connect: true
     runs-on: windows-latest
@@ -163,6 +167,7 @@ jobs:
       with:
         access: read
     - run: node _ci/suites/rust/test.mjs
+      id: cargo
       env:
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
         COMPANIONS: ${{ github.event.plan.outputs.companions || needs.scope.outputs.companions }}
@@ -171,6 +176,9 @@ jobs:
     defaults:
       run:
         shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
+    # What its Rust build compiled, and warm or cold (rust/cache.mjs reportBuild, PIPT-117).
+    outputs:
+      cargo-build: ${{ steps.cargo.outputs.cargo-build }}
   check-services:
     enable-openid-connect: true
     runs-on: ubuntu-latest
@@ -203,6 +211,7 @@ jobs:
       with:
         access: read
     - run: node _ci/suites/rust/test.mjs
+      id: cargo
       env:
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
         COMPANIONS: ${{ github.event.plan.outputs.companions || needs.scope.outputs.companions }}
@@ -211,6 +220,9 @@ jobs:
       run: node _ci/suites/services.mjs stop
     needs: scope
     if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.service-test == 'true' || needs.scope.outputs.service-test == 'true') && (github.event.plan.outputs.has-services == 'true' || needs.scope.outputs.has-services == 'true')
+    # What its Rust build compiled, and warm or cold (rust/cache.mjs reportBuild, PIPT-117).
+    outputs:
+      cargo-build: ${{ steps.cargo.outputs.cargo-build }}
   check-typos:
     runs-on: ubuntu-latest
     steps:

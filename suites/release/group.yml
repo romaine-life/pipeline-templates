@@ -113,10 +113,14 @@ jobs:
       with:
         access: read
     - run: node _ci/suites/release/group.mjs build linux
+      id: cargo
       env:
         PLAN: ${{ inputs.plan }}
         BUILDS: ${{ needs.plan.outputs.linux-builds }}
         TOKEN: ${{ steps.forgejo-build.outputs.token }}
+    # What its Rust build compiled, and warm or cold (rust/cache.mjs reportBuild, PIPT-117).
+    outputs:
+      cargo-build: ${{ steps.cargo.outputs.cargo-build }}
   # The same for the Windows parts (the Go DLLs, a Rust or .NET part on Windows).
   build-windows:
     needs: plan
@@ -169,7 +173,11 @@ jobs:
       with:
         access: read
     - run: node _ci/suites/release/group.mjs build windows
+      id: cargo
       env:
         PLAN: ${{ inputs.plan }}
         BUILDS: ${{ needs.plan.outputs.windows-builds }}
         TOKEN: ${{ steps.forgejo-build.outputs.token }}
+    # What its Rust build compiled, and warm or cold (rust/cache.mjs reportBuild, PIPT-117).
+    outputs:
+      cargo-build: ${{ steps.cargo.outputs.cargo-build }}

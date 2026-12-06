@@ -73,10 +73,13 @@ child.spawnSync = (command, args, options) => {
   if (command === 'kustomize' || command === 'helm') stdout = `kind: Pod\nspec:\n  containers:\n    - image: forgejo.romaine.life/test/probe@sha256:${'b'.repeat(64)}\n`;
   return {status:0,stdout};
 };
-// cargo's build runs through spawn, its stderr read as it comes (rust/progress.mjs): the same
+// cargo's build runs through spawn, its stdout and stderr read as they come (rust/progress.mjs,
+// rust/units.mjs): the same
 // stub, answered as a process that has ended.
 child.spawn = (command, args, options) => {
   const result = child.spawnSync(command, args, options), process = new EventEmitter();
+  process.stdout = new PassThrough();
+  process.stdout.end();
   process.stderr = new PassThrough();
   process.stderr.end();
   setImmediate(() => process.emit('close', result.status));

@@ -11,6 +11,7 @@
 import {spawn} from 'node:child_process';
 import {childEnvironment} from '../lib.mjs';
 import {elapsed} from '../progress.mjs';
+import {builds, recordingFilter, withMessages} from './units.mjs';
 
 const bar = /^\s*Building \[[^\]]*\]\s+(\d+)\/(\d+)(?::\s*(.*?))?\s*$/;
 // Colour and erase-line sequences, should cargo send any.
@@ -53,11 +54,15 @@ export function cargoProgress({out, now = Date.now} = {}) {
 }
 
 // Runs cargo (or cargo-zigbuild) as lib.mjs run() does, with its progress read as above: a
-// status line every `every` ms and at each tenth of the units, and one at the end.
+// status line every `every` ms and at each tenth of the units, and one at the end. A build in a
+// kept copy records the units it uses from cargo's messages (units.mjs, PIPT-116).
 export function runCargo(args, {command = 'cargo', every = 60_000, env = {}, log = line => process.stderr.write(`${line}\n`)} = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {stdio: ['inherit', 'inherit', 'pipe'], env: childEnvironment({...env,
-      CARGO_TERM_PROGRESS_WHEN: 'always', CARGO_TERM_PROGRESS_WIDTH: '1000'})});
+    const childEnv = childEnvironment({...env, CARGO_TERM_PROGRESS_WHEN: 'always', CARGO_TERM_PROGRESS_WIDTH: '1000'});
+    const tracked = builds(args, childEnv);
+    const child = spawn(command, tracked ? withMessages(args) : args, {stdio: ['inherit', tracked ? 'pipe' : 'inherit', 'pipe'], env: childEnv});
+    const messages = tracked ? recordingFilter(childEnv) : null;
+    if (messages) { child.stdout.setEncoding('utf8'); child.stdout.on('data', chunk => messages.write(chunk)); }
     const progress = cargoProgress({out: text => process.stderr.write(text)});
     let tenth = 0, last = Date.now();
     const say = () => { log(progress.status()); last = Date.now(); };
@@ -71,6 +76,7 @@ export function runCargo(args, {command = 'cargo', every = 60_000, env = {}, log
     child.on('error', error => { clearInterval(timer); reject(error); });
     child.on('close', status => {
       clearInterval(timer);
+      messages?.end();
       progress.end();
       say();
       if (status !== 0) reject(new Error(`${command} exited ${status}`));

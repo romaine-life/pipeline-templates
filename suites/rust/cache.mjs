@@ -4,6 +4,31 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {cacheRoot, capture, hash, kept} from '../lib.mjs';
 import {currentRepository} from '../config.mjs';
+import {summarize} from './units.mjs';
+
+// Each run in a kept copy reports what its builds compiled (PIPT-117): cold builds went unseen,
+// found only when Nelson read run times by hand, at least five times from 2026-12-05 on (batch 20's
+// Windows group test compiled 2,430 crates in 26 minutes, ordos run 169). A build is cold when it
+// compiled more than half its dependencies (the crates from a registry or git, not the run's own
+// path crates, which change every run), or its folder is new; one that ran cold in a folder a run
+// used before was expected warm, and is flagged. The report is a log line, a `CARGO_BUILD_V1
+// <json>` line that strip-owner and anvil read, the step's `cargo-build` output, and the run's
+// summary.
+export function buildReport({crates, compiled, deps, depsCompiled}, {folder, existed}) {
+  const state = !existed || depsCompiled * 2 > deps ? 'cold' : 'warm';
+  return {state, expected: existed ? 'warm' : 'cold', compiled, crates, depsCompiled, deps, folder, existed};
+}
+export const reportText = r => `Cargo build ${r.state}: compiled ${r.compiled} of ${r.crates} crates (${r.depsCompiled} of ${r.deps} dependencies) in ${r.folder}${r.existed ? '' : ', a new folder'}`;
+export function reportBuild(r, {env = process.env, log = console.log, quiet = console.error} = {}) {
+  if (!r.crates) { quiet(`Cargo build: no crate built through the recorded runner in ${r.folder}`); return; }
+  const text = reportText(r), json = JSON.stringify(r);
+  log(text);
+  log(`CARGO_BUILD_V1 ${json}`);
+  const unexpected = r.state === 'cold' && r.expected === 'warm';
+  if (unexpected) log(`::warning title=Cold Rust build::${text}, where a warm folder was expected`);
+  if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `cargo-build=${json}\n`);
+  if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, `${unexpected ? '**Cold where warm was expected.** ' : ''}${text}\n\n`);
+}
 
 export function targetDirectory(root, toolchain, job) {
   if (![toolchain, job].every(v => /^[\w.+-]+$/.test(v))) throw new Error('invalid Cargo cache key');
@@ -95,7 +120,7 @@ function removeCopy({repo, dir, copy}) {
     } catch (error) { console.log(`Cargo cache not removed: ${dir} (${error.code})`); return false; }
     finally { release(file); }
   }
-  fs.rmSync(`${dir}.used`, {force: true});
+  for (const file of [`${dir}.used`, `${dir}.uses.run`]) fs.rmSync(file, {force: true});
   fs.rmSync(path.join(cacheRoot(), 'cargo-home', hash(`${repo}/${copy}`).slice(0, 12)), {recursive: true, force: true});
   for (const parent of [path.dirname(dir), path.dirname(path.dirname(dir))]) {
     try { fs.rmdirSync(parent); } catch { break; } // only once it is empty
@@ -158,7 +183,17 @@ export function cargoCache(job, toolchain = capture('rustc', ['--version']).repl
   }
   const copy = process.env.CI_CARGO_COPY || (process.platform === 'linux' ? key : claimCopy(path.join(root, toolchain), key));
   const shared = targetDirectory(root, toolchain, copy);
+  const existed = fs.existsSync(`${shared}.used`); // a run used this copy before
   fs.writeFileSync(`${shared}.used`, ''); // its time is the copy's last use
+  // What this run's builds compile is recorded here (units.mjs) and reported at its end, before
+  // the claim is released (claimCopy's own exit handler), warm or cold (PIPT-117).
+  const record = `${shared}.uses.run`;
+  fs.writeFileSync(record, '');
+  process.env.CI_CARGO_USES = record;
+  process.prependListener('exit', () => {
+    try { reportBuild(buildReport(summarize(fs.readFileSync(record, 'utf8')), {folder: shared, existed})); }
+    catch (error) { console.log(`Cargo build report failed: ${error.message}`); }
+  });
   if (process.env.CI_CARGO_HOME_BESIDE === '1') process.env.CARGO_HOME = cargoHomeFor(repo, copy);
   // In CI the binaries and their dependency lists come out into this job's own temporary folder;
   // the compiled crates stay in the kept copy (Cargo's build-dir).

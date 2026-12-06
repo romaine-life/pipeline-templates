@@ -91,7 +91,7 @@ process.stdout.write(process.env.CARGO_BUILD_BUILD_DIR);
 test("the group test's copy is the one the rust suite's test jobs name", () => {
   const ci = fs.readFileSync(path.join(import.meta.dirname, '../rust/ci.yml'), 'utf8');
   for (const platform of ['linux', 'windows']) assert.match(ci, new RegExp(`^  check-test-${platform}:\\r?$`, 'm'));
-  assert.match(fs.readFileSync(path.join(import.meta.dirname, '../rust/group.mjs'), 'utf8'), /cargoCache\(`test-\$\{platform\}`, undefined, `check-test-\$\{platform\}-\$\{process\.platform\}`\)/);
+  assert.match(fs.readFileSync(path.join(import.meta.dirname, '../rust/group.mjs'), 'utf8'), /cargoCache\(`group-\$\{platform\}`, undefined, `check-test-\$\{platform\}-\$\{process\.platform\}`\)/);
 });
 test('Cargo reuses each job folder and removes the old toolchain only', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-cache-'));

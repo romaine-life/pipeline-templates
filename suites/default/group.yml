@@ -216,6 +216,7 @@ jobs:
       with:
         access: read
     - run: node _ci/suites/rust/group.mjs test linux
+      id: cargo
       env:
         GROUP: ${{ inputs.group }}
         WORLD: ${{ needs.plan.outputs.world }}
@@ -225,6 +226,9 @@ jobs:
       run: node _ci/suites/services.mjs stop
     needs: plan
     if: needs.plan.outputs.rust-linux == 'true'
+    # What its Rust build compiled, and warm or cold (rust/cache.mjs reportBuild, PIPT-117).
+    outputs:
+      cargo-build: ${{ steps.cargo.outputs.cargo-build }}
   rust-windows:
     enable-openid-connect: true
     runs-on: windows-latest
@@ -268,6 +272,7 @@ jobs:
       with:
         access: read
     - run: node _ci/suites/rust/group.mjs test windows
+      id: cargo
       env:
         GROUP: ${{ inputs.group }}
         WORLD: ${{ needs.plan.outputs.world }}
@@ -277,6 +282,9 @@ jobs:
     defaults:
       run:
         shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
+    # What its Rust build compiled, and warm or cold (rust/cache.mjs reportBuild, PIPT-117).
+    outputs:
+      cargo-build: ${{ steps.cargo.outputs.cargo-build }}
   # A world batch's root's release, built once here at the commit and tag the batch lands, beside
   # the tests, one part a job, as the release's own build job builds it (release/ci.yml build):
   # the root's release publishes these files rather than building again (release/world-release.mjs,
@@ -344,6 +352,9 @@ jobs:
         path: dist/*
         retention-days: 3
         if-no-files-found: error
+    # What its Rust build compiled, and warm or cold (rust/cache.mjs reportBuild, PIPT-117).
+    outputs:
+      cargo-build: ${{ steps.build.outputs.cargo-build }}
   # A world batch's members' cluster images, each built once here at the commit the batch lands,
   # with the root's Cargo.lock (this checkout's) in place of its own, self-tested and kept for the
   # member's release to publish (cluster-service/world-image.mjs, PIPT-110).
