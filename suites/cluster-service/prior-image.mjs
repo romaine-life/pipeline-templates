@@ -91,10 +91,11 @@ export async function findPriorImage({sha=process.env.GITHUB_SHA,workflow,job:ch
 
 // The kept images go to `directory`: image.tar and image.json, {name, id}, and each other image's
 // in its folder (`image`, its name). The artifact is downloaded once for all of them.
-export async function download(prior,{directory=kept,url=api(),image}={}) {
+// Another repository's run (a world batch's, world-image.mjs) is read at its url with a read token.
+export async function download(prior,{directory=kept,url=api(),image,token=process.env.TOKEN}={}) {
   const fetched=path.join(directory,`.artifact-${prior.artifact.id}`);
   if(!fs.existsSync(fetched)) {
-    const response=await waitingFetch(`${url}/actions/artifacts/${prior.artifact.id}/zip`,{headers:{Authorization:`token ${process.env.TOKEN}`},timeout: 600000});
+    const response=await waitingFetch(`${url}/actions/artifacts/${prior.artifact.id}/zip`,{headers:{Authorization:`token ${token}`},timeout: 600000});
     if(!response.ok)throw new Error(`${artifact}: HTTP ${response.status}`);
     fs.mkdirSync(directory,{recursive:true});
     for(const [name,bytes] of Object.entries(unzipSync(new Uint8Array(await response.arrayBuffer())))) {

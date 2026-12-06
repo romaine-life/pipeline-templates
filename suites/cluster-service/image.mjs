@@ -16,7 +16,9 @@ import {goPrivate, gitConfigFile, forgejoSignIn} from '../go/environment.mjs';
 // already published delivers the images it names (published.mjs).
 // carried: the pin of each image whose inputs are unchanged since the release that built it, by
 // image, which a joined release keeps rather than building again (release.mjs, joinedImageChanged).
-export async function imageOperation(cfg, mode, login, {workflow, job, published = false, carried = {}} = {}) {
+// keep: a check keeps its image even when it stamps its commit: a world batch's, whose commit is
+// the one its landing pushes (world-image.mjs).
+export async function imageOperation(cfg, mode, login, {workflow, job, published = false, carried = {}, keep = false} = {}) {
 if (!['check', 'publish'].includes(mode)) throw new Error('image.mjs check|publish');
 if (mode === 'publish') requirePublish();
 const build = cfg.build !== false;
@@ -44,7 +46,7 @@ if (mode === 'publish' && published && build) {
 const prior = await import('./prior-image.mjs');
 const pins = [];
 try {
-  for (const section of images) pins.push(await oneImage(section, mode, login, {workflow, job, carried: carried[section.image], prior, build, cfg}));
+  for (const section of images) pins.push(await oneImage(section, mode, login, {workflow, job, carried: carried[section.image], prior, build, cfg, keep}));
 } finally {
   if (mode === 'publish') fs.rmSync(prior.kept, {recursive: true, force: true});
 }
@@ -53,7 +55,7 @@ if (mode === 'publish' && build) fs.writeFileSync('.ci-image-pin', pins.join('\n
 
 // One image: built (or its PR's build loaded), self-tested and kept on a check; pushed under the
 // version on a publish, which returns its pin.
-async function oneImage(section, mode, login, {workflow, job, carried, prior, build, cfg}) {
+async function oneImage(section, mode, login, {workflow, job, carried, prior, build, cfg, keep}) {
 if (mode === 'publish' && carried) {
   console.log(`${section.image}'s inputs are unchanged; the release keeps ${carried}`);
   return carried;
@@ -65,9 +67,33 @@ let image = `ci-${repo}${section.name ? `-${section.name}` : ''}:${process.env.G
 const kept = prior.keptFor(section);
 const tagged = [];
 let pin = null;
-// A merge whose PR built this image, at this version from these inputs, publishes that image.
+// A commit a world batch landed publishes the image the batch's run built of it (world-image.mjs);
+// a merge whose PR built this image, at this version from these inputs, publishes that image.
 let reused = null;
-if (mode === 'publish' && build && workflow && prior.reusable(section, process.env.VERSION)) {
+if (mode === 'publish' && build) {
+  const world = await import('./world-batch.mjs');
+  const source = world.batchOf();
+  if (source) {
+    try {
+      const found = await world.findWorldImage({source, token: process.env.PRIVATE_GO_TOKEN});
+      if (found) {
+        const record = await prior.download(found, {image: section.name, url: found.url, token: found.token});
+        if (record.version !== process.env.VERSION) throw new Error(`run ${found.run}'s image is stamped ${record.version}, not ${process.env.VERSION}`);
+        run('docker', ['load', '-i', path.join(prior.keptFor(section), 'image.tar')]);
+        tagged.push(record.name);
+        const id = capture('docker', ['image', 'inspect', '--format', '{{.Id}}', record.name]);
+        if (id !== record.id) throw new Error(`run ${found.run}'s image loaded as ${id}, not the ${record.id} it built`);
+        reused = {...found, ...record};
+        image = record.name;
+      }
+    } catch (error) {
+      console.log(`::warning::Publishing ${source.root}'s world batch ${source.batch}'s image ${section.image} failed, so the release builds it: ${error.message}`);
+      reused = null;
+      fs.rmSync(prior.kept, {recursive: true, force: true});
+    }
+  }
+}
+if (!reused && mode === 'publish' && build && workflow && prior.reusable(section, process.env.VERSION)) {
   try {
     const found = await prior.findPriorImage({workflow, job, fingerprint: prior.imageFingerprint({section, version: process.env.VERSION})});
     if (found) {
@@ -106,7 +132,7 @@ if (mode === 'check') {
     ...['DATABASE_URL','MANTICORE_URL','SMTP_HOST','SMTP_PORT','IMAP_HOST','IMAP_PORT'].filter(k=>process.env[k]).flatMap(k=>['-e',k]), tested, '--self-test']);
   // The image as built, kept for the merge that reserves the version it stamps (the job's
   // upload step keeps prior.kept as the run's artifact).
-  if (workflow && prior.reusable(section, process.env.VERSION)) {
+  if (keep || (workflow && prior.reusable(section, process.env.VERSION))) {
     const id = capture('docker', ['image', 'inspect', '--format', '{{.Id}}', image]);
     fs.mkdirSync(kept, {recursive: true});
     run('docker', ['save', '-o', path.join(kept, 'image.tar'), image]);
@@ -123,9 +149,10 @@ if (mode === 'check') {
     const digest = JSON.parse(capture('docker', ['image', 'inspect', remote, '--format', '{{json .RepoDigests}}']));
     const found = digest.find(d => d.startsWith(`${section.image}@`));
     if (!found || !/@sha256:[0-9a-f]{64}$/.test(found)) throw new Error('push produced no registry digest');
-    if (reused && found.split('@')[1] !== reused.id) throw new Error(`pushed ${found}, not the ${reused.id} pull request #${reused.pull}'s run ${reused.run} built`);
+    const builder = reused && (reused.batch ? `${reused.root}'s world batch ${reused.batch}'s run ${reused.run}` : `pull request #${reused.pull}'s run ${reused.run}`);
+    if (reused && found.split('@')[1] !== reused.id) throw new Error(`pushed ${found}, not the ${reused.id} ${builder} built`);
     pin = `${section.image}:${process.env.VERSION}@${found.split('@')[1]}`;
-    if (reused) console.log(`Published ${pin}, the image pull request #${reused.pull}'s run ${reused.run} built; nothing was built here`);
+    if (reused) console.log(`Published ${pin}, the image ${builder} built; nothing was built here`);
   });
 }
 } finally {

@@ -59,6 +59,7 @@ jobs:
       go-services: ${{ steps.plan.outputs.go-services }}
       rust-services: ${{ steps.plan.outputs.rust-services }}
       tofu: ${{ steps.plan.outputs.tofu }}
+      images: ${{ steps.plan.outputs.images }}
   go-linux:
     enable-openid-connect: true
     runs-on: ubuntu-latest
@@ -259,3 +260,58 @@ jobs:
     defaults:
       run:
         shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
+  # A world batch's members' cluster images, each built once here at the commit the batch lands,
+  # with the root's Cargo.lock (this checkout's) in place of its own, self-tested and kept for the
+  # member's release to publish (cluster-service/world-image.mjs, PIPT-110).
+  image:
+    enable-openid-connect: true
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.images) }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.plan.outputs.sha }}
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ needs.plan.outputs.suite-sha }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+    - uses: ./_ci/actions/home-cache
+    - uses: ./_ci/actions/rust-toolchain
+    - id: forgejo-clone
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/cluster-service/world-image.mjs prepare
+      id: prepare
+      env:
+        GROUP: ${{ inputs.group }}
+        IMAGE: ${{ matrix.repo }}
+        TOKEN: ${{ steps.forgejo-clone.outputs.token }}
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/cluster-service/world-image.mjs build
+      env:
+        GROUP: ${{ inputs.group }}
+        IMAGE: ${{ matrix.repo }}
+        PRIVATE_GO_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+    - uses: forgejo/upload-artifact@v4
+      with:
+        name: ${{ matrix.artifact }}
+        path: ${{ steps.prepare.outputs.dir }}/.ci-image/
+        retention-days: 3
+        compression-level: 0
+        if-no-files-found: error
+    - name: Remove job services
+      if: always()
+      working-directory: ${{ steps.prepare.outputs.dir }}
+      run: node ${{ github.workspace }}/_ci/suites/services.mjs stop
+    needs: plan
+    if: needs.plan.outputs.images != ''

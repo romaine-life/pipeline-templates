@@ -73,6 +73,11 @@ function folder(value, where) {
 // node, `<host>/<owner>/<repo>#<package>`, and its dir the crate's folder, and a member's Cargo
 // entry also names root, the folder of the Cargo workspace that holds it, where cargo runs
 // (rust/group.mjs). The Go jobs read the Go entries alone.
+//
+// A version 3 group may also name images: [{"repo","sha","tag","topics"}], the cluster images a
+// world batch builds once, in the batch, for the members it lands (cluster-service/world-image.mjs,
+// PIPT-110): each a library's repository at that library's commit, the tag the batch gives it, and
+// its topics, which say how its image is built.
 export const versions = [1, 2, 3];
 export const kinds = ['go', 'cargo'];
 // An entry's kind: version 1's and 2's are all Go.
@@ -82,7 +87,7 @@ export const cargoNode = /^([A-Za-z0-9][-A-Za-z0-9._~/]*[A-Za-z0-9_~])#([A-Za-z0
 export function parseGroup(text) {
   let group;
   try { group = JSON.parse(text); } catch (error) { throw new Error(`group isn't JSON: ${error.message}`); }
-  fields(group, ['version', 'repo', 'sha', 'libraries', 'members'], 'group');
+  fields(group, ['version', 'repo', 'sha', 'libraries', 'members', ...(group && typeof group === 'object' && 'images' in group ? ['images'] : [])], 'group');
   if (!versions.includes(group.version)) throw new Error(`group version ${JSON.stringify(group.version)}: this job reads versions ${versions.slice(0, -1).join(', ')} and ${versions.at(-1)}`);
   if (typeof group.repo !== 'string' || !repoName.test(group.repo)) throw new Error(`group repo ${JSON.stringify(group.repo)} isn't owner/name`);
   if (typeof group.sha !== 'string' || !commit.test(group.sha)) throw new Error(`group sha ${JSON.stringify(group.sha)} isn't a full commit id`);
@@ -149,6 +154,24 @@ export function parseGroup(text) {
     });
   });
   if (!libraries(group).some(library => library.repo === group.repo) && !repos.has(group.repo)) throw new Error(`${group.repo}, the tested pull request's repository, holds no library and is no member: its change wouldn't be in the workspace`);
+  if ('images' in group) {
+    if (!v3) throw new Error('group images are a version 3 group\'s');
+    if (!Array.isArray(group.images)) throw new Error('group images must be a list');
+    const imaged = new Set();
+    group.images.forEach((image, i) => {
+      const where = `images[${i}]`;
+      fields(image, ['repo', 'sha', 'tag', 'topics'], where);
+      if (typeof image.repo !== 'string' || !repoName.test(image.repo)) throw new Error(`${where}: repo ${JSON.stringify(image.repo)} isn't owner/name`);
+      if (imaged.has(image.repo)) throw new Error(`${image.repo} has two images entries: one names its repository's images`);
+      imaged.add(image.repo);
+      // An image is a library repository's, built at the commit the batch lands.
+      const library = group.libraries.find(entry => entry.repo === image.repo);
+      if (!library) throw new Error(`${where}: ${image.repo} holds no library of the group, so the batch lands no commit of it to build`);
+      if (image.sha !== library.sha) throw new Error(`${where}: ${image.repo} is at ${library.sha} in the group, not ${JSON.stringify(image.sha)}`);
+      if (typeof image.tag !== 'string' || !/^v?\d[\w.+-]*$/.test(image.tag)) throw new Error(`${where}: tag ${JSON.stringify(image.tag)} isn't a release tag`);
+      if (!Array.isArray(image.topics) || image.topics.some(topic => !validTopic(topic))) throw new Error(`${where}: topics must be a list of Forgejo topic names`);
+    });
+  }
   return group;
 }
 
