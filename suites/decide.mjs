@@ -22,8 +22,8 @@
 // The checkout must have head checked out, since the suites read its files as they are on disk;
 // base is the commit the change is compared with, as a PR's base. --companions is the pull
 // request's upstream companions, [{"repo", "number", "sha"}], as the scope job reads them
-// (companions.mjs): the go and rust suites' tests build with them, and their heads are in those
-// tests' fingerprints.
+// (companions.mjs): the go and rust suites' tests and the release suite's check-build build with
+// them, and their heads are in those checks' fingerprints and the release's attested build.
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -78,7 +78,7 @@ function stepRuns(expression, steps) {
 // A suite's scope job on a pull request: its steps' outputs (scope.mjs's own, the release plan's,
 // the version it stamps), its job outputs as ci.yml maps them, and what it attests. The reuse
 // lookup's outputs (fingerprints, reuse) are left out: the passes given stand in for it.
-function scopeJob(suite, {scope, release, tags, cfg, repository, entries}) {
+function scopeJob(suite, {scope, release, tags, cfg, repository, entries, companions = []}) {
   const workflow = suiteWorkflow(suite), job = workflow.jobs.scope, steps = {scope, release: {}};
   if (job.steps.some(step => step.id === 'plan')) steps.plan = {matrix: matrixOutput(release.matrix), 'has-local': String(localBuilds(release)), 'local-part': String(release.local)};
   const stamp = job.steps.find(step => step.id === 'version');
@@ -93,7 +93,7 @@ function scopeJob(suite, {scope, release, tags, cfg, repository, entries}) {
   const attest = {};
   for (const step of job.steps.filter(step => /prior-(?:build|image)\.mjs attest/.test(step.run || '') && stepRuns(step.if, steps))) {
     const stamped = stepValue(step.env?.VERSION, steps);
-    if (/prior-build\.mjs/.test(step.run)) { attest.release = {version: stamped, fingerprint: buildFingerprint({cfg, version: stamped, plan: release, entries, repository})}; continue; }
+    if (/prior-build\.mjs/.test(step.run)) { attest.release = {version: stamped, fingerprint: buildFingerprint({cfg, version: stamped, plan: release, entries, repository, companions})}; continue; }
     const kind = stepValue(step.run.match(/ attest (.+)$/)[1], steps), section = kind === 'web' ? cfg.web : cfg.cluster;
     const fingerprints = clusterImages(section).filter(image => reusable(image, stamped)).map(image => imageFingerprint({section: image, version: stamped, entries, repository}));
     if (fingerprints.length) attest[`${kind}-image`] = {version: stamped, fingerprint: fingerprints[0], fingerprints};
@@ -132,7 +132,7 @@ async function decideIn({dir, base, head, repository, topics, passes = {}, tags,
         const pass = touched[key] === true ? passOf(key) : undefined;
         checks[key] = {check: entry.check, variant: entry.variant, key, fingerprint: entry.fingerprint, cacheKey: entry.cacheKey, producer: entry.producer, changed: touched[key] === true, reused: Boolean(pass), ...(pass ? {pass} : {})};
       }
-      const job = scopeJob(suite, {scope, release, tags, cfg, repository, entries});
+      const job = scopeJob(suite, {scope, release, tags, cfg, repository, entries, companions});
       for (const [kind, attested] of Object.entries(job.attest)) attest[kind] ??= attested;
       suites[suite] = {workflow: `${suite}/ci.yml`, outputs: job.outputs, jobs: planJobs(suite, job.outputs), checks};
     }

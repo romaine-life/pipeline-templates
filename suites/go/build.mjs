@@ -5,6 +5,7 @@ import YAML from 'yaml';
 import {capture, run} from '../lib.mjs';
 import {tool} from '../tools.mjs';
 import {goEnvironment} from './environment.mjs';
+import {goCompanions} from './companions.mjs';
 import {goParts, goReleaserBuilds, goReleaserConfig, unreleasedCommands, unstampedBuilds} from './goreleaser.mjs';
 import {mingwRuntimeImports} from '../mingw.mjs';
 
@@ -15,6 +16,10 @@ export {mingwRuntimeImports};
 // programs and DLLs it lists in artifacts.json move to dist/ (the DLLs' C headers stay behind).
 export async function buildGo(part=process.env.RELEASE_PART || 'go') {
   goEnvironment();
+  // A pull request's check-build builds in a go.work with its upstream companions (companions.mjs),
+  // as go/test.mjs tests in, so it builds as the set would land (MQ-31). A merge's release has none.
+  const work=await goCompanions();
+  if (work) process.env.GOWORK=work;
   const builds=goReleaserBuilds(),missing=unreleasedCommands(builds);
   if (missing.length) throw new Error(`${goReleaserConfig} builds no program from ${missing.join(', ')}`);
   const unstamped=unstampedBuilds(builds);

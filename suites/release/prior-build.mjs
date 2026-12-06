@@ -98,12 +98,16 @@ export const readTemplate=oid=>packaged.has(oid) ? fs.readFileSync(packaged.get(
 // What a release build reads: the files a merge's release reads (release.build, tests and
 // documentation aside), the version it stamps, the suite files that build it, the repository's
 // settings and the parts it builds. BUILD_TIME is left out: the release says when it was built.
-export function buildInputs({cfg,version,entries=tree(),plan=releasePlan(cfg),suite=suiteInputs([...new Set(plan.matrix.include.map(part=>part.toolchain))]),repository=process.env.GITHUB_REPOSITORY}) {
+// companions are the pull request's upstream companions its check-build builds with
+// (companions.mjs, MQ-31): their heads are inputs too, so a merge, which builds with none, never
+// publishes a build holding a companion's unlanded code. With none, the inputs are what they were.
+export function buildInputs({cfg,version,entries=tree(),plan=releasePlan(cfg),suite=suiteInputs([...new Set(plan.matrix.include.map(part=>part.toolchain))]),repository=process.env.GITHUB_REPOSITORY,companions=[]}) {
   if(!/^[\w.+-]+$/.test(version || ''))throw new Error('a build fingerprint needs the version it stamps');
   const read=file=>{const entry=entries.find(entry=>entry.path===file);return entry?capture('git',['show',entry.oid]):null;};
   const patterns=[...new Set(releaseInputs(cfg,read))].sort();
   const files=entries.filter(entry=>input(entry.path,'release.build',patterns,releaseOwn(cfg))).sort((a,b)=>a.path.localeCompare(b.path));
-  return {version:2,repository,suite,stamp:version,topics:cfg.topics || [],settings:settings(cfg),parts:plan.matrix.include,patterns,files};
+  return {version:2,repository,suite,stamp:version,topics:cfg.topics || [],settings:settings(cfg),parts:plan.matrix.include,patterns,files,
+    ...(companions.length ? {companions:companions.map(({repo,sha})=>({repo,sha}))} : {})};
 }
 export const buildFingerprint=options=>hash(canonical(buildInputs(options)));
 // Each input's own digest (its first 12 hex digits), printed beside a fingerprint: two builds
@@ -419,7 +423,8 @@ if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.
   const {config}=await import('../config.mjs');
   const command=process.argv[2],cfg=config(),plan=releasePlan(cfg),parts=plan.matrix.include.map(part=>part.id);
   if(command==='attest') {
-    attest(buildFingerprint({cfg,version:process.env.VERSION,plan}));
+    const {parseCompanions}=await import('../companions.mjs');
+    attest(buildFingerprint({cfg,version:process.env.VERSION,plan,companions:parseCompanions()}));
   } else if(command==='find') {
     const prior=await findAll({cfg,plan,version:process.env.VERSION,source:commitTrailer(),token:process.env.READ_TOKEN});
     output('prior-run',prior.local);

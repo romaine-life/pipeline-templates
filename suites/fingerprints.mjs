@@ -36,8 +36,8 @@ export function packageCheck(dir,files,read) {
   return {own:packageInputs(dir,references),found:references.flatMap(name=>[name,...(path.posix.extname(name)?[]:[`${name}.*`])])};
 }
 // companions are the pull request's upstream companions its tests build with (companions.mjs),
-// [{repo, sha}]: their heads are inputs of go.test and rust.test, so a companion's push never
-// reuses a pass. With none, a fingerprint is what it was before companions existed.
+// [{repo, sha}]: their heads are inputs of go.test, rust.test and release.package (whose
+// check-build builds with them, MQ-31), so a companion's push never reuses a pass. With none, a fingerprint is what it was before companions existed.
 export async function fingerprint(check,variant,cfg,suite,entries=tree(),repository=process.env.GITHUB_REPOSITORY,companions=[]) {
   if(!inputs[check] || check==='release.build')throw new Error(`not a check: ${check}`);
   if(!/^[0-9a-f]{40,64}$/.test(suite))throw new Error('fingerprints require the exact suites commit');
@@ -57,7 +57,7 @@ export async function fingerprint(check,variant,cfg,suite,entries=tree(),reposit
     configuration=settings(cfg);
     for(const selector of packagingInputs(cfg).metadata)for(const entry of entries.filter(entry=>matches(entry.path,selector.path)))metadata.push({path:entry.path,kind:selector.kind,value:packagingMetadata(selector.kind,capture('git',['show',entry.oid]))});
   }
-  if(companions.length && (check==='go.test' || check==='rust.test'))configuration={...configuration,companions:companions.map(({repo,sha})=>({repo,sha}))};
+  if(companions.length && (check==='go.test' || check==='rust.test' || check==='release.package'))configuration={...configuration,companions:companions.map(({repo,sha})=>({repo,sha}))};
   if(variant==='services' || check==='web-app.test' || check.endsWith('.image') || check==='release.package' && cfg.release?.image)configuration={...configuration,services:cfg.service || {}};
   const read=file=>{const entry=entries.find(entry=>entry.path===file);return entry?capture('git',['show',entry.oid],{maxBuffer:1<<30}):null;};
   const npm=check==='web-app.test'?packageCheck(variant,entries.map(entry=>entry.path),read):null;

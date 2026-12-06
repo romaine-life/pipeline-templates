@@ -13,6 +13,10 @@ import {fileURLToPath} from 'node:url';
 export {inputs,matches,relevant} from './input-patterns.mjs';
 // The suites whose tests build a pull request with its upstream companions (companions.mjs).
 export const companionSuites = ['go', 'rust'];
+// The suites whose scope reads a pull request's companions: those, and the release suite, whose
+// check-build builds the pull request's release with them (MQ-31), so a pull request that uses
+// its library's new code builds as the set would land.
+export const companionReaders = [...companionSuites, 'release'];
 // Whether the repository takes part in sets (topics.mjs setsTopic): only then are its pull
 // requests' companions read, and the scope job gets the read token it reads them with.
 export const inSets = cfg => (cfg.topics || []).includes(setsTopic);
@@ -95,7 +99,7 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
     output('apply', event !== 'pull_request' && (pushed === null || relevant(pushed, 'tofu.plan')));
   }
   output('has-services', Object.keys(cfg.service || {}).length > 0);
-  if (companionSuites.includes(suite)) output('companions', JSON.stringify(companions));
+  if (companionReaders.includes(suite)) output('companions', JSON.stringify(companions));
   // The test jobs, by the one platform rule the go group job reads too (testJobs).
   const tests = testJobs(suite, cfg, variant => run(`${suite}.test`, variant));
   output('platforms', JSON.stringify(tests.platforms));
@@ -144,10 +148,10 @@ export async function scope(suite) {
   const files = event === 'pull_request' || !event ? changed() : [];
   let reuse, companions = [];
   if(process.env.GITHUB_ACTIONS==='true' && event==='pull_request') {
-    // The go and rust suites' tests build with the pull request's companions, read once here with
+    // The go and rust suites' tests and the release suite's build use the pull request's companions, read once here with
     // the job's read token (READ_TOKEN), so the fingerprints and the test jobs name the same heads;
     // only in a repository that takes part in sets (topics.mjs setsTopic), which no other reads.
-    if(companionSuites.includes(suite) && inSets(cfg)) {
+    if(companionReaders.includes(suite) && inSets(cfg)) {
       if(!process.env.READ_TOKEN)throw new Error("a pull request's companions are read with the job's read token (actions/forgejo-token): READ_TOKEN");
       const {readCompanions}=await import('./companions.mjs');
       companions=await readCompanions({repo: currentRepository(), number: Number(process.env.PR), token: process.env.READ_TOKEN});

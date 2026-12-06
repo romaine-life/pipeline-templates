@@ -3,6 +3,7 @@ import path from 'node:path';
 import {capture, run} from '../lib.mjs';
 import {config} from '../config.mjs';
 import {cargoCache} from './cache.mjs';
+import {cargoCompanions} from './companions.mjs';
 import {goBuildEnvironment, makeTools, rustEnvironment} from './environment.mjs';
 import {buildRoms, gbaTarget} from './gba.mjs';
 import {mingwRuntimeImports} from '../mingw.mjs';
@@ -45,6 +46,12 @@ if(target===gbaTarget) {
   buildRoms({part,features,noDefault});
   return;
 }
+// A pull request's check-build builds with its upstream companions (companions.mjs) patched in
+// where its Cargo.lock names them, as rust/test.mjs tests with them, so a pull request using its
+// library's new code builds as the set would land (MQ-31). A merge's release has none.
+const patches=await cargoCompanions(['.']);
+const patch=patches.has('.') ? ['--config',patches.get('.')] : [];
+if(patch.length)run('cargo',['fetch',...patch]);
 let build='build',buildTarget=target;
 if(part?.glibc) {
   // cargo-zigbuild with zig as C toolchain and linker: it links another architecture, and holds
@@ -61,7 +68,7 @@ if(target==='aarch64-pc-windows-msvc' && !process.env.CC_aarch64_pc_windows_msvc
 // A build that stamps its components at run time (ordos) compiles without the release stamps.
 const compiled = process.env;
 if (rustStampsAtRun(manifest)) process.env = compileEnvironment(compiled, true);
-run('cargo', [build, '-j', '4', '--locked', '--release', ...(part?.package ? ['-p', part.package] : ['--workspace']), ...(target ? ['--target',buildTarget] : []),
+run('cargo', [build, '-j', '4', '--locked', '--release', ...patch, ...(part?.package ? ['-p', part.package] : ['--workspace']), ...(target ? ['--target',buildTarget] : []),
   ...(noDefault ? ['--no-default-features'] : []), ...(features?.length ? ['--features', features.join(',')] : [])]);
 process.env = compiled;
 const metadata = JSON.parse(capture('cargo', ['metadata', '--no-deps', '--format-version', '1']));

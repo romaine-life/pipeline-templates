@@ -180,8 +180,8 @@ test('a changed check whose fingerprint has a recorded pass is reused, and its j
 
 // What a suite's scope job logs as its attestation today (prior-build.mjs attest, prior-image.mjs
 // attest), run in the checkout as the job runs it.
-function scopeAttests(dir, script, args, topics, version) {
-  const env = {...process.env, CI_TOPICS: JSON.stringify(topics), CI_REPOSITORY: 'test/decide', GITHUB_REPOSITORY: 'test/decide', VERSION: version};
+function scopeAttests(dir, script, args, topics, version, extra = {}) {
+  const env = {...process.env, CI_TOPICS: JSON.stringify(topics), CI_REPOSITORY: 'test/decide', GITHUB_REPOSITORY: 'test/decide', VERSION: version, ...extra};
   const result = spawnSync(process.execPath, [path.join(suites, script), 'attest', ...args], {cwd: dir, env, encoding: 'utf8'});
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.split('\n').filter(line => / \{/.test(line)).map(line => JSON.parse(line.slice(line.indexOf(' ') + 1)).fingerprint);
@@ -226,6 +226,31 @@ test("the tags give a PR's build its version, and attest is the fingerprint the 
       assert.equal(unchanged.attest.release, null);
       assert.deepEqual(unchanged.suites.release.jobs, {'check-build': false, 'check-package': false, 'check-manifest': false});
     } finally { docs.remove(); }
+  } finally { repo.remove(); }
+});
+
+// A pull request's companions (companions.mjs) reach the release suite too (MQ-31): check-build
+// builds with them, so their heads are in its package check's fingerprint and in the build the
+// scope job attests. A merge builds with none, so it never publishes a pull request's build that
+// held a companion's unlanded code; with none, nothing changes.
+test("a release's check-build builds with the companions, whose heads are in its package check and attested build", async () => {
+  const repo = fixture(releaseFiles, {'src/main.rs': 'fn main() { println!(); }\n'});
+  try {
+    const release = ['ci-release', 'release-rust'];
+    const companions = [{repo: 'romaine-life/logline', number: 4, sha: '4'.repeat(40)}];
+    const at = list => decide({dir: repo.dir, base: repo.base, head: repo.head, repository: 'test/decide', topics: release, tags, companions: list});
+    const none = await at([]), one = await at(companions), pushed = await at([{...companions[0], sha: '5'.repeat(40)}]);
+    assert.equal(none.suites.release.outputs.companions, '[]');
+    assert.deepEqual(JSON.parse(one.suites.release.outputs.companions), companions);
+    assert.equal(one.suites.release.jobs['check-build'], true);
+    const pkg = decided => Object.values(decided.suites.release.checks).find(check => check.check === 'release.package').fingerprint;
+    assert.notEqual(pkg(one), pkg(none));
+    assert.notEqual(pkg(pushed), pkg(one));
+    assert.notEqual(one.attest.release.fingerprint, none.attest.release.fingerprint);
+    assert.notEqual(pushed.attest.release.fingerprint, one.attest.release.fingerprint);
+    // The same fingerprints the scope job attests, with and without its companions.
+    assert.equal(one.attest.release.fingerprint, scopeAttests(repo.dir, 'release/prior-build.mjs', [], release, 'v0.3.11', {COMPANIONS: JSON.stringify(companions)})[0]);
+    assert.equal(none.attest.release.fingerprint, scopeAttests(repo.dir, 'release/prior-build.mjs', [], release, 'v0.3.11', {COMPANIONS: ''})[0]);
   } finally { repo.remove(); }
 });
 

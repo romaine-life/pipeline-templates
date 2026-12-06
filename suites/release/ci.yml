@@ -42,6 +42,7 @@ env:
   COMPLETED_RECEIPT: ${{ inputs.receipt }}
 jobs:
   scope:
+    enable-openid-connect: true
     runs-on: ubuntu-latest
     if: (github.event_name == 'pull_request' || (github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) && !github.event.plan
     steps:
@@ -59,11 +60,24 @@ jobs:
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
+    # Only a pull request of a repository that takes part in sets (anvil-sets) reads its
+    # companions, with a read token made for it (inputs.mjs inSets): check-build builds with them
+    # (MQ-31), and their heads are in the build it attests.
+    - run: node _ci/suites/inputs.mjs sets
+      id: sets
+      if: github.event_name == 'pull_request'
+    - id: forgejo-read
+      if: github.event_name == 'pull_request' && steps.sets.outputs.in == 'true'
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
     - run: node _ci/suites/inputs.mjs release
       id: scope
       env:
         BASE: ${{ github.event.pull_request.base.sha }}
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        READ_TOKEN: ${{ steps.sets.outputs.in == 'true' && steps.forgejo-read.outputs.token || '' }}
+        PR: ${{ github.event.pull_request.number }}
     - run: node _ci/suites/release/plan.mjs
       id: plan
     # A PR's build stamps the tag its merge would take and attests what it read, so a merge
@@ -79,6 +93,7 @@ jobs:
       if: steps.version.outputs.next != '' && steps.plan.outputs.has-local == 'true'
       env:
         VERSION: ${{ steps.version.outputs.next }}
+        COMPANIONS: ${{ steps.scope.outputs.companions }}
     # The joined image check-package builds with that tag, attested the same way, so the merge
     # publishes that image too (cluster-service/prior-image.mjs).
     - run: node _ci/suites/cluster-service/prior-image.mjs attest ${{ steps.scope.outputs.joined-image }}
@@ -121,6 +136,7 @@ jobs:
       has-services: ${{ steps.scope.outputs.has-services }}
       has-local: ${{ steps.plan.outputs.has-local }}
       local-part: ${{ steps.plan.outputs.local-part }}
+      companions: ${{ steps.scope.outputs.companions }}
       module: ${{ steps.scope.outputs.module }}
       module-programs: ${{ steps.scope.outputs.module-programs }}
       manifest: ${{ steps.scope.outputs.manifest }}
@@ -646,6 +662,7 @@ jobs:
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
         RELEASE_FEATURES: ${{ matrix.features }}
         RELEASE_NO_DEFAULT: ${{ matrix.noDefault }}
+        COMPANIONS: ${{ github.event.plan.outputs.companions || needs.scope.outputs.companions }}
     - uses: forgejo/upload-artifact@v4
       with:
         name: check-release-${{ matrix.id }}

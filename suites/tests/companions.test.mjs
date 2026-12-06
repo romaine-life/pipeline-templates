@@ -262,6 +262,30 @@ test("the go and rust suites read the companions in the scope job and build each
   }
 });
 
+// The release suite's scope job reads them the same way on a pull request (MQ-31), and gives
+// them to check-build's build and to the build fingerprint it attests; a push reads none.
+test("the release suite reads the companions in its scope job, and check-build builds with them", () => {
+  const workflow = YAML.parse(fs.readFileSync(path.join(suites, 'release', 'ci.yml'), 'utf8')), scope = workflow.jobs.scope;
+  assert.equal(scope['enable-openid-connect'], true);
+  const at = id => scope.steps.findIndex(step => step.id === id);
+  assert.ok(at('sets') >= 0 && at('sets') < at('forgejo-read') && at('forgejo-read') < at('scope'));
+  assert.deepEqual(scope.steps[at('sets')], {run: 'node _ci/suites/inputs.mjs sets', id: 'sets', if: "github.event_name == 'pull_request'"});
+  assert.deepEqual(scope.steps[at('forgejo-read')], {id: 'forgejo-read', if: "github.event_name == 'pull_request' && steps.sets.outputs.in == 'true'", uses: './_ci/actions/forgejo-token', with: {access: 'read'}});
+  assert.equal(scope.steps[at('scope')].env.READ_TOKEN, "${{ steps.sets.outputs.in == 'true' && steps.forgejo-read.outputs.token || '' }}");
+  assert.equal(scope.steps[at('scope')].env.PR, '${{ github.event.pull_request.number }}');
+  assert.equal(scope.outputs.companions, '${{ steps.scope.outputs.companions }}');
+  const attest = scope.steps.find(step => step.run === 'node _ci/suites/release/prior-build.mjs attest');
+  assert.equal(attest.env.COMPANIONS, '${{ steps.scope.outputs.companions }}');
+  const build = workflow.jobs['check-build'].steps.find(step => step.run === 'node _ci/suites/release/build.mjs');
+  assert.equal(build.env.COMPANIONS, '${{ github.event.plan.outputs.companions || needs.scope.outputs.companions }}');
+  assert.equal(build.env.PRIVATE_GIT_TOKEN, '${{ steps.forgejo-read.outputs.token }}');
+  assert.equal(build.env.PRIVATE_GO_TOKEN, '${{ steps.forgejo-read.outputs.token }}');
+  // The release's own build (a merge's) has no companions to build with.
+  const merge = Object.entries(workflow.jobs).filter(([name]) => name !== 'check-build').flatMap(([, job]) => (job.steps || []).filter(step => step.run === 'node _ci/suites/release/build.mjs'));
+  assert.ok(merge.length > 0);
+  for (const step of merge) assert.equal(step.env?.COMPANIONS, undefined);
+});
+
 // Only a repository that takes part in sets (anvil-sets) has its pull requests' companions read:
 // one without it makes no read, and its tests build alone, as before sets.
 test("a repository's companions are read only when it carries anvil-sets", () => {
