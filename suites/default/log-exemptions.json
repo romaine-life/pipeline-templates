@@ -12,6 +12,7 @@
     {"repo": "ordos/window", "paths": ["misc/windows-desktop-test.ps1"], "reason": "A hand-run desktop test, whose log is its own report for the person running it."},
     {"repo": "ordos/sessions", "paths": ["regress/**"], "reason": "tmux's regression tests, whose logs are each test's own output."},
     {"repo": "ordos/sessions", "paths": ["src/tty/out.rs"], "reason": "The sessions role's -vv recording of every byte sent to a client's terminal (tmux-out-<pid>.log, tmux's tty_log_fd, converted to Rust in ORD-45): raw terminal output the regress scripts read, not a log line."},
+    {"repo": "ordos/move", "paths": ["proof/v5-proof.ps1"], "reason": "A hand-run proof of the move from the C release on a throwaway world (ORD-45), whose log is its own report for the session running it."},
     {"repo": "ordos/roles", "paths": ["src/started.rs"], "reason": "A role's own output captured to <role>.log, with a marker line at each start and end (started.c, converted to Rust in ORD-45): the program's stdout and stderr as it wrote them, not a log line of ours."},
     {"repo": "ordos/ordos", "paths": ["entry/regress/**"], "reason": "tmux's regression tests, which moved from sessions to ordos's entry crate at the split (ORD-23), whose logs are each test's own output."},
     {"repo": "ordos/homesvc", "paths": ["internal/homesvc/container_logs.go", "internal/homesvc/script_logs.go"], "reason": "homesvc copies NAS containers' and scripts' lines into the pile's day files; it writes no line of its own there (moved from at-home-tools, AHT-254)."},
