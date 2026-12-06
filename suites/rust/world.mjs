@@ -196,9 +196,9 @@ export async function prepareWorld(group, world, platform, {root = '.', clones =
 }
 
 const seconds = started => `${Math.round((Date.now() - started) / 1000)}s`;
-function cargo(args, {cwd, env}) {
+function cargo(args, {cwd, env, stderr}) {
   console.log(`$ cargo ${args.join(' ')}`);
-  return cargoRecorded(args, {cwd, env});
+  return cargoRecorded(args, {cwd, env, stderr});
 }
 
 // The workspace of a repository's clone, as cargo reads it before anything changes: its root
@@ -270,27 +270,68 @@ async function testTogether(group, members, {root, clones, run, workspaceOf, bas
     console.log(`== world members: ${members.length} tested as one workspace of ${workspaces.reduce((n, workspace) => n + workspace.packages.length, 0)} packages in ${dir}`);
     const all = Object.assign({}, ...members.map(envOf));
     if (await run(['fetch', '--config', patch], {cwd: dir, env: all}) !== 0) throw new Error("cargo fetch failed in the members' workspace");
-    const spec = member => packagesOf.get(member.repo).flatMap(name => ['-p', name]);
-    // Every member's tests built at once; each member's run below finds them fresh, and builds
-    // again only what failed here, which names its own errors. --no-fail-fast keeps building the
-    // other members past a failed crate (cargo test has no --keep-going: batch 29 refused it).
-    const built = Date.now();
-    await run(['test', '--locked', '--no-run', '--no-fail-fast', '--config', patch, ...members.flatMap(spec)], {cwd: dir, env: all});
-    console.log(`== world members: built in ${seconds(built)}`);
-    const outcome = {};
-    for (const member of members) {
-      const began = Date.now();
-      console.log(`== ${member.repo}: its packages' tests in the members' workspace`);
-      const status = await run(['test', '--locked', '--config', patch, ...spec(member)], {cwd: dir, env: envOf(member)});
-      outcome[member.repo] = {result: status === 0 ? 'pass' : 'fail', failed: status === 0 ? [] : ['cargo test'], seconds: Math.round((Date.now() - began) / 1000)};
-      console.log(`${member.repo}: ${outcome[member.repo].result} (${seconds(began)})`);
-    }
-    return outcome;
+    return await testAll(members, packagesOf, {dir, patch, run, env: all});
   } catch (error) {
     console.log(`::warning title=World members tested one by one::${error.message}; each member's own workspace is tested instead`);
     restore?.();
     return null;
   }
+}
+
+// What cargo says on stderr of a `cargo test --no-fail-fast` run, by package: the ones that didn't
+// compile (`could not compile `<package>` (lib test)`), which stop the run, and each target whose
+// tests failed (`-p <package> --lib`, `--test <name>`, `--doc`, from its "to rerun pass" lines).
+export function testFailures(text) {
+  const compiled = new Set([...text.matchAll(/could not compile `([^`]+)`/g)].map(match => match[1]));
+  const targets = new Map();
+  for (const [, pkg, target] of text.matchAll(/to rerun pass `-p (\S+)(?: ([^`]+))?`/g)) {
+    if (!targets.has(pkg)) targets.set(pkg, new Set());
+    targets.get(pkg).add(target || 'tests');
+  }
+  return {compiled, targets};
+}
+
+// Every member's packages tested in one cargo run, so cargo resolves their features once and
+// builds each crate once: a member tested on its own (`-p` its packages) is resolved for its
+// packages alone and rebuilds the shared crates in that feature set (run 211's Linux members:
+// built once in 715 s, then 1,551 s in all as each member rebuilt). --no-fail-fast runs every
+// test target past a failed one, and cargo's stderr names each failed target's package, which
+// gives each member its result. A package that doesn't compile stops the run before any test:
+// its member fails, and the run goes again without that member.
+export async function testAll(members, packagesOf, {dir, patch, run, env}) {
+  const outcome = {}, memberOf = new Map(members.flatMap(member => packagesOf.get(member.repo).map(name => [name, member.repo])));
+  let left = [...members];
+  const began = Date.now();
+  while (left.length) {
+    let said = '';
+    const status = await run(['test', '--locked', '--no-fail-fast', '--config', patch, ...left.flatMap(member => packagesOf.get(member.repo).flatMap(name => ['-p', name]))],
+      {cwd: dir, env, stderr: text => { said += text; }});
+    const {compiled, targets} = testFailures(said);
+    const unbuilt = new Set([...compiled].map(pkg => memberOf.get(pkg)).filter(Boolean));
+    if (status !== 0 && compiled.size) {
+      // A crate that isn't a member's (a changed member's library the workspace patches in) fails
+      // them all: nothing here says whose tests it stopped.
+      if (!unbuilt.size || [...compiled].some(pkg => !memberOf.has(pkg))) {
+        for (const member of left) outcome[member.repo] = {result: 'fail', failed: [`cargo build: ${[...compiled].join(', ')}`]};
+        break;
+      }
+      for (const repo of unbuilt) outcome[repo] = {result: 'fail', failed: [...compiled].filter(pkg => memberOf.get(pkg) === repo).map(pkg => `${pkg} (build)`)};
+      left = left.filter(member => !unbuilt.has(member.repo));
+      console.log(`== world members: ${[...unbuilt].join(', ')} didn't build; testing the rest again without them`);
+      continue;
+    }
+    for (const member of left) {
+      const failed = packagesOf.get(member.repo).flatMap(pkg => [...(targets.get(pkg) || [])].map(target => `${pkg} ${target}`));
+      outcome[member.repo] = {result: failed.length ? 'fail' : 'pass', failed};
+    }
+    // A failed run that names no package's target: every member's result is unknown, so each fails.
+    if (status !== 0 && !targets.size) for (const member of left) outcome[member.repo] = {result: 'fail', failed: ['cargo test']};
+    break;
+  }
+  const took = Math.round((Date.now() - began) / 1000);
+  console.log(`== world members: one test run, ${took}s`);
+  for (const repo of Object.keys(outcome)) outcome[repo].seconds = took;
+  return outcome;
 }
 
 // Each member's own workspace, one after another (before PIPT-119, and where the members can't be

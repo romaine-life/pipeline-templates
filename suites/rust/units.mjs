@@ -91,11 +91,13 @@ export function summarize(text) {
 
 // Runs cargo in cwd with env, its stdout read through the recording filter when it builds in a kept
 // copy; resolves with its exit status.
-export function cargoRecorded(args, {cwd, env = process.env} = {}) {
+// stderr, when given, is also handed each chunk of cargo's stderr, which still reaches the log.
+export function cargoRecorded(args, {cwd, env = process.env, stderr} = {}) {
   const tracked = builds(args, env), filter = tracked ? recordingFilter(env) : null;
   return new Promise((resolve, reject) => {
-    const child = spawn('cargo', tracked ? withMessages(args) : args, {cwd, env, stdio: ['inherit', tracked ? 'pipe' : 'inherit', 'inherit']});
+    const child = spawn('cargo', tracked ? withMessages(args) : args, {cwd, env, stdio: ['inherit', tracked ? 'pipe' : 'inherit', stderr ? 'pipe' : 'inherit']});
     if (filter) { child.stdout.setEncoding('utf8'); child.stdout.on('data', chunk => filter.write(chunk)); }
+    if (stderr) { child.stderr.setEncoding('utf8'); child.stderr.on('data', chunk => { process.stderr.write(chunk); stderr(chunk); }); }
     child.on('error', reject);
     child.on('close', status => { filter?.end(); resolve(status); });
   });

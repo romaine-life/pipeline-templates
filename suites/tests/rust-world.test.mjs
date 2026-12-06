@@ -9,7 +9,7 @@ import YAML from 'yaml';
 import {suites} from '../lib.mjs';
 import {parseGroup} from '../go/group.mjs';
 import {planOutputs} from '../default/group.mjs';
-import {dependents, isWorldBatch, lockDependents, lockPackages, parseWorld, planWorld, prepareWorld, servicesOf, testWorld, worldLockFile, worldOutputs} from '../rust/world.mjs';
+import {dependents, isWorldBatch, lockDependents, lockPackages, parseWorld, planWorld, prepareWorld, servicesOf, testAll, testFailures, testWorld, worldLockFile, worldOutputs} from '../rust/world.mjs';
 
 const sha = n => String(n).repeat(40).slice(0, 40);
 const F = 'forgejo.romaine.life';
@@ -241,10 +241,12 @@ test('the world members are tested as one workspace, built once, each keeping it
     const group = {repo: 'ordos/ordos', sha: sha(1), libraries: [{repo: 'ordos/goos', sha: sha(4), module: `${F}/ordos/goos#goos`, dir: '.', kind: 'cargo'}], members: []};
     const world = {members: [{repo: 'ordos/goos', changed: true, windows: true, tools: []}, {repo: 'ordos/music-core', changed: false, windows: true, tools: []}]};
     const calls = [], seen = {};
-    const run = (args, {cwd}) => {
+    // cargo's stderr as a run with music-cli's integration test failing prints it.
+    const run = (args, {cwd, stderr}) => {
       calls.push([path.relative(clones, cwd), args.join(' ')]);
-      if (args[0] === 'fetch') { seen.manifest = fs.readFileSync(path.join(cwd, 'Cargo.toml'), 'utf8'); seen.goos = fs.readFileSync(at('goos'), 'utf8'); seen.virtual = fs.existsSync(path.join(dir, 'ordos', 'music-core', 'Cargo.toml')); }
-      return args[0] === 'test' && args.includes('music-core') && !args.includes('--no-run') ? 101 : 0;
+      if (args[0] === 'fetch') { seen.manifest = fs.readFileSync(path.join(cwd, 'Cargo.toml'), 'utf8'); seen.goos = fs.readFileSync(at('goos'), 'utf8'); seen.virtual = fs.existsSync(path.join(dir, 'ordos', 'music-core', 'Cargo.toml')); return 0; }
+      stderr('     Running tests\\play.rs\nerror: test failed, to rerun pass `-p music-cli --test play`\nerror: 1 target failed:\n    `-p music-cli --test play`\n');
+      return 101;
     };
     const saved = {...process.env};
     process.env.PRIVATE_GIT_TOKEN = 'token';
@@ -254,14 +256,43 @@ test('the world members are tested as one workspace, built once, each keeping it
     const patch = path.resolve(root, '_group', 'world-patch.toml');
     assert.deepEqual(calls, [
       ['_group', `fetch --config ${patch}`],
-      ['_group', `test --locked --no-run --no-fail-fast --config ${patch} -p goos -p music-core -p music-cli`],
-      ['_group', `test --locked --config ${patch} -p goos`],
-      ['_group', `test --locked --config ${patch} -p music-core -p music-cli`],
+      ['_group', `test --locked --no-fail-fast --config ${patch} -p goos -p music-core -p music-cli`],
     ]);
     assert.match(seen.manifest, /members = \[\n  "ordos\/goos",\n  "ordos\/music-core\/cli",\n  "ordos\/music-core\/core",\n\]/);
     assert.doesNotMatch(seen.goos, /\[workspace\]/, "a member's clone is no workspace of its own while the members' is");
     assert.equal(seen.virtual, false, "a virtual root's manifest is set aside");
     assert.match(fs.readFileSync(patch, 'utf8'), /^\[patch\."https:\/\/forgejo\.romaine\.life\/ordos\/goos"\]\ngoos = \{ path = /);
-    assert.deepEqual(Object.fromEntries(Object.entries(outcome).map(([repo, {result, failed}]) => [repo, [result, ...failed]])), {'ordos/goos': ['pass'], 'ordos/music-core': ['fail', 'cargo test']});
+    assert.deepEqual(Object.fromEntries(Object.entries(outcome).map(([repo, {result, failed}]) => [repo, [result, ...failed]])), {'ordos/goos': ['pass'], 'ordos/music-core': ['fail', 'music-cli --test play']});
   } finally { fs.rmSync(tmp, {recursive: true, force: true}); }
+});
+
+// What cargo prints on a --no-fail-fast run, read by package (cargo 1.100's wording).
+test("a test run's failures are read by package: what didn't compile, and each failed target", () => {
+  const {compiled, targets} = testFailures([
+    'error: could not compile `bad` (lib) due to 1 previous error', 'warning: build failed, waiting for other jobs to finish...',
+    'error: could not compile `bad` (lib test) due to 1 previous error',
+    'error: test failed, to rerun pass `-p good --lib`', 'error: doctest failed, to rerun pass `-p good --doc`',
+    'error: test failed, to rerun pass `-p good --test i`', 'error: 3 targets failed:', '    `-p good --lib`'].join('\n'));
+  assert.deepEqual([...compiled], ['bad']);
+  assert.deepEqual(Object.fromEntries([...targets].map(([pkg, set]) => [pkg, [...set]])), {good: ['--lib', '--doc', '--test i']});
+});
+
+// A member whose package doesn't compile fails, and the rest are tested again without it; a crate
+// that isn't a member's fails them all.
+test("a member that doesn't build fails, and the others are tested in a run without it", async () => {
+  const members = [{repo: 'ordos/goos'}, {repo: 'ordos/music-core'}, {repo: 'ordos/kb'}];
+  const packagesOf = new Map([['ordos/goos', ['goos']], ['ordos/music-core', ['music-core', 'music-cli']], ['ordos/kb', ['kb']]]);
+  const calls = [];
+  const run = (args, {stderr}) => {
+    calls.push(args.filter((arg, i) => args[i - 1] === '-p').join(' '));
+    if (calls.length === 1) { stderr('error: could not compile `music-cli` (bin "music") due to 2 previous errors\n'); return 101; }
+    stderr('error: test failed, to rerun pass `-p kb --lib`\n');
+    return 101;
+  };
+  const outcome = await testAll(members, packagesOf, {dir: '.', patch: 'p.toml', run, env: {}});
+  assert.deepEqual(calls, ['goos music-core music-cli kb', 'goos kb']);
+  assert.deepEqual(Object.fromEntries(Object.entries(outcome).map(([repo, {result, failed}]) => [repo, [result, ...failed]])),
+    {'ordos/music-core': ['fail', 'music-cli (build)'], 'ordos/goos': ['pass'], 'ordos/kb': ['fail', 'kb --lib']});
+  const stopped = await testAll(members, packagesOf, {dir: '.', patch: 'p.toml', env: {}, run: (args, {stderr}) => { stderr('error: could not compile `logline` (lib)\n'); return 101; }});
+  assert.deepEqual(Object.values(stopped).map(({result, failed}) => [result, ...failed]), [['fail', 'cargo build: logline'], ['fail', 'cargo build: logline'], ['fail', 'cargo build: logline']]);
 });
