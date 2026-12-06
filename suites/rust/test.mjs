@@ -1,5 +1,6 @@
 import {run} from '../lib.mjs';
 import {cargoCompanions} from './companions.mjs';
+import {patchIntoConfig} from './group.mjs';
 import {cargoCache} from './cache.mjs';
 import fs from 'node:fs';
 import {goBuildEnvironment, makeTools, rustEnvironment} from './environment.mjs';
@@ -24,7 +25,13 @@ const gba = gbaFolders();
 // them; cargo fetch with the patch rewrites only those entries of the lock, so --locked holds after.
 const patches = await cargoCompanions([...(gba.includes('.') ? [] : ['.']), ...gba]);
 const patch = folder => patches.has(folder) ? ['--config', patches.get(folder)] : [];
-for (const [folder, file] of patches) run('cargo', ['fetch', '--config', file], {cwd: folder});
+// The patch also goes in the folder's own .cargo/config.toml (rust/group.mjs patchIntoConfig), so a
+// cargo the build or a test starts (ordos's build script, a compare test's second workspace) builds
+// with the same companions.
+for (const [folder, file] of patches) {
+  patchIntoConfig(folder, fs.readFileSync(file, 'utf8'));
+  run('cargo', ['fetch', '--config', file], {cwd: folder});
+}
 if (!gba.includes('.')) {
   run('cargo', ['clippy', '-j', '4', ...args, ...patch('.'), '--all-targets', '--', '-D', 'warnings']);
   // The tools its test-tool- topics select, set up for the tests on Linux (tools.mjs), and on
