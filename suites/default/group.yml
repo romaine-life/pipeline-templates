@@ -314,4 +314,8 @@ jobs:
       working-directory: ${{ steps.prepare.outputs.dir }}
       run: node ${{ github.workspace }}/_ci/suites/services.mjs stop
     needs: plan
-    if: needs.plan.outputs.images != ''
+    # Off until a batch's image can fetch what its lock names (ORD-48): the root's lock names each
+    # member at its batch commit, staged at refs/anvil/world/<n> on no branch, which cargo (here and
+    # in the Dockerfile's own build) can't fetch, so every image failed and sent world batch 9 back
+    # whole. A member's release finds no batch image and builds its own (image.mjs).
+    if: false && needs.plan.outputs.images != ''
