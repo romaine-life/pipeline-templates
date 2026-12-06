@@ -5,7 +5,8 @@
 // platform: the Go jobs run go/group.mjs, the Rust jobs rust/group.mjs, each over its own entries.
 //
 // group.mjs plan   validate the group; which platforms test which members (job outputs), and the
-//                  members' images a world batch builds (cluster-service/world-image.mjs)
+//                  members' images a world batch builds (cluster-service/world-image.mjs), and
+//                  the root's release parts it builds (release/world-release.mjs)
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {output, suiteCommit} from '../lib.mjs';
@@ -13,6 +14,7 @@ import {tofuVersion} from '../conventions.mjs';
 import {checkDispatch, describe, parseGroup, planGroup, platforms} from '../go/group.mjs';
 import {planRust} from '../rust/group.mjs';
 import {planOutputs as imageOutputs} from '../cluster-service/world-image.mjs';
+import {planRelease} from '../release/world-release.mjs';
 import {describeWorld, forgejoLock, forgejoTopics, isWorldBatch, planWorld, worldOutputs} from '../rust/world.mjs';
 import fs from 'node:fs';
 
@@ -52,4 +54,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   output('suite-sha', suiteCommit());
   for (const [name, value] of Object.entries(outputs)) output(name, value);
   output('images', imageOutputs(group, process.env.PR).images);
+  // A world batch builds its root's release once, at the commit and tag it lands (PIPT-114).
+  const release = world ? planRelease(group, process.env.PR) : {matrix: ''};
+  output('release', release.matrix);
+  output('release-tag', release.tag ?? '');
 }

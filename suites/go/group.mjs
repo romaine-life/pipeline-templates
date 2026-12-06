@@ -78,6 +78,10 @@ function folder(value, where) {
 // world batch builds once, in the batch, for the members it lands (cluster-service/world-image.mjs,
 // PIPT-110): each a library's repository at that library's commit, the tag the batch gives it, and
 // its topics, which say how its image is built.
+//
+// And release: {"repo","sha","tag"}, a world batch's root at the commit the batch lands and the
+// tag that commit takes: the batch's run builds the root's release there once, and the root's
+// release publishes that build (release/world-release.mjs, PIPT-114).
 export const versions = [1, 2, 3];
 export const kinds = ['go', 'cargo'];
 // An entry's kind: version 1's and 2's are all Go.
@@ -87,7 +91,7 @@ export const cargoNode = /^([A-Za-z0-9][-A-Za-z0-9._~/]*[A-Za-z0-9_~])#([A-Za-z0
 export function parseGroup(text) {
   let group;
   try { group = JSON.parse(text); } catch (error) { throw new Error(`group isn't JSON: ${error.message}`); }
-  fields(group, ['version', 'repo', 'sha', 'libraries', 'members', ...(group && typeof group === 'object' && 'images' in group ? ['images'] : [])], 'group');
+  fields(group, ['version', 'repo', 'sha', 'libraries', 'members', ...['images', 'release'].filter(key => group && typeof group === 'object' && key in group)], 'group');
   if (!versions.includes(group.version)) throw new Error(`group version ${JSON.stringify(group.version)}: this job reads versions ${versions.slice(0, -1).join(', ')} and ${versions.at(-1)}`);
   if (typeof group.repo !== 'string' || !repoName.test(group.repo)) throw new Error(`group repo ${JSON.stringify(group.repo)} isn't owner/name`);
   if (typeof group.sha !== 'string' || !commit.test(group.sha)) throw new Error(`group sha ${JSON.stringify(group.sha)} isn't a full commit id`);
@@ -171,6 +175,13 @@ export function parseGroup(text) {
       if (typeof image.tag !== 'string' || !/^v?\d[\w.+-]*$/.test(image.tag)) throw new Error(`${where}: tag ${JSON.stringify(image.tag)} isn't a release tag`);
       if (!Array.isArray(image.topics) || image.topics.some(topic => !validTopic(topic))) throw new Error(`${where}: topics must be a list of Forgejo topic names`);
     });
+  }
+  if ('release' in group) {
+    if (!v3) throw new Error('a group release is a version 3 group\'s');
+    fields(group.release, ['repo', 'sha', 'tag'], 'release');
+    // The root's release, at the commit the batch lands: the group's own repository and commit.
+    if (group.release.repo !== group.repo || group.release.sha !== group.sha) throw new Error(`release: ${JSON.stringify(group.release.repo)} at ${JSON.stringify(group.release.sha)} isn't the group's ${group.repo} at ${group.sha}`);
+    if (typeof group.release.tag !== 'string' || !/^v?\d[\w.+-]*$/.test(group.release.tag)) throw new Error(`release: tag ${JSON.stringify(group.release.tag)} isn't a release tag`);
   }
   return group;
 }

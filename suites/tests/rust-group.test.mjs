@@ -240,7 +240,7 @@ test('the group workflow plans once, then runs each language on each platform wh
   const rustCi = YAML.parse(fs.readFileSync(path.join(suites, 'rust/ci.yml'), 'utf8'));
   assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ['pr', 'group']);
   assert.deepEqual(workflow.concurrency, {group: 'suite-group-${{ github.repository }}-${{ inputs.pr }}', 'cancel-in-progress': true});
-  assert.deepEqual(Object.keys(workflow.jobs), ['plan', 'go-linux', 'go-windows', 'rust-linux', 'rust-windows', 'image']);
+  assert.deepEqual(Object.keys(workflow.jobs), ['plan', 'go-linux', 'go-windows', 'rust-linux', 'rust-windows', 'release', 'image']);
   assert.equal(workflow.jobs.plan.steps.find(step => step.id === 'plan').run, 'node _ci/suites/default/group.mjs plan');
   for (const platform of ['linux', 'windows']) {
     // The Go jobs are go/group.yml's, renamed.

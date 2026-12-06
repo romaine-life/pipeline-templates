@@ -164,6 +164,17 @@ test("the merged pull request's build comes first, then the landing's prebuild, 
     // A commit with no trailer never looks for a prebuild.
     seen.splice(0);
     assert.deepEqual(await findAll({cfg, plan, version: 'v0.3.7', source: null, log: quiet, find: async () => null, findPrebuilt: async () => { throw new Error('looked'); }}), {local: '', repo: '', external: ''});
+    // A commit a world batch landed looks for the batch's build last (PIPT-114), and only then.
+    const world = {root: 'o/app', batch: 20};
+    const worldAll = over => findAll({cfg, plan, version: 'v0.3.7', source: null, world, token: 'read', log: line => logs.push(line), find: async () => { seen.push('pull'); return over.pull ?? null; },
+      findPrebuilt: async () => { throw new Error('no trailer'); }, findWorld: async args => { seen.push('world'); assert.deepEqual([args.source, args.parts, args.version, args.token], [world, ['go'], 'v0.3.7', 'read']); if (over.throws) throw new Error('down'); return over.world; }});
+    seen.splice(0);
+    assert.deepEqual(await worldAll({world: {run: 169, repo: 'o/app'}}), {local: 169, repo: 'o/app', external: ''});
+    assert.deepEqual(seen.splice(0), ['pull', 'world']);
+    assert.deepEqual(await worldAll({pull: {run: 5}}), {local: 5, repo: '', external: ''});
+    assert.deepEqual(seen.splice(0), ['pull']);
+    assert.deepEqual(await worldAll({throws: true}), {local: '', repo: '', external: ''});
+    assert.match(logs.at(-1), /world batch's build failed, so the release builds: down/);
   } finally { process.chdir(from); fs.rmSync(dir, {recursive: true, force: true}); }
 });
 

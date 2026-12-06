@@ -390,11 +390,72 @@ export async function findAnvil({source,fingerprint,inputs,parts,version=process
   return null;
 }
 
+// ---- a world batch's build of its root's release (release/world-release.mjs, PIPT-114) ----
+
+// A commit a world batch landed names the batch in its trailer `Anvil-World: <root>#<batch>`.
+export const worldTrailer='Anvil-World';
+export const groupWorkflow='default/group.yml';
+export const worldReleaseMarker='CI_WORLD_RELEASE_V1 ';
+// The group workflow's release job; a matrix job's name is `release (<its values>)`.
+export const worldReleaseJob='release';
+// The batch a commit landed in, from its Anvil-World trailer, or null.
+export function batchOf(ref='HEAD',read=args=>capture('git',args)) {
+  let value;
+  try {value=read(['log','-1',`--format=%(trailers:key=${worldTrailer},valueonly)`,ref]).trim();} catch {return null;}
+  const match=/^([\w.-]+\/[\w.-]+)#([1-9]\d*)$/.exec(value.split('\n')[0] || '');
+  return match ? {root:match[1],batch:Number(match[2])} : null;
+}
+// The batch run that built this release: newest first among the root's runs of the group workflow
+// that merge-queue dispatched at this commit, the one whose plan job attests this repository at
+// this commit and tag in this batch, with this fingerprint and exactly these parts, whose release
+// jobs all passed, and which keeps each part's files for an hour or more. null (and why) when
+// there is none: the release builds. source is the commit's batch (batchOf).
+export async function findWorldRelease({source,fingerprint,parts,repository=process.env.GITHUB_REPOSITORY,sha=process.env.GITHUB_SHA,
+  version=process.env.VERSION,token,server=process.env.GITHUB_SERVER_URL,get,now=Date.now(),probe=zipReadable,pages=5,log=console.log}) {
+  if(!source)return null;
+  const where=`${source.root}'s world batch ${source.batch}`;
+  if(!token){log(`This commit landed in ${where}, but the job has no read token for its run; building`);return null;}
+  if(source.root!==repository){log(`This commit landed in ${where}, whose run builds ${source.root}'s release, not ${repository}'s; building`);return null;}
+  const url=`${server}/api/v1/repos/${source.root}`;
+  get??=(address,options={})=>request(address,{...options,token});
+  const ids=[...parts].sort();
+  const attests=proof=>proof.batch===source.batch && proof.root===source.root && proof.repo===repository && proof.commit===sha && proof.tag===version;
+  const refused=[];
+  for(let page=1;page<=pages;page++) {
+    const listing=await get(`${url}/actions/runs?limit=50&page=${page}`);
+    const runs=(listing.workflow_runs || []).filter(run=>run.workflow_id===groupWorkflow && dispatchedRun(run) && run.trigger_user?.login===anvilUser && run.commit_sha===sha).sort((a,b)=>b.id-a.id);
+    for(const run of runs) {
+      const refuse=why=>refused.push(`run ${run.id}: ${why}`);
+      const jobs=await get(`${url}/actions/runs/${run.id}/jobs`),plan=jobs.find(job=>job.name==='plan');
+      if(plan?.status!=='success'){refuse(`its plan job is ${plan?.status ?? 'absent'}`);continue;}
+      const proof=(await logProofs(plan,worldReleaseMarker,get,url)).find(attests);
+      if(!proof){refuse(`its plan job attests no release of ${repository} at ${sha.slice(0,12)} and ${version} in batch ${source.batch}`);continue;}
+      if(proof.fingerprint!==fingerprint){refuse(`it built fingerprint ${proof.fingerprint}, not this release's ${fingerprint}`);continue;}
+      if(!Array.isArray(proof.parts) || [...proof.parts].sort().join('\0')!==ids.join('\0')){refuse(`it built the parts ${JSON.stringify(proof.parts)}, not ${JSON.stringify(ids)}`);continue;}
+      const built=jobs.filter(job=>job.name===worldReleaseJob || job.name.startsWith(`${worldReleaseJob} (`));
+      if(built.length!==ids.length || built.some(job=>job.status!=='success')){refuse(`its release jobs are ${built.map(job=>`${job.name} ${job.status}`).join(', ') || 'absent'}`);continue;}
+      const artifacts=await get(`${url}/actions/runs/${run.id}/artifacts`);
+      const keep=ids.map(id=>artifacts.find(artifact=>artifact.name===prebuiltName(repository,id) && !artifact.expired && Date.parse(artifact.expires_at)>now+3600e3));
+      if(keep.some(artifact=>!artifact)){refuse(`keeps no ${ids.filter((id,i)=>!keep[i]).map(id=>prebuiltName(repository,id)).join(', ')} for an hour more`);continue;}
+      // The finalize job downloads with the same kind of token: proven here, while building is still the fallback.
+      if(!await probe(`${url}/actions/artifacts/${keep[0].id}/zip`,token))throw new Error(`run ${run.id}'s files can't be downloaded with a read token`);
+      log(`${where}'s run ${run.html_url || run.id} built this release at this commit and tag from these exact inputs; publishing its files`);
+      return {run:run.id,repo:source.root,artifacts:keep};
+    }
+    if((listing.workflow_runs || []).length<50)break;
+  }
+  log(`No run of ${where} built this release from these exact inputs; building`);
+  for(const line of refused)log(`  ${line}`);
+  return null;
+}
+
 // The merge's reserve job: the runs whose files this release publishes, the local parts'
 // (prior-run: the merged PR's run, or, for a commit anvil pushed from a landing's plan, the
 // prebuild run in prior-repo) and each external part's (prior-external, {part: run}); a part
 // with none builds. A lookup that fails builds, as every release did before.
-export async function findAll({cfg,plan,version,find=findPrior,findExternal=findPriorExternal,findPrebuilt=findAnvil,source=null,token,log=console.log}) {
+// A commit a world batch landed (its Anvil-World trailer, world) publishes the root's release that
+// the batch's run built (release/world-release.mjs, PIPT-114).
+export async function findAll({cfg,plan,version,find=findPrior,findExternal=findPriorExternal,findPrebuilt=findAnvil,findWorld=findWorldRelease,source=null,world=null,token,log=console.log}) {
   let local=null,repo='';const external={};
   // A release whose own part is only its joined image builds nothing here: the image's PR build
   // is found by its own fingerprint (cluster-service/prior-image.mjs).
@@ -411,6 +472,10 @@ export async function findAll({cfg,plan,version,find=findPrior,findExternal=find
       try {local=await findPrebuilt({source,fingerprint,inputs,parts:plan.matrix.include,version,token,log});repo=local?.repo ?? '';}
       catch(error){log(`::warning::Looking for the landing's prebuild failed, so the release builds: ${error.message}`);}
     }
+    if(!local && world && fingerprint) {
+      try {local=await findWorld({source:world,fingerprint,parts:plan.matrix.include.map(part=>part.id),version,token,log});repo=local?.repo ?? '';}
+      catch(error){log(`::warning::Looking for the world batch's build failed, so the release builds: ${error.message}`);}
+    }
   }
   for(const part of plan.external) {
     try {const prior=await findExternal({fingerprint:externalFingerprint({cfg,part,version}),part});if(prior)external[part.id]=prior.run;}
@@ -426,7 +491,7 @@ if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.
     const {parseCompanions}=await import('../companions.mjs');
     attest(buildFingerprint({cfg,version:process.env.VERSION,plan,companions:parseCompanions()}));
   } else if(command==='find') {
-    const prior=await findAll({cfg,plan,version:process.env.VERSION,source:commitTrailer(),token:process.env.READ_TOKEN});
+    const prior=await findAll({cfg,plan,version:process.env.VERSION,source:commitTrailer(),world:batchOf(),token:process.env.READ_TOKEN});
     output('prior-run',prior.local);
     output('prior-repo',prior.repo);
     output('prior-external',prior.external);
