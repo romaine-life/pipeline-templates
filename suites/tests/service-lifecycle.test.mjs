@@ -87,7 +87,10 @@ test('GreenMail starts with its two accounts and hands the tests its TLS ports a
       certificate:async(host,port)=>{assert.equal(host,'172.18.0.3');assert.ok([3465,3993,3995].includes(port));return 'PEM\n';}
     };
     const env=await startServices({greenmail:`example/greenmail@sha256:${'b'.repeat(64)}`},deps);
-    assert.equal(run[run.indexOf('-e')+1],'GREENMAIL_OPTS=-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=alice:secret@example.com,bob:secret@example.com -Dgreenmail.users.login=email');
+    assert.equal(run[run.indexOf('-e')+1],'GREENMAIL_OPTS=-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=alice:secret@example.com,bob:secret@example.com -Dgreenmail.users.login=email -Dgreenmail.startup.timeout=180000');
+    // Healthy means each account signs in, not only that the ports answer (TUI-19).
+    const health=run[run.indexOf('--health-cmd')+1];
+    for(const login of ['"alice@example.com secret"','"bob@example.com secret"'])assert.ok(health.includes(login),login);
     assert.deepEqual([env.IMAP_HOST,env.SMTPS_PORT,env.IMAPS_PORT,env.POP3S_PORT,env.POP3_PORT],['172.18.0.3','3465','3993','3995','3110']);
     assert.equal(path.dirname(env.GREENMAIL_CERT),dir);assert.equal(fs.readFileSync(env.GREENMAIL_CERT,'utf8'),'PEM\n');
     stopServices({read:()=>'',execute:()=>{}});

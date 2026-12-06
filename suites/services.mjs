@@ -10,6 +10,17 @@ import {config} from './config.mjs';
 import {dockerEvents} from './docker-events.mjs';
 export const ownerLabel='life.romaine.ci.services';
 export const greenmailUsers=['alice:secret@example.com','bob:secret@example.com'];
+// Each account's IMAP sign-in: its whole address and its password. GreenMail makes the accounts
+// only once its servers are up, so it is ready when these sign in, not when its ports answer.
+export const greenmailLogins=greenmailUsers.map(user=>{
+  const [name,rest]=user.split(':'),at=rest.lastIndexOf('@');
+  return [`${name}${rest.slice(at)}`,rest.slice(0,at)];
+});
+// How long (ms) GreenMail waits for each of its servers to start. At its default of 2 s, a slow
+// start on a busy runner throws before GreenMail makes any account, while the servers that did
+// start go on answering, so every sign-in the tests make is refused (TUI-19). It matches the
+// readiness deadline.
+export const greenmailStartupTimeout=180000;
 // Forgejo's site administrator: the start makes its password, then asks Forgejo for its token,
 // with the scopes an OpenTofu provider's tests need.
 export const forgejoAdmin='tfadmin';
@@ -138,6 +149,22 @@ export async function probeService(name,host) {
       if(!greeting.test(bytes.toString()))throw new Error('GreenMail readiness greeting failed');
       finish();
     });
+    // Each account signs in from the job, as the tests will.
+    for(const [login,password]of greenmailLogins) {
+      let sent=false;
+      await connection(host,3143,()=>{},(bytes,socket,finish)=>{
+        const lines=bytes.toString().split('\r\n').slice(0,-1);
+        if(!sent) {
+          if(!lines.length)return;
+          if(!lines[0].startsWith('* OK'))throw new Error('GreenMail readiness greeting failed');
+          sent=true;socket.write(`a1 LOGIN ${login} ${password}\r\n`);return;
+        }
+        const reply=lines.find(line=>line.startsWith('a1 '));
+        if(!reply)return;
+        if(!reply.startsWith('a1 OK'))throw new Error(`GreenMail refused ${login}'s sign-in`);
+        socket.write('a2 LOGOUT\r\n');finish();
+      });
+    }
   } else if(name==='forgejo') {
     const response=await fetch(`http://${host}:3000/api/healthz`,{signal:AbortSignal.timeout(3000)});
     if(!response.ok)throw new Error(`Forgejo health HTTP ${response.status}`);
@@ -157,7 +184,8 @@ const healthChecks={
   postgres:'pg_isready -q -h 127.0.0.1 -U postgres -d postgres',
   manticore:`response=$(wget -q -O - --timeout=2 --tries=1 --post-data='query=SHOW TABLES' 'http://127.0.0.1:9308/sql?mode=raw') && printf '%s' "$response" | grep -Eq '"error"[[:space:]]*:[[:space:]]*""'`,
   forgejo:'wget -q -O /dev/null http://127.0.0.1:3000/api/healthz',
-  greenmail:String.raw`bash -ec 'exec 3<>/dev/tcp/127.0.0.1/3025; IFS= read -r smtp <&3; [[ "$smtp" == 220\ * ]]; exec 3<&-; exec 3>&-; exec 4<>/dev/tcp/127.0.0.1/3143; IFS= read -r imap <&4; [[ "$imap" == \*\ OK* ]]; exec 4<&-; exec 4>&-; for port in 3110 3465 3993 3995; do exec 5<>/dev/tcp/127.0.0.1/$port; exec 5<&-; exec 5>&-; done'`
+  // Healthy once every port answers and each account signs in over IMAP (greenmailLogins).
+  greenmail:String.raw`bash -ec 'exec 3<>/dev/tcp/127.0.0.1/3025; IFS= read -r smtp <&3; [[ "$smtp" == 220\ * ]]; exec 3<&-; exec 3>&-; exec 4<>/dev/tcp/127.0.0.1/3143; IFS= read -r imap <&4; [[ "$imap" == \*\ OK* ]]; exec 4<&-; exec 4>&-; for port in 3110 3465 3993 3995; do exec 5<>/dev/tcp/127.0.0.1/$port; exec 5<&-; exec 5>&-; done; for login in ${greenmailLogins.map(pair=>`"${pair.join(' ')}"`).join(' ')}; do exec 6<>/dev/tcp/127.0.0.1/3143; IFS= read -r imap <&6; printf "a1 LOGIN %s\r\n" "$login" >&6; IFS= read -r reply <&6; printf "a2 LOGOUT\r\n" >&6; exec 6<&-; exec 6>&-; [[ "$reply" == "a1 OK"* ]]; done'`
 };
 export async function watchHealth(id,names,{subscribe=dockerEvents,timeout=180000,schedule=setTimeout,cancel=clearTimeout}={}) {
   const pending=new Set(names.map(name=>`${id}-${name}`)),controller=new AbortController();
@@ -195,7 +223,8 @@ export async function startServices(services=config().service || {},{read=captur
   for(const [name,image]of Object.entries(services)) {
     // GreenMail has two accounts, as Postgres signs in postgres on trust: alice@example.com and
     // bob@example.com, password secret, each signing in with its whole address.
-    const mail=['-Dgreenmail.setup.test.all','-Dgreenmail.hostname=0.0.0.0',`-Dgreenmail.users=${greenmailUsers.join(',')}`,'-Dgreenmail.users.login=email'];
+    const mail=['-Dgreenmail.setup.test.all','-Dgreenmail.hostname=0.0.0.0',`-Dgreenmail.users=${greenmailUsers.join(',')}`,'-Dgreenmail.users.login=email',
+      `-Dgreenmail.startup.timeout=${greenmailStartupTimeout}`];
     if(name==='forgejo') {state.forgejo={password:randomBytes(24).toString('hex')};fs.writeFileSync(stateFile(),JSON.stringify(state));}
     const env=name==='postgres' ? ['-e','POSTGRES_HOST_AUTH_METHOD=trust'] : name==='greenmail' ? ['-e',`GREENMAIL_OPTS=${mail.join(' ')}`]
       : name==='forgejo' ? ['-e',`FORGEJO_ADMIN_PASSWORD=${state.forgejo.password}`,'--entrypoint','sh'] : [];
