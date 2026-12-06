@@ -4,6 +4,7 @@ import {capture, run} from '../lib.mjs';
 import {config} from '../config.mjs';
 import {cargoCache} from './cache.mjs';
 import {cargoCompanions} from './companions.mjs';
+import {patchIntoConfig} from './group.mjs';
 import {runCargo} from './progress.mjs';
 import {phases} from '../progress.mjs';
 import {goBuildEnvironment, makeTools, rustEnvironment} from './environment.mjs';
@@ -71,7 +72,9 @@ async function compile() {
   // library's new code builds as the set would land (MQ-31). A merge's release has none.
   const patches=await cargoCompanions(['.']);
   const patch=patches.has('.') ? ['--config',patches.get('.')] : [];
-  if(patch.length)run('cargo',['fetch',...patch]);
+  // In the workspace's own .cargo/config.toml too, so a cargo the build starts (ordos's build script)
+  // builds with the same companions (rust/group.mjs patchIntoConfig, as rust/test.mjs does).
+  if(patch.length){patchIntoConfig('.',fs.readFileSync(patches.get('.'),'utf8'));run('cargo',['fetch',...patch]);}
   // A build that stamps its components at run time (ordos) compiles without the release stamps.
   const compiled = process.env;
   if (rustStampsAtRun(manifest)) process.env = compileEnvironment(compiled, true);
