@@ -55,7 +55,13 @@ export function testJobs(suite,cfg,needed) {
 // companions (companions.mjs), which the go and rust suites' tests build with: with any, those
 // tests run whatever files changed, since what they build isn't all in the pull request's files,
 // and the test jobs get them as the companions output.
-export async function suiteScope(suite, {cfg, files, base, repository, event, suiteSHA = suiteCommit(), passed = () => false, companions = []}) {
+// world is the root of the world the repository is a member of ('' for none, world.mjs): a
+// member's rust suite runs none of its build and test jobs (check-test-linux, check-test-windows,
+// check-services, which hold clippy and cargo test), since the world's batch builds the root once,
+// on each platform, with the change in place, and that is its test (PIPT-107, Nelson 2026-12-05:
+// "we DO NOT WANT TO WASTE TIME WITH POINTLESS CI"). Format and the lints that build nothing
+// (typos, machete, audit) still run.
+export async function suiteScope(suite, {cfg, files, base, repository, event, suiteSHA = suiteCommit(), passed = () => false, companions = [], world = ''}) {
   const outputs = {};
   const output = (name, value) => { outputs[name] = String(value); };
   // What each check sees changed: a source whose change only edited comments is none to a check
@@ -101,10 +107,13 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
   output('has-services', Object.keys(cfg.service || {}).length > 0);
   if (companionReaders.includes(suite)) output('companions', JSON.stringify(companions));
   // The test jobs, by the one platform rule the go group job reads too (testJobs).
-  const tests = testJobs(suite, cfg, variant => run(`${suite}.test`, variant));
+  // A world member's rust suite builds and tests nothing of its own (world, above).
+  const own = !(suite === 'rust' && world);
+  const tests = testJobs(suite, cfg, variant => own && run(`${suite}.test`, variant));
   output('platforms', JSON.stringify(tests.platforms));
   output('test-linux', tests.linux);
   output('test-windows', tests.windows);
+  if (suite === 'rust') output('world', world);
   output('service-test', tests.services);
   output('parse-legacy', suite === 'powershell' && cfg.powershell?.windowsPowerShell === true && run('powershell.parse', 'windows-legacy'));
   output('suite-sha', suiteSHA);
@@ -146,7 +155,7 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
 export async function scope(suite) {
   const cfg = config(), event = process.env.GITHUB_EVENT_NAME;
   const files = event === 'pull_request' || !event ? changed() : [];
-  let reuse, companions = [];
+  let reuse, companions = [], world = '';
   if(process.env.GITHUB_ACTIONS==='true' && event==='pull_request') {
     // The go and rust suites' tests and the release suite's build use the pull request's companions, read once here with
     // the job's read token (READ_TOKEN), so the fingerprints and the test jobs name the same heads;
@@ -156,11 +165,17 @@ export async function scope(suite) {
       const {readCompanions}=await import('./companions.mjs');
       companions=await readCompanions({repo: currentRepository(), number: Number(process.env.PR), token: process.env.READ_TOKEN});
     }
+    // Whether the repository is in a world (world.mjs), read as anvil reads it, with the same token.
+    if(suite==='rust') {
+      if(!process.env.READ_TOKEN)throw new Error("the rust suite reads whether the repository is in a world with the job's read token (actions/forgejo-token): READ_TOKEN");
+      const {worldOf}=await import('./world.mjs');
+      world=await worldOf(currentRepository(), {token: process.env.READ_TOKEN});
+    }
     if(!process.env.TOKEN)throw new Error('check reuse scope requires the Actions token');
     const {plan,attest}=await import('./reuse.mjs');reuse=await plan(suite,cfg,{companions});attest(reuse.checks);
   }
   const {outputs} = await suiteScope(suite, {cfg, files, base: process.env.BASE, repository: currentRepository(), event,
-    suiteSHA: reuse?.suiteSHA || suiteCommit(), passed: key => Boolean(reuse?.checks[key]?.pass), companions});
+    suiteSHA: reuse?.suiteSHA || suiteCommit(), passed: key => Boolean(reuse?.checks[key]?.pass), companions, world});
   for (const [name, value] of Object.entries(outputs)) output(name, value);
   output('fingerprints', JSON.stringify(reuse?.checks || {}));
   output('reuse', Object.values(reuse?.checks || {}).some(entry => entry.pass));

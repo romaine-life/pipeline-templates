@@ -30,12 +30,12 @@ jobs:
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
-    # Only a repository that takes part in sets (anvil-sets) reads its pull request's companions,
-    # with a read token made for it (inputs.mjs inSets).
+    # Only a repository that takes part in sets (anvil-sets) reads its pull request's companions
+    # (inputs.mjs inSets); every repository reads whether it is in a world (world.mjs), both with
+    # this read token.
     - run: node _ci/suites/inputs.mjs sets
       id: sets
     - id: forgejo-read
-      if: steps.sets.outputs.in == 'true'
       uses: ./_ci/actions/forgejo-token
       with:
         access: read
@@ -44,7 +44,7 @@ jobs:
       env:
         BASE: ${{ github.event.pull_request.base.sha }}
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        READ_TOKEN: ${{ steps.sets.outputs.in == 'true' && steps.forgejo-read.outputs.token || '' }}
+        READ_TOKEN: ${{ steps.forgejo-read.outputs.token }}
         PR: ${{ github.event.pull_request.number }}
     if: github.event_name == 'pull_request' && !github.event.plan
     outputs:
@@ -68,6 +68,7 @@ jobs:
       greenmail: ${{ steps.scope.outputs.greenmail }}
       has-services: ${{ steps.scope.outputs.has-services }}
       companions: ${{ steps.scope.outputs.companions }}
+      world: ${{ steps.scope.outputs.world }}
       go: ${{ steps.scope.outputs.go }}
       test-linux: ${{ steps.scope.outputs.test-linux }}
       test-windows: ${{ steps.scope.outputs.test-windows }}

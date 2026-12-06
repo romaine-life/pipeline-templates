@@ -251,9 +251,15 @@ test("the go and rust suites read the companions in the scope job and build each
     const read = scope.steps.findIndex(step => step.id === 'forgejo-read'), step = scope.steps.findIndex(step => step.id === 'scope');
     assert.ok(sets >= 0 && sets < read && read < step, suite);
     assert.deepEqual(scope.steps[sets], {run: 'node _ci/suites/inputs.mjs sets', id: 'sets'});
-    // The read token is made only for a repository that takes part in sets (anvil-sets).
-    assert.deepEqual(scope.steps[read], {id: 'forgejo-read', if: "steps.sets.outputs.in == 'true'", uses: './_ci/actions/forgejo-token', with: {access: 'read'}});
-    assert.equal(scope.steps[step].env.READ_TOKEN, "${{ steps.sets.outputs.in == 'true' && steps.forgejo-read.outputs.token || '' }}");
+    // The go suite makes the read token only for a repository that takes part in sets (anvil-sets);
+    // the rust suite for every one, which reads with it whether it is in a world (world.mjs).
+    if (suite === 'rust') {
+      assert.deepEqual(scope.steps[read], {id: 'forgejo-read', uses: './_ci/actions/forgejo-token', with: {access: 'read'}});
+      assert.equal(scope.steps[step].env.READ_TOKEN, '${{ steps.forgejo-read.outputs.token }}');
+    } else {
+      assert.deepEqual(scope.steps[read], {id: 'forgejo-read', if: "steps.sets.outputs.in == 'true'", uses: './_ci/actions/forgejo-token', with: {access: 'read'}});
+      assert.equal(scope.steps[step].env.READ_TOKEN, "${{ steps.sets.outputs.in == 'true' && steps.forgejo-read.outputs.token || '' }}");
+    }
     assert.equal(scope.steps[step].env.PR, '${{ github.event.pull_request.number }}');
     assert.equal(scope.outputs.companions, '${{ steps.scope.outputs.companions }}');
     const tests = Object.values(workflow.jobs).flatMap(job => job.steps.filter(each => each.run === `node _ci/suites/${suite}/test.mjs`));
