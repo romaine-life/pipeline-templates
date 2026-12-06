@@ -2,6 +2,8 @@ import child from 'node:child_process';
 import {syncBuiltinESMExports} from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
+import {EventEmitter} from 'node:events';
+import {PassThrough} from 'node:stream';
 import YAML from 'yaml';
 const log = value => fs.appendFileSync(process.env.PROBE_LOG, `${JSON.stringify(value)}\n`);
 child.spawnSync = (command, args, options) => {
@@ -70,6 +72,15 @@ child.spawnSync = (command, args, options) => {
   if (command === 'docker' && args[0] === 'save') fs.writeFileSync(path.resolve(options.cwd || '.', args[args.indexOf('-o') + 1]), 'image');
   if (command === 'kustomize' || command === 'helm') stdout = `kind: Pod\nspec:\n  containers:\n    - image: forgejo.romaine.life/test/probe@sha256:${'b'.repeat(64)}\n`;
   return {status:0,stdout};
+};
+// cargo's build runs through spawn, its stderr read as it comes (rust/progress.mjs): the same
+// stub, answered as a process that has ended.
+child.spawn = (command, args, options) => {
+  const result = child.spawnSync(command, args, options), process = new EventEmitter();
+  process.stderr = new PassThrough();
+  process.stderr.end();
+  setImmediate(() => process.emit('close', result.status));
+  return process;
 };
 syncBuiltinESMExports();
 globalThis.fetch = async (url, options = {}) => {

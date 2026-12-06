@@ -171,8 +171,8 @@ test("cargo reaches each held crate by the URL its lock writes, and every other 
     ['url.https://github.com/raphamorim/rio.insteadOf', 'https://github.com/raphamorim/rio']]);
   // The routes come after git settings the job already has, and the build's own sign-in after them.
   const env = buildEnvironment({env: {GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'a.b', GIT_CONFIG_VALUE_0: 'c'}, member: {repo: 'o/a', tag: 'v1', commit: sha(4), topics: []}, part: {toolchain: 'rust', id: 'rust'},
-    dir: 'd', token: 't', plan: 'p1', gomodcache: 'g', cargoHome: 'h', routes: [['url.x.insteadOf', 'y']]});
-  assert.deepEqual([env.CARGO_HOME, env.CARGO_NET_GIT_FETCH_WITH_CLI, env.GIT_CONFIG_COUNT, env.GIT_CONFIG_KEY_0, env.GIT_CONFIG_KEY_1, env.GIT_CONFIG_VALUE_1], ['h', 'true', '2', 'a.b', 'url.x.insteadOf', 'y']);
+    dir: 'd', token: 't', plan: 'p1', gomodcache: 'g', ownCargoHome: true, routes: [['url.x.insteadOf', 'y']]});
+  assert.deepEqual([env.CI_CARGO_HOME_BESIDE, env.CARGO_NET_GIT_FETCH_WITH_CLI, env.GIT_CONFIG_COUNT, env.GIT_CONFIG_KEY_0, env.GIT_CONFIG_KEY_1, env.GIT_CONFIG_VALUE_1], ['1', 'true', '2', 'a.b', 'url.x.insteadOf', 'y']);
   assert.deepEqual(addGitConfig(env, [['url.x.insteadOf', 'y'], ['http.z.extraheader', 'w']]), {GIT_CONFIG_KEY_2: 'http.z.extraheader', GIT_CONFIG_VALUE_2: 'w', GIT_CONFIG_COUNT: '3'});
 });
 
@@ -296,7 +296,7 @@ test("each part builds with the release build job's environment, as its app, thr
     assert.equal(seen[2].env.RELEASE_TARGET, 'windows-amd64-c-shared');
     // With no crate held at a predicted tag, Cargo's home and git's settings are the runner's.
     assert.equal(first.env.CARGO_HOME, undefined);
-    assert.equal(fs.existsSync(path.join(root, 'prebuild-cargo')), false);
+    assert.equal(first.env.CI_CARGO_HOME_BESIDE, undefined);
     assert.equal(first.env.GIT_CONFIG_COUNT, undefined);
     // No build sees the runner's artifact or cache service: only the loop keeps files, after the build.
     for (const {env: buildEnv} of seen) for (const name of ['ACTIONS_RUNTIME_TOKEN', 'ACTIONS_RESULTS_URL', 'ACTIONS_RUNTIME_URL', 'ACTIONS_CACHE_URL']) assert.equal(buildEnv[name], undefined, name);
@@ -375,9 +375,10 @@ test("a set's members' planned commits, each its pull request's change with its 
   } finally { origin.remove(); fs.rmSync(dir, {recursive: true, force: true}); }
 });
 
-// A plan holding a crate at a predicted tag builds with Cargo's home of the job's own, so that tag
-// never enters the runner's shared caches; one holding none uses the runner's (join-ci-review).
-test("Cargo's home is the job's own only while a crate is held at a predicted tag", async () => {
+// A plan holding a crate at a predicted tag builds with Cargo's home of the prebuild's own, so that
+// tag never enters the runner's shared caches; one holding none uses the runner's (join-ci-review).
+// The rust suite keeps that home with the build folder copy it claims (ORD-42; cache.test.mjs).
+test("Cargo's home is the prebuild's own only while a crate is held at a predicted tag", async () => {
   const root = temp('build-all-cargo'), seen = [];
   const lock = `version = 4\n\n[[package]]\nname = "lib"\nversion = "0.1.0"\nsource = "git+https://forgejo.test/o/lib.git?tag=v0.1.1#${sha(9)}"\n`;
   const dir = path.join(root, '_prebuild', 'o', 'app');
@@ -391,10 +392,9 @@ test("Cargo's home is the job's own only while a crate is held at a predicted ta
   const env = {PATH: process.env.PATH, GITHUB_SERVER_URL: 'https://forgejo.test', GITHUB_REPOSITORY: 'o/lib', RUNNER_TEMP: root};
   try {
     await buildAll({plan, builds, root, env, token: async () => 'read', log: () => {},
-      run: async (_, buildEnv) => { seen.push({...buildEnv, home: fs.existsSync(buildEnv.CARGO_HOME || '')}); }, keep: async () => 1});
-    assert.equal(seen[0].CARGO_HOME, path.join(root, 'prebuild-cargo'));
-    assert.equal(seen[0].home, true);
-    assert.equal(fs.existsSync(path.join(root, 'prebuild-cargo')), false, 'gone after');
+      run: async (_, buildEnv) => { seen.push(buildEnv); }, keep: async () => 1});
+    assert.equal(seen[0].CI_CARGO_HOME_BESIDE, '1');
+    assert.equal(seen[0].CARGO_HOME, undefined, "the build sets it, for the build folder copy it claims");
   } finally {
     fs.rmSync(root, {recursive: true, force: true});
   }

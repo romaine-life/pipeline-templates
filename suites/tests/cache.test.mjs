@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {claimCopy, targetDirectory} from '../rust/cache.mjs';
+import {cargoHomeFor, claimCopy, targetDirectory} from '../rust/cache.mjs';
 test('Cargo reuses each job folder and removes the old toolchain only', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-cache-'));
   try {
@@ -46,17 +46,42 @@ test('a claimed copy goes to the next run, and a claim whose run is gone is take
     assert.equal(fs.readFileSync(path.join(dir, 'test.3.claim'), 'utf8'), String(process.pid));
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 });
+// A prebuild's own Cargo home (release/group.mjs) is kept for its build folder copy, at a short path,
+// reading the registry as the runner's home does (ORD-42).
+test("Cargo's home kept for a build folder copy takes the runner's config, and keeps what it holds", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-home-')), saved = process.env.CI_CACHE_ROOT;
+  process.env.CI_CACHE_ROOT = path.join(root, 'cache');
+  try {
+    const runner = path.join(root, 'runner');
+    fs.mkdirSync(runner);
+    fs.writeFileSync(path.join(runner, 'config.toml'), '[source.crates-io]\nreplace-with = "home"\n');
+    const home = cargoHomeFor('ordos-ordos', 'build-windows-win32', {CARGO_HOME: runner});
+    assert.match(path.relative(process.env.CI_CACHE_ROOT, home), /^cargo-home[\\/][0-9a-f]{12}$/);
+    assert.equal(fs.readFileSync(path.join(home, 'config.toml'), 'utf8'), '[source.crates-io]\nreplace-with = "home"\n');
+    fs.mkdirSync(path.join(home, 'registry'));
+    fs.writeFileSync(path.join(runner, 'config.toml'), '# changed\n');
+    assert.equal(cargoHomeFor('ordos-ordos', 'build-windows-win32', {CARGO_HOME: runner}), home);
+    assert.equal(fs.readFileSync(path.join(home, 'config.toml'), 'utf8'), '# changed\n');
+    assert.ok(fs.existsSync(path.join(home, 'registry')), 'what the home holds stays for the next run');
+    assert.notEqual(cargoHomeFor('ordos-ordos', 'build-windows-win32.2', {CARGO_HOME: runner}), home, 'another copy has its own');
+    assert.notEqual(cargoHomeFor('ordos-shows', 'build-windows-win32', {CARGO_HOME: runner}), home, 'another repository has its own');
+  } finally {
+    if (saved === undefined) delete process.env.CI_CACHE_ROOT; else process.env.CI_CACHE_ROOT = saved;
+    fs.rmSync(root, {recursive: true, force: true});
+  }
+});
 // Two runs of one job that overlap build in different copies; the copy is free again once its run
 // ends (PIPT-91). Each run is a real process through cargoCache, flock on Linux, a claim elsewhere.
+// A prebuild's Cargo home goes with its copy, so it is never shared by two runs either (ORD-42).
 test('overlapping runs of one job get separate build folders', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-overlap-'));
   const script = path.join(root, 'job.mjs');
   fs.writeFileSync(script, `import {cargoCache} from ${JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '../rust/cache.mjs')).href)};
 cargoCache('test', '1.100.0');
-process.stdout.write(process.env.CARGO_BUILD_BUILD_DIR + String.fromCharCode(10));
+process.stdout.write(process.env.CARGO_BUILD_BUILD_DIR + '|' + process.env.CARGO_HOME + String.fromCharCode(10));
 process.stdin.resume();
 `);
-  const env = {...process.env, CI_CACHE_ROOT: path.join(root, 'cache'), RUNNER_TEMP: path.join(root, 'temp'), GITHUB_REPOSITORY: 'test/probe'};
+  const env = {...process.env, CI_CACHE_ROOT: path.join(root, 'cache'), RUNNER_TEMP: path.join(root, 'temp'), GITHUB_REPOSITORY: 'test/probe', CI_CARGO_HOME_BESIDE: '1'};
   for (const name of ['CI_CARGO_LOCKED', 'CI_CARGO_COPY', 'GITHUB_JOB']) delete env[name];
   const runs = [];
   const start = async () => {
@@ -74,7 +99,8 @@ process.stdin.resume();
       child.once('error', reject);
       child.once('exit', code => reject(new Error(`run exited ${code} before reporting its folder`)));
     });
-    return {child, folder};
+    const [build, home] = folder.split('|');
+    return {child, folder: build, home};
   };
   const end = async child => { const exit = new Promise(resolve => child.once('exit', resolve)); child.stdin.end(); assert.equal(await exit, 0); };
   try {
@@ -82,9 +108,12 @@ process.stdin.resume();
     assert.notEqual(first.folder, second.folder);
     assert.equal(path.basename(first.folder), 'test');
     assert.equal(path.basename(second.folder), 'test.2');
+    assert.notEqual(first.home, second.home);
+    assert.equal(path.dirname(first.home), path.join(root, 'cache', 'cargo-home'));
     await end(first.child);
     const third = await start();
     assert.equal(third.folder, first.folder);
+    assert.equal(third.home, first.home, "the copy's next run finds its Cargo home as it was left");
     await end(second.child); await end(third.child);
   } finally {
     for (const child of runs) if (child.exitCode === null) child.kill();

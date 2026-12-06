@@ -39,9 +39,9 @@
 // building member's planned lock takes at a planned commit (the library's, or another member's
 // bump) is read from a repository of the run's own holding that commit at its predicted tag, made
 // again here and checked as a member's commit is; cargo reaches it through git's insteadOf, with a
-// CARGO_HOME of the job's own, so a predicted tag never enters the runner's shared cargo caches.
+// CARGO_HOME of the prebuild's own, kept with its build folder (rust/cache.mjs cargoHomeFor),
+// so a predicted tag never enters the runner's shared cargo caches.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -442,13 +442,13 @@ export function goProxy({plan, token, shared, home = 'https://artifacts.home.rom
 // the build, so no app's build-time code can reach another app's artifacts.
 export const runnerServices = ['ACTIONS_RUNTIME_TOKEN', 'ACTIONS_RESULTS_URL', 'ACTIONS_RUNTIME_URL', 'ACTIONS_CACHE_URL'];
 // The environment of one part's build: the release suite's build job's step env, the run's own
-// names given as the member's, the module proxies above, and cargo's home of the job's own with
-// git sending each taken crate to its plan repository (routes, cargoRoutes), without the runner's
-// services.
-export function buildEnvironment({env, member, part, dir, token, plan, gomodcache, cargoHome, routes = []}) {
+// names given as the member's, the module proxies above, and cargo's home of the prebuild's own
+// (kept with its build folder, rust/cache.mjs) with git sending each taken crate to its plan
+// repository (routes, cargoRoutes), without the runner's services.
+export function buildEnvironment({env, member, part, dir, token, plan, gomodcache, ownCargoHome = false, routes = []}) {
   const kept = Object.fromEntries(Object.entries(env).filter(([name]) => !runnerServices.includes(name)));
   return {...kept,
-    ...(cargoHome ? {CARGO_HOME: cargoHome} : {}),
+    ...(ownCargoHome ? {CI_CARGO_HOME_BESIDE: '1'} : {}),
     ...(routes.length ? {CARGO_NET_GIT_FETCH_WITH_CLI: 'true', ...addGitConfig(kept, routes)} : {}),
     VERSION: member.tag, RELEASE_TOOLCHAIN: part.toolchain, RELEASE_PART: part.id, RELEASE_TARGET: part.target || '',
     RELEASE_FEATURES: part.features || '', RELEASE_NO_DEFAULT: String(part.noDefault ?? false),
@@ -468,15 +468,16 @@ export async function buildAll({plan, builds, root = '.', env = process.env, tok
   const held = new Map(takenCrates(plan, members).map(entry => [entry.repo.toLowerCase(), path.resolve(planRepoDir(root, entry.repo))]));
   // Cargo's home is the job's own only while the plan holds a crate at a predicted tag, which
   // mustn't enter the runner's shared caches; any other plan builds with the runner's, as a
-  // release build does.
-  const cargoHome = held.size ? privateCargoHome(path.join(scratch, 'prebuild-cargo'), env) : undefined;
+  // release build does. The rust suite keeps that home with the build folder copy it claims, so it
+  // stays warm from run to run (rust/cache.mjs cargoHomeFor, ORD-42).
+  const ownCargoHome = held.size > 0;
   const failures = [];
   try {
     for (const build of builds) {
       const member = plan.members.find(entry => entry.repo === build.repo), dir = path.resolve(memberDir(root, build.repo)), started = Date.now();
       try {
         const routes = held.size ? cargoRoutes(checkoutSources(dir), held) : [];
-        await run(dir, buildEnvironment({env, member, part: build, dir, token: await token(), plan: plan.id, gomodcache, cargoHome, routes}));
+        await run(dir, buildEnvironment({env, member, part: build, dir, token: await token(), plan: plan.id, gomodcache, ownCargoHome, routes}));
         const id = await keep(artifactName(build.repo, build.id), path.join(dir, 'dist'));
         log(`${build.repo} ${build.id}: built and kept as ${artifactName(build.repo, build.id)} (${id}) in ${((Date.now() - started) / 1000).toFixed(1)}s`);
       } catch (error) {
@@ -487,19 +488,8 @@ export async function buildAll({plan, builds, root = '.', env = process.env, tok
   } finally {
     if (fs.existsSync(gomodcache)) spawnSync('go', ['clean', '-modcache'], {env: {...env, GOMODCACHE: gomodcache}, stdio: 'inherit'});
     fs.rmSync(gomodcache, {recursive: true, force: true});
-    if (cargoHome) fs.rmSync(cargoHome, {recursive: true, force: true});
   }
   if (failures.length) throw new Error(`these builds failed: ${failures.join(', ')}`);
-}
-// Cargo's home for the job alone at dir, made empty: its git and registry caches are the job's,
-// so a crate's predicted tag never enters the runner's shared ones. It reads the registry as the
-// runner's home does (home-cache's config.toml, the home mirror in crates.io's place).
-export function privateCargoHome(dir, env = process.env) {
-  fs.rmSync(dir, {recursive: true, force: true});
-  fs.mkdirSync(dir, {recursive: true});
-  const shared = path.join(env.CARGO_HOME || path.join(os.homedir(), '.cargo'), 'config.toml');
-  if (fs.existsSync(shared)) fs.copyFileSync(shared, path.join(dir, 'config.toml'));
-  return dir;
 }
 // One part's build: the release suite's build.mjs in the member's checkout, its own process.
 export function runBuild(dir, env) {

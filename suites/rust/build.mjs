@@ -4,6 +4,8 @@ import {capture, run} from '../lib.mjs';
 import {config} from '../config.mjs';
 import {cargoCache} from './cache.mjs';
 import {cargoCompanions} from './companions.mjs';
+import {runCargo} from './progress.mjs';
+import {phases} from '../progress.mjs';
 import {goBuildEnvironment, makeTools, rustEnvironment} from './environment.mjs';
 import {buildRoms, gbaTarget} from './gba.mjs';
 import {mingwRuntimeImports} from '../mingw.mjs';
@@ -31,46 +33,63 @@ export async function buildRust() {
 const wasmTarget=rustBuilds.wasm;
 const manifest = fs.existsSync('Cargo.toml') ? fs.readFileSync('Cargo.toml', 'utf8') : '';
 const pdb = rustPublishesPdb(manifest), go = rustBuildsGo(manifest);
-// A build that runs Go (ordos) reaches our Go modules first; the Cargo sign-in is added after it.
-if (go) Object.assign(process.env, goBuildEnvironment(fs.readFileSync('go.mod', 'utf8')));
-// A build that makes files with zig and cargo-zigbuild (ordos) has them on PATH.
-if (rustMakes(manifest)) await makeTools();
-rustEnvironment();
+// On Linux the cache runs this script again under its lock and exits with it, so it comes
+// before anything the log reports: the phases below are said once.
 cargoCache(`release-${process.platform}`);
 const target=process.env.RELEASE_TARGET;
 const features=(process.env.RELEASE_FEATURES || '').split(',').filter(Boolean);
 const noDefault=process.env.RELEASE_NO_DEFAULT==='true';
 const part=(config().release?.rustTargets || []).find(item=>item.target===target);
+let build='build',buildTarget=target;
+async function setup() {
+  // A build that runs Go (ordos) reaches our Go modules first; the Cargo sign-in is added after it.
+  if (go) Object.assign(process.env, goBuildEnvironment(fs.readFileSync('go.mod', 'utf8')));
+  // A build that makes files with zig and cargo-zigbuild (ordos) has them on PATH.
+  if (rustMakes(manifest)) await makeTools();
+  rustEnvironment();
+  if(part?.glibc) {
+    // cargo-zigbuild with zig as C toolchain and linker: it links another architecture, and holds
+    // the binary to the declared glibc (target.2.35), which a build on the runner's own glibc can't.
+    if(!rustMakes(manifest))await makeTools();
+    build='zigbuild';buildTarget=`${target}.${part.glibc}`;
+  }
+  if(target==='aarch64-pc-windows-msvc' && !process.env.CC_aarch64_pc_windows_msvc) {
+    // ring compiles its C with clang on Windows ARM64; home-sync installs LLVM on the Windows runner.
+    const clang=path.join(process.env.ProgramFiles || 'C:\\Program Files','LLVM','bin','clang.exe');
+    if(!fs.existsSync(clang))throw new Error(`Windows ARM64 needs LLVM's clang on the runner, at ${clang}`);
+    process.env.CC_aarch64_pc_windows_msvc=clang;
+  }
+}
 // A GBA ROM builds in its agb crate's own folder and becomes a ROM there (gba.mjs).
 if(target===gbaTarget) {
-  buildRoms({part,features,noDefault});
+  await phases('rust build', [{name: 'setup', run: setup}, {name: 'ROMs', run: () => buildRoms({part,features,noDefault})}]);
   return;
 }
-// A pull request's check-build builds with its upstream companions (companions.mjs) patched in
-// where its Cargo.lock names them, as rust/test.mjs tests with them, so a pull request using its
-// library's new code builds as the set would land (MQ-31). A merge's release has none.
-const patches=await cargoCompanions(['.']);
-const patch=patches.has('.') ? ['--config',patches.get('.')] : [];
-if(patch.length)run('cargo',['fetch',...patch]);
-let build='build',buildTarget=target;
-if(part?.glibc) {
-  // cargo-zigbuild with zig as C toolchain and linker: it links another architecture, and holds
-  // the binary to the declared glibc (target.2.35), which a build on the runner's own glibc can't.
-  if(!rustMakes(manifest))await makeTools();
-  build='zigbuild';buildTarget=`${target}.${part.glibc}`;
+async function compile() {
+  // A pull request's check-build builds with its upstream companions (companions.mjs) patched in
+  // where its Cargo.lock names them, as rust/test.mjs tests with them, so a pull request using its
+  // library's new code builds as the set would land (MQ-31). A merge's release has none.
+  const patches=await cargoCompanions(['.']);
+  const patch=patches.has('.') ? ['--config',patches.get('.')] : [];
+  if(patch.length)run('cargo',['fetch',...patch]);
+  // A build that stamps its components at run time (ordos) compiles without the release stamps.
+  const compiled = process.env;
+  if (rustStampsAtRun(manifest)) process.env = compileEnvironment(compiled, true);
+  try {
+    await runCargo([build, '-j', '4', '--locked', '--release', ...patch, ...(part?.package ? ['-p', part.package] : ['--workspace']), ...(target ? ['--target',buildTarget] : []),
+      ...(noDefault ? ['--no-default-features'] : []), ...(features?.length ? ['--features', features.join(',')] : [])]);
+  } finally { process.env = compiled; }
 }
-if(target==='aarch64-pc-windows-msvc' && !process.env.CC_aarch64_pc_windows_msvc) {
-  // ring compiles its C with clang on Windows ARM64; home-sync installs LLVM on the Windows runner.
-  const clang=path.join(process.env.ProgramFiles || 'C:\\Program Files','LLVM','bin','clang.exe');
-  if(!fs.existsSync(clang))throw new Error(`Windows ARM64 needs LLVM's clang on the runner, at ${clang}`);
-  process.env.CC_aarch64_pc_windows_msvc=clang;
-}
-// A build that stamps its components at run time (ordos) compiles without the release stamps.
-const compiled = process.env;
-if (rustStampsAtRun(manifest)) process.env = compileEnvironment(compiled, true);
-run('cargo', [build, '-j', '4', '--locked', '--release', ...patch, ...(part?.package ? ['-p', part.package] : ['--workspace']), ...(target ? ['--target',buildTarget] : []),
-  ...(noDefault ? ['--no-default-features'] : []), ...(features?.length ? ['--features', features.join(',')] : [])]);
-process.env = compiled;
+await phases(`rust build${target ? ` (${target})` : ''}`, [
+  {name: 'setup', run: setup},
+  {name: `cargo ${build}`, run: compile},
+  {name: 'outputs', run: outputs},
+  // A build that makes files (ordos) also publishes what its generated at-app.json names. Its
+  // build checks that manifest by at-update's own rules (the at-app crate, ORD-43), so nothing
+  // here downloads at-update to check it again.
+  ...(rustMakes(manifest) && target !== wasmTarget ? [{name: 'made files', run: () => publishMade({target, dist: 'dist', repoManifest: 'at-app.json', folders: [process.env.CARGO_BUILD_BUILD_DIR, process.env.CARGO_TARGET_DIR]})}] : []),
+]);
+function outputs() {
 const metadata = JSON.parse(capture('cargo', ['metadata', '--no-deps', '--format-version', '1']));
 fs.mkdirSync('dist', {recursive: true});
 const packages = metadata.packages.filter(p => metadata.workspace_members.includes(p.id) && (!part?.package || p.name === part.package));
@@ -103,10 +122,7 @@ for (const pkg of packages) {
     }
   }
 }
-// A build that makes files (ordos) also publishes what its generated at-app.json names. Its
-// build checks that manifest by at-update's own rules (the at-app crate, ORD-43), so nothing
-// here downloads at-update to check it again.
-if (rustMakes(manifest)) publishMade({target, dist: 'dist', repoManifest: 'at-app.json', folders: [process.env.CARGO_BUILD_BUILD_DIR, process.env.CARGO_TARGET_DIR]});
+}
 }
 
 // A build that makes files (ordos, Cargo.toml's make) leaves its generated at-app.json, and the

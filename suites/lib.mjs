@@ -18,9 +18,11 @@ export function suiteCommit(root = templates) {
   if (!/^[0-9a-f]{40,64}$/.test(published)) throw new Error(`${manifest}: gitHead ${published} is not a commit`);
   return published;
 }
+// A child's environment: this process's, the caller's additions, and every build tool held to 4 jobs.
+export const childEnvironment = (env = {}) => ({...process.env, ...env,
+  GOMAXPROCS: '4', CARGO_BUILD_JOBS: '4', CMAKE_BUILD_PARALLEL_LEVEL: '4', DOTNET_PROCESSOR_COUNT:'4', UV_CONCURRENT_BUILDS:'4', OMP_NUM_THREADS:'4', OPENBLAS_NUM_THREADS:'4'});
 export function run(command, args = [], options = {}) {
-  const result = spawnSync(command, args, {stdio: 'inherit', ...options, env: {...process.env, ...options.env,
-    GOMAXPROCS: '4', CARGO_BUILD_JOBS: '4', CMAKE_BUILD_PARALLEL_LEVEL: '4', DOTNET_PROCESSOR_COUNT:'4', UV_CONCURRENT_BUILDS:'4', OMP_NUM_THREADS:'4', OPENBLAS_NUM_THREADS:'4'}});
+  const result = spawnSync(command, args, {stdio: 'inherit', ...options, env: childEnvironment(options.env)});
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${command} exited ${result.status}`);
   return options.encoding ? result.stdout.trim() : undefined;

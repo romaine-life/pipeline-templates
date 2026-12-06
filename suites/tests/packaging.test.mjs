@@ -29,8 +29,10 @@ test('a PR builds its release whenever its merge would release, and not for docs
     const commit=()=>{run('git',['add','.']);run('git',['-c','user.name=fixture','-c','user.email=fixture@example.invalid','commit','-m','fixture']);};
     commit();const base=capture('git',['rev-parse','HEAD']);
     fs.writeFileSync('src/main.rs','fn main() { println!("source-only"); }');commit();
+    // The CLI's own work takes about a second; the bound only stops a hung run, and a Windows
+    // runner under a full queue took over 10 s to start it (ORD-42, 2026-12-05).
     const cli=()=>{
-      const result=spawnSync(process.execPath,[path.join(suites,'inputs.mjs'),'release'],{cwd:dir,encoding:'utf8',timeout:10000,env:{...process.env,GITHUB_ACTIONS:'false',GITHUB_EVENT_NAME:'pull_request',BASE:base,GITHUB_OUTPUT:path.join(dir,'outputs')}});
+      const result=spawnSync(process.execPath,[path.join(suites,'inputs.mjs'),'release'],{cwd:dir,encoding:'utf8',timeout:120000,env:{...process.env,GITHUB_ACTIONS:'false',GITHUB_EVENT_NAME:'pull_request',BASE:base,GITHUB_OUTPUT:path.join(dir,'outputs')}});
       assert.equal(result.status,0,`release CLI exited ${result.status}: ${result.stderr || result.error}`);
       return fs.readFileSync('outputs','utf8');
     };
@@ -40,7 +42,7 @@ test('a PR builds its release whenever its merge would release, and not for docs
     const docs=capture('git',['rev-parse','HEAD']);
     // Only the README: the CLI's output file sits in the checkout too.
     fs.writeFileSync('README.md','# app\n');run('git',['add','README.md']);run('git',['-c','user.name=fixture','-c','user.email=fixture@example.invalid','commit','-m','docs']);
-    const docsOnly=spawnSync(process.execPath,[path.join(suites,'inputs.mjs'),'release'],{cwd:dir,encoding:'utf8',timeout:10000,env:{...process.env,GITHUB_ACTIONS:'false',GITHUB_EVENT_NAME:'pull_request',BASE:docs,GITHUB_OUTPUT:path.join(dir,'docs-outputs')}});
+    const docsOnly=spawnSync(process.execPath,[path.join(suites,'inputs.mjs'),'release'],{cwd:dir,encoding:'utf8',timeout:120000,env:{...process.env,GITHUB_ACTIONS:'false',GITHUB_EVENT_NAME:'pull_request',BASE:docs,GITHUB_OUTPUT:path.join(dir,'docs-outputs')}});
     assert.equal(docsOnly.status,0,docsOnly.stderr);
     assert.match(fs.readFileSync('docs-outputs','utf8'),/^package=false$/m);
     fs.appendFileSync('Cargo.toml','[profile.release]\nlto=true\n');commit();fs.writeFileSync('outputs','');

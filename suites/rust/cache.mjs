@@ -1,7 +1,8 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {capture, kept} from '../lib.mjs';
+import {capture, hash, kept} from '../lib.mjs';
 
 export function targetDirectory(root, toolchain, job) {
   if (![toolchain, job].every(v => /^[\w.+-]+$/.test(v))) throw new Error('invalid Cargo cache key');
@@ -60,6 +61,24 @@ export function claimCopy(dir, key) {
     return copy;
   }
 }
+// Cargo's home kept for one build folder copy (a repository's job's copy), for a build that mustn't
+// use the runner's own (anvil's prebuild, whose plan holds crates at predicted tags:
+// release/group.mjs). Cargo's record of whether a crate is up to date names the crate's source
+// under its home, so a home made new for each run recompiled every third-party crate every time
+// (ORD-42). Kept per copy, it is held by the copy's claim or lock, so no two runs share it at once.
+// It sits at <cache root>/cargo-home/<12 hex of repository and copy>, not inside the copy's own
+// folder: cargo's git checkouts under a home that deep pass Windows' 260-character limit
+// ("path too long", read 2026-12-05 on upstairspc). It reads the registry as the runner's home
+// does: that home's config.toml, written when it differs.
+export function cargoHomeFor(repo, copy, env = process.env) {
+  const home = kept(`cargo-home/${hash(`${repo}/${copy}`).slice(0, 12)}`);
+  const config = path.join(env.CARGO_HOME || path.join(os.homedir(), '.cargo'), 'config.toml'), own = path.join(home, 'config.toml');
+  if (fs.existsSync(config)) {
+    const text = fs.readFileSync(config);
+    if (!fs.existsSync(own) || !fs.readFileSync(own).equals(text)) fs.writeFileSync(own, text);
+  } else fs.rmSync(own, {force: true});
+  return home;
+}
 export function cargoCache(job, toolchain = capture('rustc', ['--version']).replace(/[^\w.+-]/g, '-')) {
   const repo = (process.env.GITHUB_REPOSITORY || path.basename(process.cwd())).replace(/[^\w.-]/g, '-');
   const root = kept(`cargo-target/${repo}`);
@@ -80,6 +99,7 @@ export function cargoCache(job, toolchain = capture('rustc', ['--version']).repl
   }
   const copy = process.env.CI_CARGO_COPY || (process.platform === 'linux' ? key : claimCopy(path.join(root, toolchain), key));
   const shared = targetDirectory(root, toolchain, copy);
+  if (process.env.CI_CARGO_HOME_BESIDE === '1') process.env.CARGO_HOME = cargoHomeFor(repo, copy);
   // In CI the binaries and their dependency lists come out into this job's own temporary folder;
   // the compiled crates stay in the kept copy (Cargo's build-dir).
   if (process.env.RUNNER_TEMP) {
