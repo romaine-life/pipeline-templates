@@ -98,7 +98,7 @@ await phases(`rust build${target ? ` (${target})` : ''}`, [
   // that manifest against what it stages, by at-update's own rules (the at-app crate, ORD-43,
   // ORD-57), so nothing here downloads at-update to check it again. Its build makes nothing (kb
   // world-build-makes-nothing): what it ships but doesn't compile is release/dependencies.json's.
-  ...(declaresWorld(manifest) && target !== wasmTarget ? [{name: 'made files', run: () => publishMade({target, dist: 'dist', repoManifest: 'at-app.toml', folders: [process.env.CARGO_BUILD_BUILD_DIR, process.env.CARGO_TARGET_DIR]})}] : []),
+  ...(declaresWorld(manifest) && target !== wasmTarget ? [{name: 'made files', run: () => publishMade({target, dist: 'dist', repoManifest: 'at-app.toml', folders: [process.env.CARGO_TARGET_DIR, process.env.CARGO_BUILD_BUILD_DIR]})}] : []),
 ]);
 function outputs() {
 const metadata = JSON.parse(capture('cargo', ['metadata', '--no-deps', '--format-version', '1']));
@@ -137,8 +137,11 @@ for (const pkg of packages) {
 }
 
 // A world's root (ordos, kb world-root-holds-no-code) leaves the files its repository's at-app.toml
-// names in its executable's folder (the data its components declare, the crash helper): under Cargo's build-dir when the release suite
-// sets one (cache.mjs), else beside the executable. Each asset the manifest names that the build
+// names in its executable's folder (the data its components declare): beside the executable this
+// build made, in the target dir (ix/assemble's beside_executables), looked in before Cargo's
+// build-dir. In CI the target dir is the job's own folder and the build-dir the kept copy
+// (cache.mjs), which a local build with its outputs in the copy leaves files in: read first, its
+// stale data folder was published as ordos-data.zip from 2026-12-06 23:47 until ORD-97. Each asset the manifest names that the build
 // left there is published under the name the manifest gives it, a folder as a .zip of its
 // contents (at-update installs a .zip asset as a folder); the executables published under their
 // platform (assetName) and files the release adds itself (release/assets,
