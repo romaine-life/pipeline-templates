@@ -174,7 +174,14 @@ async function requirements(pkg, crate, {index, manifests, local}) {
 // its highest version.
 const loweredBy = (reqs, linked, other) => semver.gt(other, linked) ? (reqs || []).filter(req => accepts(req, linked) && accepts(req, other)) : [];
 
-const key = split => `${split.package.name} ${split.package.version} -> ${split.dependency.name} ${split.dependency.version}: ${split.crate} ${split.packageVersion} / ${split.dependencyVersion}`;
+// A split as main's lock and the batch's are compared: the package by name, the dependency by name
+// and version, and the two versions of the crate they link. The package's own version is left out:
+// a batch that bumps a package (a world member's next tag) carries its links forward unchanged, so
+// a split main holds is the same split at the package's new version, not one the batch makes (world
+// batch 17, ix/ix run 361: tuimail 0.2.13 -> 0.2.16 beside arboard 3.7.0 on windows-sys 0.52.0, which
+// main held, refused; ORD-104). The dependency's version stays in: a dependency at a new version is
+// a new entry in the lock, linked afresh, which is how batch 16's gpu-allocator came to be lowered.
+const key = split => `${split.package.name} -> ${split.dependency.name} ${split.dependency.version}: ${split.crate} ${split.packageVersion} / ${split.dependencyVersion}`;
 
 // The lock's splits held apart by a lowered link: each split with the requirements that would
 // close it (lowered). With baseLock (the lock the batch's root holds on main), a split it already

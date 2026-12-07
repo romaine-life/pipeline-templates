@@ -54,6 +54,26 @@ test("a lowered link the batch makes is refused, though main's lock has splits o
   assert.deepEqual(result.lowered.map(split => `${split.dependency.name} ${split.crate}`), ['gpu-allocator windows']);
 });
 
+// World batch 17 (ix/ix run 361, ORD-104): main held tuimail 0.2.13 on windows-sys 0.61.2 beside its
+// dependency arboard 3.7.0 on 0.52.0, which accepts 0.61.2. The batch bumped tuimail and moved no link.
+const tuimailLock = (tuimail, arboard = '3.7.0', extra = []) => lock([
+  ['tuimail', tuimail, [`arboard ${arboard}`, 'windows-sys 0.61.2'], 'git+https://forgejo.example/ix/tuimail#abc'],
+  ['arboard', arboard, ['windows-sys 0.52.0']], ['windows-sys', '0.52.0'], ['windows-sys', '0.61.2'], ...extra]);
+const tuimailReqs = index({arboard: {'3.7.0': [['windows-sys', '>=0.52.0, <0.62.0']], '3.8.0': [['windows-sys', '>=0.52.0, <0.62.0']]}});
+const tuimailManifest = async () => [{path: 'Cargo.toml', text: '[package]\nname = "tuimail"\n[dependencies]\nwindows-sys = "0.61"\narboard = "3"\n'}];
+
+test("a split main holds is the same split once the batch bumps its package's version (world batch 17)", async () => {
+  const result = await checkLinks(tuimailLock('0.2.16'), {index: tuimailReqs, manifests: tuimailManifest, host, baseLock: tuimailLock('0.2.13')});
+  assert.deepEqual([result.splits, result.held, result.lowered.length], [1, 1, 0]);
+});
+
+test('a bumped package beside a dependency newly linked low is still refused', async () => {
+  // The batch brings arboard 3.8.0 in on windows-sys 0.52.0: a new entry, linked afresh, lowered.
+  const result = await checkLinks(tuimailLock('0.2.16', '3.8.0', [['arboard', '3.7.0', ['windows-sys 0.52.0']]]),
+    {index: tuimailReqs, manifests: tuimailManifest, host, baseLock: tuimailLock('0.2.13')});
+  assert.deepEqual(result.lowered.map(split => `${split.package.name} ${split.package.version} -> ${split.dependency.name} ${split.dependency.version}`), ['tuimail 0.2.16 -> arboard 3.8.0']);
+});
+
 test('a split a fresh resolution gives passes: each side on the highest version its requirement allows', async () => {
   // rustix capped at windows-sys 0.59, errno on 0.61 though it accepts 0.59 too.
   const text = lock([['rustix', '0.38.44', ['errno', 'windows-sys 0.59.0']], ['errno', '0.3.15', ['windows-sys 0.61.2']], ['windows-sys', '0.59.0'], ['windows-sys', '0.61.2']]);
