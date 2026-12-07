@@ -297,7 +297,11 @@ async function testTogether(group, members, {root, clones, run, workspaceOf, bas
     // member the batch doesn't test gives up a package whose name a tested one has.
     const untested = new Set(pinned.map(member => member.repo)), taken = new Set();
     const workspaces = [...repos].map(([repo, cloned]) => {
-      const workspace = workspaceOf(cloned);
+      let workspace;
+      // A member the batch doesn't test whose clone cargo can't read (one left half-fetched) only
+      // leaves the pin.
+      try { workspace = workspaceOf(cloned); }
+      catch (error) { if (!untested.has(repo)) throw error; console.log(`::warning title=World pin incomplete::${repo} left out of ${pinName}: ${error.message}`); return {repo, packages: []}; }
       const packages = untested.has(repo) ? workspace.packages.filter(pkg => !taken.has(pkg.name)) : workspace.packages;
       if (packages.length < workspace.packages.length) console.log(`${repo}: ${workspace.packages.filter(pkg => taken.has(pkg.name)).map(pkg => pkg.name).join(', ')} left out of ${pinName}, named as a package of another member`);
       for (const pkg of packages) taken.add(pkg.name);

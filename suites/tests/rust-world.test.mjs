@@ -235,7 +235,7 @@ test('the world members are tested as one workspace, built once, each keeping it
     fs.mkdirSync(path.join(root, '_group'), {recursive: true});
     const worldLock = `version = 4\n\n[[package]]\nname = "goos"\nversion = "0.1.0"\nsource = "git+https://${F}/ordos/goos#${sha(4)}"\n`;
     fs.writeFileSync(worldLockFile(root), worldLock);
-    for (const [repo, manifest] of [['goos', '[package]\nname = "goos"\n\n[workspace]\n'], ['music-core', '[workspace]\nmembers = ["core", "cli"]\n'], ['music-core/core', '[package]\nname = "music-core"\n'], ['music-core/cli', '[package]\nname = "music-cli"\n'], ['kb', '[package]\nname = "kb"\n'], ['tuner', '[package]\nname = "tuner"\n']]) {
+    for (const [repo, manifest] of [['goos', '[package]\nname = "goos"\n\n[workspace]\n'], ['music-core', '[workspace]\nmembers = ["core", "cli"]\n'], ['music-core/core', '[package]\nname = "music-core"\n'], ['music-core/cli', '[package]\nname = "music-cli"\n'], ['kb', '[package]\nname = "kb"\n'], ['broken', '[package]\n'], ['tuner', '[package]\nname = "tuner"\n']]) {
       fs.mkdirSync(path.join(dir, 'ordos', repo), {recursive: true});
       fs.writeFileSync(path.join(dir, 'ordos', repo, 'Cargo.toml'), manifest);
     }
@@ -247,7 +247,7 @@ test('the world members are tested as one workspace, built once, each keeping it
       tuner: {root: path.join(dir, 'ordos', 'tuner'), packages: [{name: 'goos', manifest: at('tuner')}]}};
     const group = {repo: 'ordos/ordos', sha: sha(1), libraries: [{repo: 'ordos/goos', sha: sha(4), module: `${F}/ordos/goos#goos`, dir: '.', kind: 'cargo'}], members: []};
     const world = {members: [{repo: 'ordos/goos', changed: true, windows: true, tools: []}, {repo: 'ordos/music-core', changed: false, windows: true, tools: []}],
-      pinned: [{repo: 'ordos/kb', sha: sha(3), windows: true}, {repo: 'ordos/tuner', sha: sha(1), windows: true}, {repo: 'ordos/logline', sha: sha(5), linux: true}]};
+      pinned: [{repo: 'ordos/kb', sha: sha(3), windows: true}, {repo: 'ordos/broken', sha: sha(6), windows: true}, {repo: 'ordos/tuner', sha: sha(1), windows: true}, {repo: 'ordos/logline', sha: sha(5), linux: true}]};
     const calls = [], seen = {};
     // cargo's stderr as a run with music-cli's integration test failing prints it.
     const run = (args, {cwd, stderr}) => {
@@ -259,7 +259,7 @@ test('the world members are tested as one workspace, built once, each keeping it
     const saved = {...process.env};
     process.env.PRIVATE_GIT_TOKEN = 'token';
     let outcome;
-    try { outcome = await testWorld(group, world, 'windows', {root, clones, run, workspaceOf: cloned => workspaces[path.basename(cloned)]}); }
+    try { outcome = await testWorld(group, world, 'windows', {root, clones, run, workspaceOf: cloned => { if (cloned.endsWith('broken')) throw new Error('cargo metadata failed'); return workspaces[path.basename(cloned)]; }}); }
     finally { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved); }
     const patch = path.resolve(root, '_group', 'world-patch.toml');
     assert.deepEqual(calls, [
