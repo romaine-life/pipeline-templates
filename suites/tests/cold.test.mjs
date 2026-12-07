@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {builtCrate, claimOf, coldArgs, coldCrate, heldCrates, runWatched} from '../rust/cold.mjs';
+import {spawnSync} from 'node:child_process';
+import {builtCrate, claimOf, coldArgs, coldCrate, heldCrates, outerCargoConfigs, runWatched} from '../rust/cold.mjs';
 
 // PIPT-127: a local build refuses to run cold.
 test("cargo's crate lines are read as a registry's, git's, or the workspace's own", () => {
@@ -73,6 +74,33 @@ test('a watched build is killed at its first cold crate, and runs through with -
   // A command line through the shell, as the hub's remote-build hands it over.
   const line = `"${process.execPath}" -e "process.exit(7)"`;
   assert.equal(await runWatched({shell: line}, {claim, log: () => {}}), 7);
+});
+
+// PIPT-131: a worktree nested in a checkout with its own .cargo config reads both, doubling rustflags.
+test('a build that would read a Cargo config above its checkout is refused before it starts, --allow-cold or not', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cold-outer-'));
+  const checkout = path.join(root, 'checkout'), worktree = path.join(checkout, '.claude', 'worktrees', 'branch'), home = path.join(root, 'home', '.cargo');
+  for (const dir of [path.join(checkout, '.cargo'), path.join(worktree, '.cargo'), home]) fs.mkdirSync(dir, {recursive: true});
+  for (const dir of [checkout, worktree, home]) fs.writeFileSync(path.join(dir, dir === home ? '' : '.cargo', 'config.toml'), '');
+  const env = {...process.env, CARGO_HOME: home};
+  // Only what this test made counts: the PC's own folders above the temp folder may hold configs.
+  const outer = (cwd, top) => outerCargoConfigs(cwd, env, top).filter(file => file.startsWith(root));
+  assert.deepEqual(outer(worktree, worktree), [path.join(checkout, '.cargo', 'config.toml')]);
+  assert.deepEqual(outer(checkout, checkout), [], "the checkout's own config is CI's too");
+  assert.deepEqual(outer(path.join(home, '..', 'x'), path.join(home, '..', 'x')), [], "CARGO_HOME's config is read either way");
+  assert.deepEqual(outerCargoConfigs(worktree, env, null), [], 'outside a git checkout nothing is checked');
+  // Through git, as a build finds its checkout: a worktree folder that is a repository of its own.
+  const git = spawnSync('git', ['init', '-q', worktree]);
+  assert.equal(git.status, 0);
+  const claim = {dir: 'copy', units: 40, held: new Map(), home};
+  const marker = path.join(root, 'ran');
+  const command = [process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, '')`];
+  const said = [];
+  assert.equal(await runWatched(command, {claim, allowCold: 'first fill', env, cwd: worktree, log: text => said.push(text)}), 3);
+  assert.equal(fs.existsSync(marker), false, 'the command never started');
+  assert.match(said.join(''), /refused before building: .*checkout[\\/]\.cargo[\\/]config\.toml\b.*above its checkout/);
+  assert.equal(await runWatched(command, {claim, env, cwd: checkout, log: () => {}}), 0);
+  assert.equal(fs.existsSync(marker), true);
 });
 
 test("cold.mjs's arguments: a folder, and a command or the environment variable holding one", () => {

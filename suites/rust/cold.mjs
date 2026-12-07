@@ -11,6 +11,8 @@
 // - otherwise its features, flags or environment differ from what the copy's builds used.
 // A crate at a version or commit the copy has never built (a lock change) compiles normally. A
 // deliberate first fill or rebuild passes with --allow-cold "<reason>" (or CI_ALLOW_COLD).
+// A build that would read a Cargo config above its git checkout (a worktree nested in its main
+// checkout) is refused before it starts, --allow-cold or not (outerCargoConfigs, PIPT-131).
 //
 // It imports only node's own modules, so a helper can carry it to another PC and run it there:
 // cache.mjs exec runs every local build through it, and the hub's remote-build ships it with each
@@ -116,6 +118,32 @@ export function coldCrate(line, claim) {
   return {crate: what, why: `the copy ${claim.dir} already built it, so this build's features, flags or environment differ from the copy's builds`};
 }
 
+// The Cargo configs a build in cwd reads from folders above its git checkout (PIPT-131). Cargo
+// reads every .cargo/config.toml (or .cargo/config) from the working folder up to the drive's root
+// and joins their arrays, so a worktree nested in its main checkout (<checkout>/.claude/worktrees/
+// <branch>) reads the checkout's config too and builds every crate with its rustflags twice: a new
+// unit hash for every crate, all of them compiled again in the copy, and units no CI build uses
+// left behind (ix/ix's worktrees under D:\repos\ordos, 2026-12-06 and 07: about 1,400 dead units in
+// nelsonlaptop's copy). CI's checkout has no Cargo config above it. CARGO_HOME's own config is
+// read either way and doesn't count; outside a git checkout nothing is checked.
+const gitTop = cwd => {
+  const result = spawnSync('git', ['rev-parse', '--show-toplevel'], {cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']});
+  return result.status === 0 && result.stdout.trim() ? path.resolve(result.stdout.trim()) : null;
+};
+export function outerCargoConfigs(cwd = process.cwd(), env = process.env, top = gitTop(cwd)) {
+  if (!top) return [];
+  const home = path.resolve(env.CARGO_HOME || path.join(os.homedir(), '.cargo')), found = [];
+  for (let dir = path.dirname(top); ; dir = path.dirname(dir)) {
+    const cargo = path.join(dir, '.cargo');
+    if (!samePath(cargo, home)) for (const name of ['config.toml', 'config']) {
+      const file = path.join(cargo, name);
+      try { if (fs.statSync(file).isFile()) found.push(file); } catch { /* none here */ }
+    }
+    if (path.dirname(dir) === dir) return found;
+  }
+}
+export const outerConfigText = (files, cwd = process.cwd()) => `cold.mjs: refused before building: this build in ${cwd} would read ${files.join(', ')}, above its checkout, besides the checkout's own Cargo config. Cargo joins the rustflags of every config it reads, so every crate would build with other flags than CI's and compile again in the copy. Build in a worktree outside any folder with a .cargo config (git worktree add into %TEMP%\\claude\\<branch>), as CI's checkout is.`;
+
 // Ends a process and everything it started.
 function killTree(child) {
   if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], {stdio: 'ignore'});
@@ -124,15 +152,19 @@ function killTree(child) {
 
 // Runs the command, passing its output through, and kills it at the first cold crate unless
 // allowCold says why it may run cold. command: an argument list, or {shell: <command line>}.
-// Resolves with its exit status, 3 when killed.
-export function runWatched(command, {claim, allowCold = null, env = process.env, log = text => process.stderr.write(text)}) {
+// Resolves with its exit status, 3 when killed, or 3 without starting it when it would read a
+// Cargo config above its checkout (outerCargoConfigs), which --allow-cold doesn't pass: those
+// units are never CI's.
+export function runWatched(command, {claim, allowCold = null, env = process.env, cwd = process.cwd(), log = text => process.stderr.write(text)}) {
   return new Promise((resolve, reject) => {
+    const outer = outerCargoConfigs(cwd, env);
+    if (outer.length) { log(`${outerConfigText(outer, cwd)}\n`); resolve(3); return; }
     const detached = process.platform !== 'win32', stdio = ['inherit', 'inherit', 'pipe'];
     const child = !Array.isArray(command)
       ? process.platform === 'win32'
-        ? spawn(process.env.ComSpec || 'cmd.exe', [`/d /s /c "${command.shell}"`], {stdio, env, windowsVerbatimArguments: true})
-        : spawn('sh', ['-c', command.shell], {stdio, env, detached})
-      : spawn(command[0], command.slice(1), {stdio, env, detached});
+        ? spawn(process.env.ComSpec || 'cmd.exe', [`/d /s /c "${command.shell}"`], {stdio, env, cwd, windowsVerbatimArguments: true})
+        : spawn('sh', ['-c', command.shell], {stdio, env, cwd, detached})
+      : spawn(command[0], command.slice(1), {stdio, env, cwd, detached});
     let pending = '', killed = false;
     const line = text => {
       if (killed || allowCold) return;
