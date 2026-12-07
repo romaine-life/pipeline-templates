@@ -154,12 +154,13 @@ function killTree(child) {
 // allowCold says why it may run cold. command: an argument list, or {shell: <command line>}.
 // Resolves with its exit status, 3 when killed, or 3 without starting it when it would read a
 // Cargo config above its checkout (outerCargoConfigs), which --allow-cold doesn't pass: those
-// units are never CI's.
-export function runWatched(command, {claim, allowCold = null, env = process.env, cwd = process.cwd(), log = text => process.stderr.write(text)}) {
+// units are never CI's. stdout, when given ({write, end}), is handed the command's stdout instead of
+// the terminal: cache.mjs exec reads cargo's messages through it to record the units a build used.
+export function runWatched(command, {claim, allowCold = null, env = process.env, cwd = process.cwd(), stdout = null, log = text => process.stderr.write(text)}) {
   return new Promise((resolve, reject) => {
     const outer = outerCargoConfigs(cwd, env);
     if (outer.length) { log(`${outerConfigText(outer, cwd)}\n`); resolve(3); return; }
-    const detached = process.platform !== 'win32', stdio = ['inherit', 'inherit', 'pipe'];
+    const detached = process.platform !== 'win32', stdio = ['inherit', stdout ? 'pipe' : 'inherit', 'pipe'];
     const child = !Array.isArray(command)
       ? process.platform === 'win32'
         ? spawn(process.env.ComSpec || 'cmd.exe', [`/d /s /c "${command.shell}"`], {stdio, env, cwd, windowsVerbatimArguments: true})
@@ -181,8 +182,9 @@ export function runWatched(command, {claim, allowCold = null, env = process.env,
       pending = parts.pop();
       parts.forEach(line);
     });
+    if (stdout) { child.stdout.setEncoding('utf8'); child.stdout.on('data', chunk => stdout.write(chunk)); }
     child.on('error', reject);
-    child.on('close', status => { if (pending) line(pending); resolve(killed ? 3 : status ?? 1); });
+    child.on('close', status => { if (pending) line(pending); stdout?.end(); resolve(killed ? 3 : status ?? 1); });
   });
 }
 

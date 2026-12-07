@@ -109,3 +109,14 @@ test("cold.mjs's arguments: a folder, and a command or the environment variable 
   assert.throws(() => coldArgs(['--', 'cargo'], {}));
   assert.throws(() => coldArgs(['--dir', 'c', '--allow-cold', ' ', '--', 'cargo'], {}));
 });
+
+// PIPT-132: a watched command's stdout can go to a filter (exec's unit record) instead of the terminal.
+test("a watched command's stdout reaches the filter it is given, ended when the command ends", async () => {
+  const got = [];
+  let ended = false;
+  const stdout = {write: chunk => got.push(chunk), end: () => { ended = true; }};
+  const command = [process.execPath, '-e', String.raw`process.stdout.write('{"reason":"x"}\n')`];
+  assert.equal(await runWatched(command, {claim: {dir: 'copy', units: 0, held: new Map(), home: 'h'}, stdout, log: () => {}}), 0);
+  assert.equal(got.join(''), '{"reason":"x"}\n');
+  assert.equal(ended, true);
+});

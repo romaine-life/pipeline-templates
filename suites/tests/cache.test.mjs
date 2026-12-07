@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {boundCopies, cargoHomeFor, claimCopy, execArgs, execHome, freeFloor, homeUsable, lockPackages, recordedHome, seedCopy, seedDonors, sweepCopy, targetDirectory, testCopy, unitFolders} from '../rust/cache.mjs';
+import {boundCopies, cargoHomeFor, claimCopy, execArgs, execHome, execRecorded, freeFloor, homeUsable, lockPackages, recordedHome, seedCopy, seedDonors, sweepCopy, targetDirectory, testCopy, unitFolders} from '../rust/cache.mjs';
 import {cacheRoot} from '../lib.mjs';
 const day = 24 * 3600 * 1000;
 const makeCopy = (root, repo, copy, usedAt) => {
@@ -415,4 +415,36 @@ test('rust/cache.mjs and everything it imports need no package', () => {
   }
   assert.deepEqual([...seen].map(file => path.relative(path.join(import.meta.dirname, '../..'), file).split(path.sep).join('/')).sort(),
     ['actions/waiting-fetch.js', 'suites/lib.mjs', 'suites/rust/cache.mjs', 'suites/rust/cold.mjs', 'suites/rust/units.mjs']);
+});
+
+// PIPT-132: a build that would read a Cargo config above its checkout is refused before any copy
+// is claimed or seeded for it.
+test('exec refuses a build in a worktree nested under a checkout with its own Cargo config, claiming nothing', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-exec-outer-'));
+  try {
+    const worktree = path.join(root, 'checkout', '.claude', 'worktrees', 'branch');
+    fs.mkdirSync(path.join(root, 'checkout', '.cargo'), {recursive: true});
+    fs.mkdirSync(worktree, {recursive: true});
+    fs.writeFileSync(path.join(root, 'checkout', '.cargo', 'config.toml'), '');
+    assert.equal(spawnSync('git', ['init', '-q', worktree]).status, 0);
+    const env = {...process.env, CI_CACHE_ROOT: path.join(root, 'cache'), GITHUB_REPOSITORY: 'ix/ix', CI_CARGO_LOCKED: '1'};
+    const cache = path.join(import.meta.dirname, '../rust/cache.mjs');
+    const run = spawnSync(process.execPath, [cache, 'exec', '--', process.execPath, '-e', 'process.stdout.write("ran")'], {cwd: worktree, env, encoding: 'utf8'});
+    assert.equal(run.status, 3, run.stderr);
+    assert.equal(run.stdout, '');
+    assert.match(run.stderr, /refused before building: .*checkout[\\/]\.cargo[\\/]config\.toml\b.*above its checkout/);
+    assert.equal(fs.existsSync(path.join(root, 'cache', 'cargo-target')), false, 'no copy claimed or made');
+  } finally { fs.rmSync(root, {recursive: true, force: true}); }
+});
+
+// PIPT-132: exec records the units a cargo build used, as CI's suites do, so its run sweeps the copy.
+test("exec runs a cargo build with cargo's messages going to the run's record; anything else runs as written", () => {
+  const env = {CI_CARGO_USES: 'record', CARGO_BUILD_BUILD_DIR: 'copy'};
+  const recorded = execRecorded(['cargo', 'test', '-j', '8', '--no-run'], env);
+  assert.deepEqual(recorded.command, ['cargo', 'test', '--message-format=json-render-diagnostics', '-j', '8', '--no-run']);
+  assert.equal(typeof recorded.stdout.write, 'function');
+  const exe = path.join('C:', 'x', 'cargo.exe');
+  assert.deepEqual(execRecorded([exe, 'build'], env).command, [exe, 'build', '--message-format=json-render-diagnostics']);
+  for (const command of [['cargo', 'metadata'], ['node', 'x.mjs'], {shell: 'cargo test'}]) assert.deepEqual(execRecorded(command, env), {command, stdout: null});
+  assert.deepEqual(execRecorded(['cargo', 'test'], {}), {command: ['cargo', 'test'], stdout: null}, 'outside a claimed copy nothing is recorded');
 });

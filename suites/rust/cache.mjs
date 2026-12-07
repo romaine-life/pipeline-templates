@@ -4,8 +4,8 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {cacheRoot, capture, childEnvironment, currentRepository, hash, kept} from '../lib.mjs';
-import {summarize} from './units.mjs';
-import {claimOf, claimText, runWatched, subfoldersOf, unitFolders} from './cold.mjs';
+import {builds, recordingFilter, summarize, withMessages} from './units.mjs';
+import {claimOf, claimText, outerCargoConfigs, outerConfigText, runWatched, subfoldersOf, unitFolders} from './cold.mjs';
 export {unitFolders};
 
 // Each run in a kept copy reports what its builds compiled (PIPT-117): cold builds went unseen,
@@ -419,10 +419,25 @@ export function execArgs(args, env = process.env) {
   if (args[i] !== '--' || args.length <= i + 1) throw new Error(execUsage);
   return {key: key || testCopy(), allowCold, command: args.slice(i + 1)};
 }
-const execUsage = 'usage: cache.mjs exec [--key <copy>] [--allow-cold "<reason>"] (-- <command> [args...] | --shell-env <VAR>)';
+// A cargo build exec runs as CI's suites run theirs (units.mjs cargoRecorded): cargo's messages on
+// stdout go to the run's record (CI_CARGO_USES) and everything else through, so the run's report
+// and its sweep see the units it used. Until PIPT-132 exec ran cargo bare, recorded nothing and
+// swept nothing: nelsonlaptop's ix/ix copy, used only by local builds, kept every unit any of them
+// ever made (7,465 folders on 2026-12-07). A command line through the shell (--shell-env) or a
+// command that isn't a cargo build runs as written.
+export function execRecorded(command, env = process.env) {
+  if (!Array.isArray(command) || !/^cargo(\.exe)?$/i.test(path.basename(command[0])) || !builds(command.slice(1), env)) return {command, stdout: null};
+  return {command: [command[0], ...withMessages(command.slice(1))], stdout: recordingFilter(env)};
+}
+const execUsage ='usage: cache.mjs exec [--key <copy>] [--allow-cold "<reason>"] (-- <command> [args...] | --shell-env <VAR>)';
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv[2] !== 'exec') throw new Error(execUsage);
   const {key, allowCold, command} = execArgs(process.argv.slice(3));
+  // A build that would read a Cargo config above its checkout is refused before a copy is claimed
+  // or seeded for it (PIPT-132): runWatched refuses it too, but only after the claim, which when CI
+  // holds the copy takes the next one and fills it from the warm one first.
+  const outer = outerCargoConfigs();
+  if (outer.length) { console.error(outerConfigText(outer)); process.exit(3); }
   try { cargoCache(`local-${process.platform}`, undefined, key, {exec: true}); }
   catch (error) { if (error.code !== 'COPY_HOME') throw error; console.error(error.message); process.exit(4); }
   const claim = claimOf(process.env.CARGO_BUILD_BUILD_DIR || process.env.CARGO_TARGET_DIR);
@@ -431,5 +446,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (allowed) console.error(`cache.mjs: a cold build is allowed here: ${allowed}`);
   // The job's caps, as every suite command has them: outside CI each build tool keeps to 4 jobs
   // unless the environment says otherwise (lib.mjs childEnvironment; nelsonpc is a gaming PC).
-  process.exitCode = await runWatched(command, {claim, allowCold: allowed, env: childEnvironment()});
+  const env = childEnvironment(), recorded = execRecorded(command, env);
+  process.exitCode = await runWatched(recorded.command, {claim, allowCold: allowed, env, stdout: recorded.stdout});
 }
