@@ -10,9 +10,9 @@ import {cargoNode, workspaceDir} from '../go/group.mjs';
 import {gbaFolders} from './gba.mjs';
 
 // A git URL's repository, as a node names it: host and path, lowercased, with no scheme, user,
-// port, `.git` or trailing slash. A lock's `https://forgejo.romaine.life/ordos/logline.git`
-// and `ssh://git@forgejo.romaine.life/ordos/logline` are both
-// forgejo.romaine.life/ordos/logline.
+// port, `.git` or trailing slash. A lock's `https://forgejo.romaine.life/ix/logline.git`
+// and `ssh://git@forgejo.romaine.life/ix/logline` are both
+// forgejo.romaine.life/ix/logline.
 export function repoOf(url) {
   let parsed;
   try { parsed = new URL(url); } catch { return null; }
@@ -39,7 +39,7 @@ export function lockSources(text) {
   });
 }
 
-// A node's repository and package: forgejo.romaine.life/ordos/logline#logline.
+// A node's repository and package: forgejo.romaine.life/ix/logline#logline.
 export function nodeParts(key) {
   const match = key.match(cargoNode);
   if (!match) throw new Error(`${key} isn't a Cargo node`);

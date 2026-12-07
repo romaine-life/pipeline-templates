@@ -15,10 +15,10 @@ const tuimailTopics = ['anvil-cargo', 'ci-cluster-service', 'ci-release', 'ci-ru
 const world = (change = {}) => ({
   version: 3, repo: 'ordos/ordos', sha: sha(1),
   libraries: [
-    {repo: 'ordos/tuimail', sha: sha(2), module: 'forgejo.romaine.life/ordos/tuimail#tuimail', dir: '', kind: 'cargo'},
-    {repo: 'ordos/netclient', sha: sha(3), module: 'forgejo.romaine.life/ordos/netclient#netclient', dir: '', kind: 'cargo'},
+    {repo: 'ordos/tuimail', sha: sha(2), module: 'forgejo.romaine.life/ix/tuimail#tuimail', dir: '', kind: 'cargo'},
+    {repo: 'ordos/netclient', sha: sha(3), module: 'forgejo.romaine.life/ix/netclient#netclient', dir: '', kind: 'cargo'},
   ],
-  members: [{repo: 'ordos/ordos', sha: sha(1), topics: ['ci-rust'], modules: [{path: 'forgejo.romaine.life/ordos/ordos#ordos', dir: '', kind: 'cargo', root: ''}]}],
+  members: [{repo: 'ordos/ordos', sha: sha(1), topics: ['ci-rust'], modules: [{path: 'forgejo.romaine.life/ix/ix#ordos', dir: '', kind: 'cargo', root: ''}]}],
   images: [
     {repo: 'ordos/tuimail', sha: sha(2), tag: 'v0.2.11', topics: tuimailTopics},
     {repo: 'ordos/netclient', sha: sha(3), tag: 'v0.1.4', topics: ['anvil-cargo', 'ci-rust', 'release-module']},
@@ -38,7 +38,7 @@ test("a version 3 group names the images a world batch builds, each a library's 
   refused({images: [{repo: 'ordos/tuimail', sha: sha(2), tag: 'v1', topics: []}, {repo: 'ordos/tuimail', sha: sha(2), tag: 'v1', topics: []}]}, /two images entries/);
   refused({images: {}}, /must be a list/);
   assert.throws(() => parseGroup(JSON.stringify({...world(), version: 2, libraries: world().libraries.map(({kind, module, ...rest}) => ({...rest, module: module.split('#')[0]})),
-    members: [{repo: 'ordos/ordos', sha: sha(1), topics: [], modules: [{path: 'forgejo.romaine.life/ordos/ordos', dir: ''}]}]})), /version 3 group's/);
+    members: [{repo: 'ordos/ordos', sha: sha(1), topics: [], modules: [{path: 'forgejo.romaine.life/ix/ix', dir: ''}]}]})), /version 3 group's/);
 });
 
 test("the plan builds only the images of members carrying cluster-image, and attests each in its log", () => {

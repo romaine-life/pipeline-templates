@@ -18,7 +18,7 @@ test('Go: the log package and its kin are flagged, logline is not', () => {
 test('Go: a .log file appended to by hand is flagged; one written through logline is not', () => {
   assert.deepEqual(scan({
     'log.go': 'package main\n\nfunc open() {\n\tpath := filepath.Join(dir, "app.log")\n\tos.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)\n}\n',
-    'runs.go': 'package main\n\nimport "forgejo.romaine.life/ordos/logline"\n\nfunc save() {\n\tos.OpenFile("runs.log", os.O_APPEND|os.O_CREATE, 0o644)\n\t_ = logline.Format\n}\n',
+    'runs.go': 'package main\n\nimport "forgejo.romaine.life/ix/logline"\n\nfunc save() {\n\tos.OpenFile("runs.log", os.O_APPEND|os.O_CREATE, 0o644)\n\t_ = logline.Format\n}\n',
     'copy.go': 'package main\n\nfunc write() { os.OpenFile(day, os.O_APPEND, 0o644) }\n'
   }), ['log.go:5']);
 });

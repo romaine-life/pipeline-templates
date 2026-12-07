@@ -22,8 +22,8 @@ test("a world build's launcher comes from the group, else from the commit's trai
 });
 
 test('the group input may name a launcher, as owner/name and a full commit', () => {
-  const group = {version: 3, repo: 'ordos/ordos', sha: sha(1), libraries: [{repo: 'ordos/goos', sha: sha(2), module: 'forgejo.romaine.life/ordos/goos#goos', dir: '', kind: 'cargo'}],
-    members: [{repo: 'ordos/ordos', sha: sha(1), topics: [], modules: [{path: 'forgejo.romaine.life/ordos/ordos#ordos', dir: '', kind: 'cargo', root: ''}]}]};
+  const group = {version: 3, repo: 'ordos/ordos', sha: sha(1), libraries: [{repo: 'ordos/goos', sha: sha(2), module: 'forgejo.romaine.life/ix/goos#goos', dir: '', kind: 'cargo'}],
+    members: [{repo: 'ordos/ordos', sha: sha(1), topics: [], modules: [{path: 'forgejo.romaine.life/ix/ix#ordos', dir: '', kind: 'cargo', root: ''}]}]};
   assert.deepEqual(parseGroup(JSON.stringify({...group, launcher: {repo: 'ordos/launcher', sha: sha(3)}})).launcher, {repo: 'ordos/launcher', sha: sha(3)});
   assert.throws(() => parseGroup(JSON.stringify({...group, launcher: {repo: 'launcher', sha: sha(3)}})), /launcher repo/);
   assert.throws(() => parseGroup(JSON.stringify({...group, launcher: {repo: 'ordos/launcher', sha: 'main'}})), /launcher sha/);

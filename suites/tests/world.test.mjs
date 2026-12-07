@@ -20,12 +20,12 @@ version = "0.1.0"
 [[package]]
 name = "tuner"
 version = "0.1.5"
-source = "git+https://forgejo.romaine.life/ordos/tuner#${'a'.repeat(40)}"
+source = "git+https://forgejo.romaine.life/ix/tuner#${'a'.repeat(40)}"
 
 [[package]]
 name = "music-core"
 version = "0.2.0"
-source = "git+https://forgejo.romaine.life/ordos/Music-Core.git?branch=main#${'b'.repeat(40)}"
+source = "git+https://forgejo.romaine.life/ix/Music-Core.git?branch=main#${'b'.repeat(40)}"
 
 [[package]]
 name = "serde"

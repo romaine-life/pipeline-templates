@@ -288,7 +288,7 @@ test('a package reaching the change through a cycle is selected', () => {
 
 test("a workspace's own .cargo/config.toml carries the group's patch, for a cargo its build starts", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'patch-config-'));
-  const patch = '[patch."https://forgejo.romaine.life/ordos/language"]\nat-language = { path = "/clones/language" }\n';
+  const patch = '[patch."https://forgejo.romaine.life/ix/language"]\nat-language = { path = "/clones/language" }\n';
   const logs = [];
   assert.equal(patchIntoConfig(dir, patch, line => logs.push(line)), true);
   assert.ok(fs.readFileSync(path.join(dir, '.cargo', 'config.toml'), 'utf8').includes(patch));

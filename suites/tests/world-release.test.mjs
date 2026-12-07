@@ -18,10 +18,10 @@ const sha = n => String(n).repeat(40).slice(0, 40);
 const world = (change = {}) => ({
   version: 3, repo: 'ordos/ordos', sha: sha(1),
   libraries: [
-    {repo: 'ordos/tuimail', sha: sha(2), module: 'forgejo.romaine.life/ordos/tuimail#tuimail', dir: '', kind: 'cargo'},
-    {repo: 'ordos/netclient', sha: sha(3), module: 'forgejo.romaine.life/ordos/netclient#netclient', dir: '', kind: 'cargo'},
+    {repo: 'ordos/tuimail', sha: sha(2), module: 'forgejo.romaine.life/ix/tuimail#tuimail', dir: '', kind: 'cargo'},
+    {repo: 'ordos/netclient', sha: sha(3), module: 'forgejo.romaine.life/ix/netclient#netclient', dir: '', kind: 'cargo'},
   ],
-  members: [{repo: 'ordos/ordos', sha: sha(1), topics: ['ci-rust', 'ci-release'], modules: [{path: 'forgejo.romaine.life/ordos/ordos#ordos', dir: '', kind: 'cargo', root: ''}]}],
+  members: [{repo: 'ordos/ordos', sha: sha(1), topics: ['ci-rust', 'ci-release'], modules: [{path: 'forgejo.romaine.life/ix/ix#ordos', dir: '', kind: 'cargo', root: ''}]}],
   release: {repo: 'ordos/ordos', sha: sha(1), tag: 'v0.1.14'},
   ...change,
 });
@@ -68,9 +68,9 @@ test("the plan builds no release for a group without one, or a root whose releas
 
 test("the build holds only the batch commits the root's locks take", () => {
   const sources = lockSources([
-    'source = "git+https://forgejo.romaine.life/ordos/tuimail#' + sha(2) + '"',
-    'source = "git+https://forgejo.romaine.life/ordos/netclient#' + sha(9) + '"',
-    'source = "git+https://forgejo.romaine.life/ordos/kb#' + sha(4) + '"',
+    'source = "git+https://forgejo.romaine.life/ix/tuimail#' + sha(2) + '"',
+    'source = "git+https://forgejo.romaine.life/ix/netclient#' + sha(9) + '"',
+    'source = "git+https://forgejo.romaine.life/ix/kb#' + sha(4) + '"',
   ].join('\n'));
   assert.deepEqual(batchCommits(parseGroup(JSON.stringify(world())), sources), [{repo: 'ordos/tuimail', sha: sha(2)}], 'netclient\'s lock entry is another commit, kb no batch member');
 });
