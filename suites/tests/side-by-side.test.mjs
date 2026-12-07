@@ -7,6 +7,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {programName, runnerConfig, testPrograms} from '../rust/side-by-side.mjs';
 import {testAll} from '../rust/world.mjs';
+import {readRecords} from '../rust/measure.mjs';
 
 const recorder = fileURLToPath(new URL('../rust/test-queue.mjs', import.meta.url));
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'side-'));
@@ -102,4 +103,25 @@ test("a test program that fails fails its member, though cargo's run passed", as
   assert.deepEqual(env, {A: '1', CI_TEST_QUEUE: 'q'});
   assert.deepEqual(Object.fromEntries(Object.entries(outcome).map(([repo, {result, failed}]) => [repo, [result, ...failed]])),
     {'ix/kb': ['pass'], 'ix/atuin': ['fail', 'atuin-client e2e']});
+});
+
+// A measured step (rust/measure.mjs, ORD-126) gets each program run side by side as a test record,
+// and the wait for them after cargo as a span of its test run.
+test('the programs run side by side are measured', async () => {
+  const dir = temp(), file = path.join(dir, 'measure.jsonl'), was = process.env.CI_MEASURE;
+  fs.writeFileSync(file, '');
+  process.env.CI_MEASURE = file;
+  try {
+    const programs = {
+      args: [], env: {CI_TEST_QUEUE: 'q'}, begin() {},
+      async finish() { return [{pkg: 'kb', name: 'kb', status: 0, seconds: 1.5}, {pkg: 'atuin', name: 'e2e_ai_sessions', status: 0, seconds: 94}]; },
+    };
+    await testAll([{repo: 'ix/kb'}, {repo: 'ix/atuin'}], new Map([['ix/kb', ['kb']], ['ix/atuin', ['atuin']]]), {dir: '.', patch: 'p.toml', run: () => 0, env: {}, programs});
+    const records = readRecords(file);
+    assert.deepEqual(records.filter(r => r.kind === 'test').map(r => [r.name, r.end - r.start, r.status]), [['kb kb', 1500, 0], ['atuin e2e_ai_sessions', 94000, 0]]);
+    assert.deepEqual(records.filter(r => r.kind === 'span').map(r => [r.phase, r.label]), [['test run', 'test programs after cargo']]);
+  } finally {
+    if (was === undefined) delete process.env.CI_MEASURE; else process.env.CI_MEASURE = was;
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
 });

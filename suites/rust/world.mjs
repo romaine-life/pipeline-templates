@@ -38,7 +38,7 @@ import {testPrograms} from './side-by-side.mjs';
 import {testDebuginfo} from './cache.mjs';
 import {cargoRecorded} from './units.mjs';
 import {makeWorkspace, pinName} from './world-workspace.mjs';
-import {costAgainstChange, lockGraph} from './measure.mjs';
+import {costAgainstChange, lockGraph, programsRan} from './measure.mjs';
 import {spawnSync} from 'node:child_process';
 
 // Whether a group is a world batch: anvil's build of a root that declares a world, with the root
@@ -548,7 +548,10 @@ export async function testAll(members, packagesOf, {dir, patch, run, env, pin = 
     programs?.begin();
     const status = await run(['test', '--locked', '--no-fail-fast', '--config', patch, ...(programs?.args || []), ...(pin ? ['-p', pinName] : []), ...left.flatMap(member => specs.get(member.repo).flatMap(spec => ['-p', spec]))],
       {cwd: dir, env: programs ? {...env, ...programs.env} : env, stderr: text => { said += text; }});
+    const since = Date.now();
     const ran = programs ? await programs.finish() : [];
+    // A measured step (measure.mjs, ORD-126) counts each program and the wait for the last of them.
+    if (programs) programsRan(ran, since);
     const {compiled, targets} = testFailures(said);
     for (const program of ran.filter(program => program.status !== 0)) {
       if (!targets.has(program.pkg)) targets.set(program.pkg, new Set());
