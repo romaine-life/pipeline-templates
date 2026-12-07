@@ -302,15 +302,17 @@ export async function testWorld(group, world, platform, {root = '.', clones = de
   // The members the batch doesn't test, whose packages the build resolves features with (pinned).
   const pinned = (world.pinned || []).filter(member => member[platform]).map(member => ({...member, dir: checkout(group, member.repo, root, clones)}))
     .filter(member => fs.existsSync(path.join(member.dir, 'Cargo.toml')) && !gba(member.dir));
+  // The changed members this platform doesn't place (testTogether's offPlatform).
+  const off = new Set(world.members.filter(member => member.changed && !member[platform]).map(member => member.repo.toLowerCase()));
   let together = {};
   if (buildable.length) {
-    together = await testTogether(group, buildable, {root, clones, run, workspaceOf, base, lock, envOf, pinned});
+    together = await testTogether(group, buildable, {root, clones, run, workspaceOf, base, lock, envOf, pinned, off, platform});
     // A pin that can't be made or fetched (a member the batch doesn't test whose manifest cargo
     // refuses) leaves the tested members' own feature set, as before PIPT-134, which the cold check
     // then judges like any other build.
     if (!together && pinned.length) {
       console.log(`::warning title=World build not pinned::the members' workspace couldn't be made with the ${pinned.length} members the batch doesn't test; their features are left out, so shared crates may build in a set the copy hasn't`);
-      together = await testTogether(group, buildable, {root, clones, run, workspaceOf, base, lock, envOf, pinned: []});
+      together = await testTogether(group, buildable, {root, clones, run, workspaceOf, base, lock, envOf, pinned: [], off, platform});
     }
   }
   Object.assign(outcome, together || await testEach(group, buildable, {root, clones, run, lock, envOf}));
@@ -320,19 +322,56 @@ export async function testWorld(group, world, platform, {root = '.', clones = de
   return ordered;
 }
 
+// Whether a member placed on the platform uses a repository: placed (repository -> its clone) are
+// the platform's members; one uses it when a package of its depends on one of the repository's by
+// the world's lock (lock), or its own Cargo.lock names it, which covers its dev-dependencies.
+export function usedBy(lock, placed, base = server()) {
+  const packages = lockPackages(lock, base), members = new Map([...placed].map(([repo, cloned]) => [repo.toLowerCase(), cloned]));
+  const owns = new Map();
+  const ownLock = cloned => {
+    if (!owns.has(cloned)) {
+      const file = path.join(cloned, 'Cargo.lock');
+      let found = [];
+      try { if (fs.existsSync(file)) found = lockPackages(fs.readFileSync(file, 'utf8'), base); } catch { /* not a lock cargo reads: it names nothing */ }
+      owns.set(cloned, found);
+    }
+    return owns.get(cloned);
+  };
+  return repo => {
+    const want = repo.toLowerCase();
+    return dependents(packages, [want]).some(member => members.has(member.repo))
+      || [...members].some(([own, cloned]) => own !== want && ownLock(cloned).some(pkg => pkg.repo === want));
+  };
+}
+
 const changedNodes = (group, root, clones) => libraries(group).filter(library => kindOf(library) === 'cargo')
   .map(library => ({key: library.module, repo: library.repo.toLowerCase(), dir: path.join(checkout(group, library.repo, root, clones), library.dir)}));
 
 // The members as one workspace above their clones; null when it can't be made or fetched, for the
 // caller to test each member's own instead.
-async function testTogether(group, members, {root, clones, run, workspaceOf, base, lock, envOf, pinned = []}) {
+async function testTogether(group, members, {root, clones, run, workspaceOf, base, lock, envOf, pinned = [], off = new Set(), platform = ''}) {
   const dir = path.join(clones, workspaceDir), host = new URL(base).hostname.toLowerCase();
   // Every repository the workspace holds: the tested members, the changed ones it patches in
   // (their clones sit in its folder, so cargo would read them as its members too), and the members
   // it doesn't test, whose packages world-pin takes in.
   const repos = new Map(members.map(member => [member.repo, checkout(group, member.repo, root, clones)]));
-  for (const library of libraries(group)) if (kindOf(library) === 'cargo' && library.repo !== group.repo && !repos.has(library.repo)) repos.set(library.repo, checkout(group, library.repo, root, clones));
   for (const member of pinned) if (!repos.has(member.repo)) repos.set(member.repo, member.dir);
+  // A changed member this platform doesn't place (off) enters its workspace only when a member it
+  // places uses it, patched in as the build takes it, and never enters world-pin: the pin is exactly
+  // the platform's members, so a batch changing a member placed elsewhere resolves this platform's
+  // features as any other batch does. Run 430 changed music-core, placed on Windows alone, and its
+  // rustfft took num-integer's std into Linux's build: 12 crates.io crates compiled again (PIPT-136).
+  const unpinned = new Set(), left = new Set(), uses = usedBy(lock, repos, base);
+  for (const library of libraries(group)) {
+    if (kindOf(library) !== 'cargo' || library.repo === group.repo || repos.has(library.repo)) continue;
+    if (off.has(library.repo.toLowerCase())) {
+      if (!uses(library.repo)) { left.add(library.repo.toLowerCase()); continue; }
+      unpinned.add(library.repo);
+    }
+    repos.set(library.repo, checkout(group, library.repo, root, clones));
+  }
+  if (left.size) console.log(`${[...left].join(', ')}: changed, placed off ${platform}, and nothing placed on it uses them, so they stay out of its workspace`);
+  if (unpinned.size) console.log(`${[...unpinned].join(', ')}: changed and placed off ${platform}, patched in for the members using them, outside ${pinName}`);
   const pin = pinned.length > 0;
   let restore;
   try {
@@ -351,14 +390,14 @@ async function testTogether(group, members, {root, clones, run, workspaceOf, bas
       return {repo, ...workspace, packages};
     }).filter(workspace => workspace.packages.length);
     const packagesOf = new Map(workspaces.map(workspace => [workspace.repo, workspace.packages.map(pkg => pkg.name)]));
-    const nodes = [...changedNodes(group, root, clones), ...workspaces.flatMap(workspace => workspace.packages.map(pkg =>
+    const nodes = [...changedNodes(group, root, clones).filter(node => !left.has(node.repo)), ...workspaces.flatMap(workspace => workspace.packages.map(pkg =>
       ({key: `${host}/${workspace.repo.toLowerCase()}#${pkg.name}`, repo: workspace.repo.toLowerCase(), dir: path.dirname(pkg.manifest)})))];
     const owns = [...repos.values()].map(cloned => path.join(cloned, 'Cargo.lock')).filter(file => fs.existsSync(file)).map(file => fs.readFileSync(file, 'utf8'));
     const {text} = patchFile([lock, ...owns], nodes, null, {self: true});
     const patch = path.resolve(root, workspaceDir, 'world-patch.toml');
     fs.writeFileSync(patch, text);
-    restore = makeWorkspace(dir, workspaces.map(workspace => ({repo: workspace.repo, root: workspace.root, packages: workspace.packages.map(pkg => ({manifest: pkg.manifest, lib: pkg.lib !== false}))})), {lock, config: rootConfig(root), pin});
-    console.log(`== world members: ${members.length} tested as one workspace of ${workspaces.reduce((n, workspace) => n + workspace.packages.length, 0)} packages in ${dir}${pin ? `, its features pinned to all ${repos.size} members (${pinName})` : ''}`);
+    restore = makeWorkspace(dir, workspaces.map(workspace => ({repo: workspace.repo, root: workspace.root, unpinned: unpinned.has(workspace.repo), packages: workspace.packages.map(pkg => ({manifest: pkg.manifest, lib: pkg.lib !== false}))})), {lock, config: rootConfig(root), pin});
+    console.log(`== world members: ${members.length} tested as one workspace of ${workspaces.reduce((n, workspace) => n + workspace.packages.length, 0)} packages in ${dir}${pin ? `, its features pinned to all ${repos.size - unpinned.size} members (${pinName})` : ''}`);
     const all = Object.assign({}, ...members.map(envOf));
     if (await run(['fetch', '--config', patch], {cwd: dir, env: all}) !== 0) throw new Error("cargo fetch failed in the members' workspace");
     return await testAll(members, packagesOf, {dir, patch, run, env: all, pin});

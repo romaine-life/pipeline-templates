@@ -162,7 +162,8 @@ export function workspaceManifest(dir, packageDirs) {
 // its packages' manifests take what they inherited, and dir gets the manifest, the world's lock and
 // the root's Cargo config. A package is its manifest's path, or {manifest, lib} where lib says
 // whether it has a library (by default it has). With pin, the workspace also gets world-pin
-// (pinFiles) over all of them. Returns restore(), which puts every manifest back and removes dir's
+// (pinFiles) over all of them but a repository's marked unpinned (a changed member the platform
+// doesn't place, which only its users there take in). Returns restore(), which puts every manifest back and removes dir's
 // files, each manifest with the time it had. A manifest rewritten takes the newer of its own time and
 // its workspace root's (whose shared settings it took in), so it is as new as what it was made from.
 export function makeWorkspace(dir, repositories, {lock, config = null, pin = false}) {
@@ -189,7 +190,7 @@ export function makeWorkspace(dir, repositories, {lock, config = null, pin = fal
   };
   try {
     const packageDirs = [], pinned = [];
-    for (const {repo, root, packages} of repositories) {
+    for (const {repo, root, packages, unpinned = false} of repositories) {
       const rootFile = path.join(root, 'Cargo.toml'), rootManifest = TOML.parse(fs.readFileSync(rootFile, 'utf8'));
       const shared = sharedSettings(rootManifest, root);
       for (const entry of packages) {
@@ -201,7 +202,7 @@ export function makeWorkspace(dir, repositories, {lock, config = null, pin = fal
         fs.writeFileSync(file, TOML.stringify(inlined));
         fs.utimesSync(file, time, time);
         packageDirs.push(path.dirname(file));
-        if (inlined.package?.name) pinned.push({name: inlined.package.name, dir: path.dirname(file), manifest: inlined, lib: typeof entry === 'string' || entry.lib !== false});
+        if (inlined.package?.name && !unpinned) pinned.push({name: inlined.package.name, dir: path.dirname(file), manifest: inlined, lib: typeof entry === 'string' || entry.lib !== false});
       }
       // A virtual root (no package of its own) is set aside: a manifest with neither is an error.
       if (!rootManifest.package && rootManifest.workspace) {

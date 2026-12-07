@@ -278,6 +278,52 @@ test('the world members are tested as one workspace, built once, each keeping it
   } finally { fs.rmSync(tmp, {recursive: true, force: true}); }
 });
 
+// PIPT-136: a changed member the platform doesn't place stays out of its pin, so Linux resolves the
+// same features whichever Windows-only members a batch changes (run 430: music-core's rustfft took
+// num-integer's std into Linux's build). One a member placed there uses (kb takes goos in its tests,
+// by its own lock) is patched in outside the pin; one nothing placed there uses stays out entirely.
+test("a changed member placed off the platform stays out of its pin, and of its workspace unless one there uses it", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rust-world-off-'));
+  try {
+    const root = path.join(tmp, 'checkout'), clones = path.join(tmp, 'temp', 'rust-group'), dir = path.join(clones, '_group');
+    fs.mkdirSync(path.join(root, '_group'), {recursive: true});
+    fs.writeFileSync(worldLockFile(root), lock());
+    for (const [repo, manifest] of [['goos', '[package]\nname = "goos"\n'], ['music-core', '[package]\nname = "music-core"\n'], ['kb', '[package]\nname = "kb"\n'], ['logline', '[package]\nname = "logline"\n']]) {
+      fs.mkdirSync(path.join(dir, 'ordos', repo), {recursive: true});
+      fs.writeFileSync(path.join(dir, 'ordos', repo, 'Cargo.toml'), manifest);
+    }
+    fs.writeFileSync(path.join(dir, 'ordos', 'kb', 'Cargo.lock'), `version = 4\n\n[[package]]\nname = "kb"\nversion = "0.1.0"\ndependencies = [\n "goos",\n]\n\n[[package]]\nname = "goos"\nversion = "0.1.0"\nsource = "git+https://${F}/ordos/goos#${sha(4)}"\n`);
+    const workspaces = Object.fromEntries(['goos', 'music-core', 'kb', 'logline'].map(name => [name, {root: path.join(dir, 'ordos', name), packages: [{name, manifest: path.join(dir, 'ordos', name, 'Cargo.toml')}]}]));
+    const group = {repo: 'ordos/ordos', sha: sha(1), members: [], libraries: [
+      {repo: 'ordos/goos', sha: sha(4), module: `${F}/ordos/goos#goos`, dir: '.', kind: 'cargo'},
+      {repo: 'ordos/music-core', sha: sha(2), module: `${F}/ordos/music-core#music-core`, dir: '.', kind: 'cargo'}]};
+    // goos and music-core changed, both placed on Windows alone; kb is tested on Linux, logline pinned there.
+    const world = {members: [{repo: 'ordos/goos', changed: true, windows: true, tools: []}, {repo: 'ordos/music-core', changed: true, windows: true, tools: []},
+      {repo: 'ordos/kb', changed: false, linux: true, services: {}, tools: []}], pinned: [{repo: 'ordos/logline', sha: sha(5), linux: true}]};
+    const calls = [], seen = {};
+    const run = (args, {cwd}) => {
+      calls.push(args.join(' '));
+      if (args[0] === 'fetch') { seen.manifest = fs.readFileSync(path.join(cwd, 'Cargo.toml'), 'utf8'); seen.pin = fs.readFileSync(path.join(cwd, 'world-pin', 'Cargo.toml'), 'utf8'); }
+      return 0;
+    };
+    const saved = {...process.env};
+    process.env.PRIVATE_GIT_TOKEN = 'token';
+    let outcome;
+    try { outcome = await testWorld(group, world, 'linux', {root, clones, run, workspaceOf: cloned => workspaces[path.basename(cloned)]}); }
+    finally { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved); }
+    const patch = path.resolve(root, '_group', 'world-patch.toml');
+    assert.deepEqual(calls, [`fetch --config ${patch}`, `test --locked --no-fail-fast --config ${patch} -p world-pin -p kb`]);
+    assert.match(seen.manifest, /members = \[\n  "ordos\/goos",\n  "ordos\/kb",\n  "ordos\/logline",\n  "world-pin",\n\]/);
+    assert.match(seen.pin, /package = "kb"/);
+    assert.match(seen.pin, /package = "logline"/);
+    assert.doesNotMatch(seen.pin, /goos|music-core/, 'the pin is the platform\'s members alone');
+    const patched = fs.readFileSync(patch, 'utf8');
+    assert.match(patched, /\[patch\."https:\/\/forgejo\.romaine\.life\/ordos\/goos"\]/, 'kb uses goos, so it is patched in');
+    assert.doesNotMatch(patched, /music-core/i, 'nothing placed on Linux uses music-core');
+    assert.deepEqual(Object.fromEntries(Object.entries(outcome).map(([repo, {result}]) => [repo, result])), {'ordos/kb': 'pass'});
+  } finally { fs.rmSync(tmp, {recursive: true, force: true}); }
+});
+
 // What cargo prints on a --no-fail-fast run, read by package (cargo 1.100's wording).
 test("a test run's failures are read by package: what didn't compile, and each failed target", () => {
   const {compiled, targets} = testFailures([
