@@ -28,7 +28,7 @@ import {cargoRecorded} from './units.mjs';
 import {startServices} from '../services.mjs';
 import {cloneRepositories, fetchAccess, fetches, kindOf, libraries, parseGroup, platforms, renderWork, resultLine, workspaceDir} from '../go/group.mjs';
 import {parseGoMod} from '../go/modules.mjs';
-import {goBuildEnvironment, makeTools, rustEnvironment} from './environment.mjs';
+import {goBuildEnvironment, rustEnvironment} from './environment.mjs';
 import {cargoCanonical, checkout, defaultClones, gba, lockSources, nodeParts, patchFile, repoOf} from './patch.mjs';
 
 export {cargoCanonical, checkout, defaultClones, gba, lockSources, nodeParts, patchFile, repoOf};
@@ -79,8 +79,8 @@ export function workspaces(group, plan, platform, root = '.', clones = defaultCl
 // Go (layout.mjs rustBuildsGo: ordos builds its Go roles into its executable): the first such
 // workspace's, by the order the workspaces are tested; '' when none does. Another one naming a
 // newer Go fetches it through go.mod's toolchain line, as go does anywhere.
-// Whether a patched workspace's build makes files with uv, zig and cargo-zigbuild (layout.mjs
-// rustMakes: ordos), so the job sets up uv; the test puts zig and cargo-zigbuild on PATH itself.
+// Whether a patched workspace's build makes files with uv (layout.mjs rustMakes: ordos), so the
+// job sets up uv.
 export const makes = written => written.some(workspace => rustMakes(manifestOf(workspace.dir)));
 
 export function goFile(written) {
@@ -245,7 +245,6 @@ export async function test(group, plan, platform, {root = '.', clones = defaultC
   const all = workspaces(group, plan, platform, root, clones).filter(workspace => fs.existsSync(workspace.patch));
   rustEnvironment(process.env.PRIVATE_GIT_TOKEN, all.map(workspace => fs.readFileSync(path.join(workspace.dir, 'Cargo.lock'), 'utf8')).join('\n'));
   const shared = childEnvironment();
-  if (makes(all)) await makeTools(shared);
   const nodes = rustNodes(group, plan, platform, root, clones);
   const selected = new Map(), failed = new Map();
   const add = (map, repo, items) => { if (!map.has(repo)) map.set(repo, []); map.get(repo).push(...items); };

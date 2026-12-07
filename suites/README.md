@@ -178,9 +178,11 @@ requires, and every package of its workspace is tested. `pdb = true` publishes e
 (`ordos-windows-amd64.pdb`), which Windows' crash reports are read with; the release profile has to
 make one, and MSVC writes none under `strip = "symbols"`. `make = true` says the build makes files
 with programs beyond cargo: ordos's `build.rs` runs the makes its components declare (music-core's
-model through uv and pwsh, browser-test's Linux file through cargo-zigbuild). Its rust test jobs
-(which set up uv for every repository), its group tests and its release builds and prebuilds then
-set up uv and put zig and cargo-zigbuild on PATH, on Windows as on Linux. A repository with Go
+model through uv and pwsh). Its rust test jobs (which set up uv for every repository), its group
+tests and its release builds and prebuilds then set up uv. (They also put zig and cargo-zigbuild on
+PATH until browser-test's Linux driver, the one make that used them, left the world for
+romaine-life/browser-test-driver's image, ORD-84; zig remains only for a Linux target at a glibc
+floor.) A repository with Go
 beside its Rust that builds them apart (logline) sets none of the three.
 
 A Game Boy Advance ROM (`rust-build-gba`, target `thumbv4t-none-eabi`) is an agb crate as agb's

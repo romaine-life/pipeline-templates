@@ -1,6 +1,6 @@
-// ordos (ATT-55): its build makes files with programs beyond cargo (music-core's model through uv,
-// browser-test's Linux file through cargo-zigbuild), Cargo.toml's `make = true`, so the jobs that
-// build it set up uv and put zig and cargo-zigbuild on PATH, on Windows as on Linux.
+// ordos (ATT-55): its build makes files with programs beyond cargo (music-core's model through uv),
+// Cargo.toml's `make = true`, so the jobs that build it set up uv. zig and cargo-zigbuild are a
+// Linux glibc-floor build's alone since browser-test's Linux driver left the world (ORD-84).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -28,16 +28,10 @@ const files = map => file => map[file] ?? null;
 const workflow = file => YAML.parse(fs.readFileSync(path.join(suites, file), 'utf8'));
 const stepIndex = (steps, match) => steps.findIndex(step => Object.entries(match).every(([key, value]) => step[key] === value));
 
-test("zig and cargo-zigbuild are pinned for Windows beside Linux, the Linux pins unchanged", () => {
-  for (const name of ['zig', 'cargoZigbuild']) {
-    const {linux, win32} = tools[name];
-    assert.equal(linux[0], win32[0], `${name}: one version on both`);
-    assert.match(win32[2], /^[0-9a-f]{64}$/, `${name}: a SHA-256`);
-    assert.match(win32[1], /^https:\/\/artifacts\.home\.romaine\.life\/pypi\/pypi\/simple\/[a-z0-9-]+\/[^/]+-win_amd64\.whl$/, `${name}: PyPI's Windows wheel through Artifact Keeper`);
-    // A wheel is a zip read whole (Windows' tar reads zips), its program found inside it.
-    assert.equal(win32[4], true, name);
-    assert.match(win32[3], /^package\/.+\.exe$/, name);
-  }
+test("zig and cargo-zigbuild are pinned for Linux alone, the Linux pins unchanged", () => {
+  // Nothing builds through zig on Windows: its one use there was ordos making browser-test's
+  // Linux driver (ORD-84).
+  for (const name of ['zig', 'cargoZigbuild']) assert.equal(tools[name].win32, undefined, name);
   assert.deepEqual(tools.zig.linux, ['0.17.0', 'https://artifacts.home.romaine.life/pypi/pypi/simple/ziglang/ziglang-0.17.0.post0-py3-none-manylinux_2_12_x86_64.manylinux2010_x86_64.musllinux_1_1_x86_64.whl', 'c9528d6a2cdf56a701bb8cafbc9967f59d88ecc8bb42b87ec2f9693418f69ce3', 'package/ziglang/zig', true]);
   assert.deepEqual(tools.cargoZigbuild.linux, ['0.24.0', 'https://artifacts.home.romaine.life/general/github/rust-cross/cargo-zigbuild/releases/download/v0.24.0/cargo-zigbuild-x86_64-unknown-linux-musl.tar.xz', '52be2cb85ad3875682564a29bac1832b2ab3db68b1c504765c92d5249cc9b96f', 'cargo-zigbuild-x86_64-unknown-linux-musl/cargo-zigbuild']);
 });
@@ -102,7 +96,7 @@ test("the jobs that build a making repository set up uv before the build", () =>
   }
 });
 
-test("a group test knows a making workspace, and makeTools puts zig and cargo-zigbuild first on PATH", async () => {
+test("a group test knows a making workspace, and makeTools puts zig and cargo-zigbuild first on PATH for a zigbuild", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rust-make-'));
   const saved = Object.fromEntries(['CI_TOOL_ZIG', 'CI_TOOL_CARGOZIGBUILD', 'CI_CACHE_ROOT'].map(key => [key, process.env[key]]));
   try {

@@ -4,9 +4,10 @@ import {goPrivate} from '../go/environment.mjs';
 import {kept} from '../lib.mjs';
 import {tool} from '../tools.mjs';
 
-// zig and cargo-zigbuild on PATH (tools.mjs, Linux and Windows): for a zigbuild release target
-// (rust/build.mjs) and for a build that makes files with them (layout.mjs rustMakes: ordos makes
-// browser-test's Linux file). Sets them in env, and returns what it set.
+// zig and cargo-zigbuild on PATH (tools.mjs): for a zigbuild release target, a Linux one at a glibc
+// floor (rust/build.mjs). Sets them in env, and returns what it set. (A build that makes files,
+// ordos's, put them on PATH too until browser-test's Linux driver, its only use of them, left the
+// world for romaine-life/browser-test-driver's image, ORD-84.)
 export async function makeTools(env = process.env, platform = process.platform) {
   const zig = await tool('zig'), zigbuild = await tool('cargoZigbuild'), key = pathKey(env, platform);
   const set = {[key]: [path.dirname(zig), path.dirname(zigbuild), env[key]].join(path.delimiter), CARGO_ZIGBUILD_CACHE_DIR: kept('cargo-zigbuild')};
