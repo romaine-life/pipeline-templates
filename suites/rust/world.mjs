@@ -33,6 +33,7 @@ import {rustEnvironment} from './environment.mjs';
 import {testToolEnvironment} from './tools.mjs';
 import {cargoRecorded} from './units.mjs';
 import {makeWorkspace} from './world-workspace.mjs';
+import {launcherFile} from '../world-launcher.mjs';
 import {spawnSync} from 'node:child_process';
 
 // Whether a group is a world batch: anvil's build of a root that declares a world, with the root
@@ -213,9 +214,10 @@ export function cloneWorkspace(dir) {
 
 // The root's own Cargo config, as committed (its build adds the group's patch to the file), so the
 // members build with the flags the root does and share its build folder's crates.
+// A launcher's world (PIPT-125) has it in the launcher's commit, laid in beside the root's lock.
 function rootConfig(root) {
   const result = spawnSync('git', ['-C', root, 'show', 'HEAD:.cargo/config.toml'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']});
-  return result.status === 0 ? result.stdout : null;
+  return result.status === 0 ? result.stdout : launcherFile('.cargo/config.toml');
 }
 
 // Each world member's own tests on platform, after the root's, with the world's lock in place of

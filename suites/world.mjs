@@ -30,7 +30,10 @@ export function declaresWorld(text) {
   if (!text) return false;
   let manifest;
   try { manifest = TOML.parse(text); } catch { return false; }
-  return manifest?.package?.metadata?.anvil?.world === true;
+  // `world = true` at the root; a launcher (PIPT-125) names the root that holds the world's lock,
+  // `world = "ordos/ordos"`.
+  const world = manifest?.package?.metadata?.anvil?.world;
+  return world === true || (typeof world === 'string' && /^[\w.-]+\/[\w.-]+$/.test(world));
 }
 
 // The repositories (owner/name, lowercased) a root's Cargo.lock takes a package from by git on

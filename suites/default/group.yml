@@ -41,6 +41,10 @@ jobs:
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
+    # A launcher's world: its tree laid over the root's Cargo.lock, before anything reads it (PIPT-125).
+    - uses: ./_ci/actions/world-launcher
+      with:
+        group: ${{ inputs.group }}
     # A world batch's plan reads its members' topics (rust/world.mjs) with this read token.
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token
@@ -85,6 +89,10 @@ jobs:
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
+    # A launcher's world: its tree laid over the root's Cargo.lock, before anything reads it (PIPT-125).
+    - uses: ./_ci/actions/world-launcher
+      with:
+        group: ${{ inputs.group }}
     - uses: ./_ci/actions/home-cache
     - id: forgejo-clone
       uses: ./_ci/actions/forgejo-token
@@ -146,6 +154,10 @@ jobs:
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
+    # A launcher's world: its tree laid over the root's Cargo.lock, before anything reads it (PIPT-125).
+    - uses: ./_ci/actions/world-launcher
+      with:
+        group: ${{ inputs.group }}
     - uses: ./_ci/actions/home-cache
     - id: forgejo-clone
       uses: ./_ci/actions/forgejo-token
@@ -203,6 +215,10 @@ jobs:
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
+    # A launcher's world: its tree laid over the root's Cargo.lock, before anything reads it (PIPT-125).
+    - uses: ./_ci/actions/world-launcher
+      with:
+        group: ${{ inputs.group }}
     - uses: ./_ci/actions/home-cache
     - uses: ./_ci/actions/rust-toolchain
       with:
@@ -276,6 +292,10 @@ jobs:
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
+    # A launcher's world: its tree laid over the root's Cargo.lock, before anything reads it (PIPT-125).
+    - uses: ./_ci/actions/world-launcher
+      with:
+        group: ${{ inputs.group }}
     - uses: ./_ci/actions/home-cache
     - uses: ./_ci/actions/rust-toolchain
       with:
@@ -358,6 +378,10 @@ jobs:
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
+    # A launcher's world: its tree laid over the root's Cargo.lock, before anything reads it (PIPT-125).
+    - uses: ./_ci/actions/world-launcher
+      with:
+        group: ${{ inputs.group }}
     - uses: ./_ci/actions/home-cache
     - uses: ./_ci/actions/setup-go
       if: matrix.toolchain == 'go' || matrix.go
@@ -434,6 +458,10 @@ jobs:
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
+    # A launcher's world: its tree laid over the root's Cargo.lock, before anything reads it (PIPT-125).
+    - uses: ./_ci/actions/world-launcher
+      with:
+        group: ${{ inputs.group }}
     - uses: ./_ci/actions/home-cache
     - uses: ./_ci/actions/rust-toolchain
     - id: forgejo-clone
