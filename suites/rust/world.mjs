@@ -322,6 +322,15 @@ export async function testWorld(group, world, platform, {root = '.', clones = de
   return ordered;
 }
 
+// The members' build gives build scripts, proc-macros and what only they use the debuginfo every
+// other crate has. Cargo builds those without debuginfo, but a crate that a tested member also
+// takes as a normal dependency is built once, with it; so which tested members a batch has
+// decided whether glob or semver was built with debuginfo or without, a unit of its own each way,
+// and each crate built on them followed (run 436, testing 4 members after run 426's 78, compiled
+// 13 crates.io crates on Windows and 9 on Linux, PIPT-136). With these, the unit is the same
+// whichever members are tested.
+export const hostDebuginfo = {CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG: 'true', CARGO_PROFILE_TEST_BUILD_OVERRIDE_DEBUG: 'true'};
+
 // Whether a member placed on the platform uses a repository: placed (repository -> its clone) are
 // the platform's members; one uses it when a package of its depends on one of the repository's by
 // the world's lock (lock), or its own Cargo.lock names it, which covers its dev-dependencies.
@@ -398,7 +407,7 @@ async function testTogether(group, members, {root, clones, run, workspaceOf, bas
     fs.writeFileSync(patch, text);
     restore = makeWorkspace(dir, workspaces.map(workspace => ({repo: workspace.repo, root: workspace.root, unpinned: unpinned.has(workspace.repo), packages: workspace.packages.map(pkg => ({manifest: pkg.manifest, lib: pkg.lib !== false}))})), {lock, config: rootConfig(root), pin});
     console.log(`== world members: ${members.length} tested as one workspace of ${workspaces.reduce((n, workspace) => n + workspace.packages.length, 0)} packages in ${dir}${pin ? `, its features pinned to all ${repos.size - unpinned.size} members (${pinName})` : ''}`);
-    const all = Object.assign({}, ...members.map(envOf));
+    const all = Object.assign({}, ...members.map(envOf), hostDebuginfo);
     if (await run(['fetch', '--config', patch], {cwd: dir, env: all}) !== 0) throw new Error("cargo fetch failed in the members' workspace");
     return await testAll(members, packagesOf, {dir, patch, run, env: all, pin});
   } catch (error) {

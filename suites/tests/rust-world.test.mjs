@@ -301,8 +301,9 @@ test("a changed member placed off the platform stays out of its pin, and of its 
     const world = {members: [{repo: 'ordos/goos', changed: true, windows: true, tools: []}, {repo: 'ordos/music-core', changed: true, windows: true, tools: []},
       {repo: 'ordos/kb', changed: false, linux: true, services: {}, tools: []}], pinned: [{repo: 'ordos/logline', sha: sha(5), linux: true}]};
     const calls = [], seen = {};
-    const run = (args, {cwd}) => {
+    const run = (args, {cwd, env}) => {
       calls.push(args.join(' '));
+      (seen.env ??= []).push(env);
       if (args[0] === 'fetch') { seen.manifest = fs.readFileSync(path.join(cwd, 'Cargo.toml'), 'utf8'); seen.pin = fs.readFileSync(path.join(cwd, 'world-pin', 'Cargo.toml'), 'utf8'); }
       return 0;
     };
@@ -321,6 +322,8 @@ test("a changed member placed off the platform stays out of its pin, and of its 
     assert.match(patched, /\[patch\."https:\/\/forgejo\.romaine\.life\/ordos\/goos"\]/, 'kb uses goos, so it is patched in');
     assert.doesNotMatch(patched, /music-core/i, 'nothing placed on Linux uses music-core');
     assert.deepEqual(Object.fromEntries(Object.entries(outcome).map(([repo, {result}]) => [repo, result])), {'ordos/kb': 'pass'});
+    // Build scripts and proc-macros keep the debuginfo every crate has, whichever members are tested.
+    for (const env of seen.env) assert.equal(env.CARGO_PROFILE_TEST_BUILD_OVERRIDE_DEBUG, 'true');
   } finally { fs.rmSync(tmp, {recursive: true, force: true}); }
 });
 
