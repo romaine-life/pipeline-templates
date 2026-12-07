@@ -18,8 +18,8 @@ const sha = n => String(n).repeat(40).slice(0, 40);
 const world = (change = {}) => ({
   version: 3, repo: 'ordos/ordos', sha: sha(1),
   libraries: [
-    {repo: 'ordos/tuimail', sha: sha(2), module: 'forgejo.romaine.life/ix/tuimail#tuimail', dir: '', kind: 'cargo'},
-    {repo: 'ordos/netclient', sha: sha(3), module: 'forgejo.romaine.life/ix/netclient#netclient', dir: '', kind: 'cargo'},
+    {repo: 'ix/tuimail', sha: sha(2), module: 'forgejo.romaine.life/ix/tuimail#tuimail', dir: '', kind: 'cargo'},
+    {repo: 'ix/netclient', sha: sha(3), module: 'forgejo.romaine.life/ix/netclient#netclient', dir: '', kind: 'cargo'},
   ],
   members: [{repo: 'ordos/ordos', sha: sha(1), topics: ['ci-rust', 'ci-release'], modules: [{path: 'forgejo.romaine.life/ix/ix#ordos', dir: '', kind: 'cargo', root: ''}]}],
   release: {repo: 'ordos/ordos', sha: sha(1), tag: 'v0.1.14'},
@@ -72,7 +72,7 @@ test("the build holds only the batch commits the root's locks take", () => {
     'source = "git+https://forgejo.romaine.life/ix/netclient#' + sha(9) + '"',
     'source = "git+https://forgejo.romaine.life/ix/kb#' + sha(4) + '"',
   ].join('\n'));
-  assert.deepEqual(batchCommits(parseGroup(JSON.stringify(world())), sources), [{repo: 'ordos/tuimail', sha: sha(2)}], 'netclient\'s lock entry is another commit, kb no batch member');
+  assert.deepEqual(batchCommits(parseGroup(JSON.stringify(world())), sources), [{repo: 'ix/tuimail', sha: sha(2)}], 'netclient\'s lock entry is another commit, kb no batch member');
 });
 
 test("the build uses the release build job's build folder, and routes cargo's fetches through the git command line", () => {
