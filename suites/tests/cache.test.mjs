@@ -230,6 +230,16 @@ test('an empty copy is seeded from the best warm copy of its job', () => {
     fs.mkdirSync(dest, {recursive: true});
     const packages = new Set(['serde', 'itoa', 'tokio', 'launcher']), args = {root, toolchain: tc, copy: 'build-win32', home, packages};
     assert.deepEqual(seedDonors(root, {...args, dest}).map(d => d.donor), [best, path.join(root, 'ix-ix', tc, 'build-win32')], 'its job only, never another CARGO_HOME, most crates first');
+    if (process.platform === 'win32') {
+      // The best donor held by a live run is waited for, then passed over once the wait runs out.
+      fs.writeFileSync(`${best}.claim`, String(process.pid));
+      const at = Date.now(), waited = [];
+      assert.equal(seedCopy(dest, {...args, wait: 300, log: text => waited.push(text)}), path.join(root, 'ix-ix', tc, 'build-win32'));
+      assert.ok(Date.now() - at >= 300, 'it waited for the best donor');
+      assert.match(waited.join('\n'), /waiting up to .* for .*ordos-launcher[\s\S]*not seeded from .*ordos-launcher.*in use/);
+      fs.rmSync(`${best}.claim`);
+      for (const entry of fs.readdirSync(dest)) fs.rmSync(path.join(dest, entry), {recursive: true});
+    }
     const said = [];
     assert.equal(seedCopy(dest, {...args, log: text => said.push(text)}), best);
     assert.deepEqual(unitFolders(dest).sort(), ['debug/build/itoa/aaaaaaaaaaaaaaaa', 'debug/build/serde/aaaaaaaaaaaaaaaa', 'debug/build/tokio/aaaaaaaaaaaaaaaa']);

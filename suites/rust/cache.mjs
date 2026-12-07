@@ -251,26 +251,34 @@ export function seedDonors(root, {toolchain, copy, dest, home, packages}) {
 // come too. Cargo finds those units fresh: a third-party crate's record names its source by its
 // path under CARGO_HOME, which is the same for every copy on the PC (cargoHomeFor), and the build
 // folder's own paths are kept relative to it. The copy's first run then sweeps what it didn't use
-// (sweepCopy). A donor that is busy or fails to copy is passed over, the copy emptied again.
-// Returns the donor, or null.
-export function seedCopy(dest, {root, toolchain, copy, home, packages = lockPackages(), log = console.log}) {
+// (sweepCopy). The best donor, when another run holds it, is waited for up to `wait` (10 minutes):
+// a copy once seeded is never seeded again, so settling for a weaker donor would keep it from the
+// best one for good (seen 2026-12-06: ix/launcher's first copy on nelsonpc took ordos-starship's 276
+// crates while ordos-ordos's, holding nearly all of them, was held). Any other donor that is busy,
+// or one that fails to copy, is passed over, the copy emptied again. Returns the donor, or null.
+const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+export function seedCopy(dest, {root, toolchain, copy, home, packages = lockPackages(), wait = 10 * 60 * 1000, log = console.log}) {
   if (unitFolders(dest).length) return null;
-  for (const {donor, units, crates} of seedDonors(root, {toolchain, copy, dest, home, packages})) {
-    const started = Date.now();
+  for (const [i, {donor, units, crates}] of seedDonors(root, {toolchain, copy, dest, home, packages}).entries()) {
+    const patience = i === 0 ? wait : 0, started = Date.now();
     try {
       if (process.platform === 'linux') {
-        const result = spawnSync('flock', ['-n', '-E', String(busy), '-s', `${path.dirname(donor)}.lock`, 'flock', '-n', '-E', String(busy), '-x', `${donor}.lock`,
+        const hold = patience ? ['-w', String(Math.ceil(patience / 1000))] : ['-n'];
+        const result = spawnSync('flock', [...hold, '-E', String(busy), '-s', `${path.dirname(donor)}.lock`, 'flock', ...hold, '-E', String(busy), '-x', `${donor}.lock`,
           'cp', '-a', '--parents', '-t', dest, '--', ...units], {cwd: donor, stdio: 'inherit'});
         if (result.error) throw result.error;
         if (result.status !== 0) throw new Error(result.status === busy ? 'in use' : `cp exited ${result.status}`);
       } else {
         const file = `${donor}.claim`;
-        if (!claim(file)) throw new Error('in use');
+        let held = claim(file);
+        if (!held && patience) log(`Cargo cache: waiting up to ${patience / 60000} minutes for ${donor}, which another run holds, to seed from it`);
+        while (!held && Date.now() - started < patience) { pause(Math.max(1, Math.min(5000, started + patience - Date.now()))); held = claim(file); }
+        if (!held) throw new Error('in use');
         try { for (const unit of units) fs.cpSync(path.join(donor, ...unit.split('/')), path.join(dest, ...unit.split('/')), {recursive: true, preserveTimestamps: true}); }
         finally { release(file); }
       }
       for (const side of ['crates', 'cargo-home']) if (fs.existsSync(`${donor}.${side}`)) fs.copyFileSync(`${donor}.${side}`, `${dest}.${side}`);
-      log(`Cargo cache seeded from ${donor}: ${units.length} units of ${crates} crates in ${((Date.now() - started) / 1000).toFixed(0)}s`);
+      log(`Cargo cache seeded from ${donor}: ${units.length} units of ${crates} crates, ${((Date.now() - started) / 1000).toFixed(0)}s with any wait`);
       return donor;
     } catch (error) {
       log(`Cargo cache not seeded from ${donor} (${error.message})`);
