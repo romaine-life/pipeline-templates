@@ -1,7 +1,7 @@
 // A release dependency whose source keeps only its newest file under one name (mGBA's
 // development build, `latest` in release/dependencies.json, layout.mjs): its release reads the
-// copy its lock pins from Artifact Keeper's hosted snapshots repository, which nothing but this
-// take-up writes. The take-up (release/dependencies.yml, run from the Actions tab) downloads the
+// copy its lock pins from Artifact Keeper's hosted snapshots repository, which this take-up
+// writes, as music-core's CI writes its beat model's exports there with store() (ORD-97). The take-up (release/dependencies.yml, run from the Actions tab) downloads the
 // newest file, and when it differs from the pin, copies it there under its version and proposes
 // the lock that pins it. A copy already there is never replaced.
 import fs from 'node:fs';

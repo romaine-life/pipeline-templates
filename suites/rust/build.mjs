@@ -15,6 +15,7 @@ import {zipDirectory} from '../release/zip.mjs';
 import {assetName} from '../release/assets.mjs';
 import {compileEnvironment, rustBuildsGo, rustMakes, rustPublishesPdb, rustStampsAtRun} from '../layout.mjs';
 import {rustBuilds} from '../topics.mjs';
+import {declaresWorld} from '../world.mjs';
 
 // The files a workspace member's program or DLL publishes as, from its target folder: the file,
 // and its PDB when the release publishes PDBs (layout.mjs rustPublishesPdb) and it is a Windows
@@ -93,10 +94,10 @@ await phases(`rust build${target ? ` (${target})` : ''}`, [
   {name: 'setup', run: setup},
   {name: `cargo ${build}`, run: compile},
   {name: 'outputs', run: outputs},
-  // A build that makes files (ordos) also publishes what its repository's at-app.toml names. Its
-  // build checks that manifest against what it makes, by at-update's own rules (the at-app crate,
-  // ORD-43, ORD-57), so nothing here downloads at-update to check it again.
-  ...(rustMakes(manifest) && target !== wasmTarget ? [{name: 'made files', run: () => publishMade({target, dist: 'dist', repoManifest: 'at-app.toml', folders: [process.env.CARGO_BUILD_BUILD_DIR, process.env.CARGO_TARGET_DIR]})}] : []),
+  // A world's root (ordos), or a build that makes files, also publishes what its repository's
+  // at-app.toml names. Its build checks that manifest against what it stages, by at-update's own
+  // rules (the at-app crate, ORD-43, ORD-57), so nothing here downloads at-update to check it again.
+  ...((declaresWorld(manifest) || rustMakes(manifest)) && target !== wasmTarget ? [{name: 'made files', run: () => publishMade({target, dist: 'dist', repoManifest: 'at-app.toml', folders: [process.env.CARGO_BUILD_BUILD_DIR, process.env.CARGO_TARGET_DIR]})}] : []),
 ]);
 function outputs() {
 const metadata = JSON.parse(capture('cargo', ['metadata', '--no-deps', '--format-version', '1']));
@@ -134,8 +135,8 @@ for (const pkg of packages) {
 }
 }
 
-// A build that makes files (ordos, Cargo.toml's make) leaves the files its repository's
-// at-app.toml names in its executable's folder: under Cargo's build-dir when the release suite
+// A world's root (ordos, kb world-root-holds-no-code) leaves the files its repository's at-app.toml
+// names in its executable's folder (the data its components declare, the crash helper): under Cargo's build-dir when the release suite
 // sets one (cache.mjs), else beside the executable. Each asset the manifest names that the build
 // left there is published under the name the manifest gives it, a folder as a .zip of its
 // contents (at-update installs a .zip asset as a folder); the executables published under their
