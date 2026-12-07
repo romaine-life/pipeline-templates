@@ -34,7 +34,7 @@ function anvilClone() {
   git(dir, ['add', '.']);
   git(dir, ['update-index', '--chmod=+x', 'tools/run.sh']);
   const message = 'Take example.com/lib v0.4.1 — the landing of o/lib#12\n\nAnvil-Prebuilt: o/lib@' + sha(2) + '\n';
-  const author = {name: 'merge-queue', email: 'merge-queue@noreply.forgejo.romaine.life', date: '1764590400 -0800'}, committer = {...author, date: '1764590461 +0000'};
+  const author = {name: 'anvil', email: 'anvil@noreply.forgejo.romaine.life', date: '1764590400 -0800'}, committer = {...author, date: '1764590461 +0000'};
   git(dir, ['-c', 'commit.gpgSign=false', 'commit', '-q', '--cleanup=verbatim', '-m', message], {
     GIT_AUTHOR_NAME: author.name, GIT_AUTHOR_EMAIL: author.email, GIT_AUTHOR_DATE: author.date, GIT_COMMITTER_NAME: committer.name, GIT_COMMITTER_EMAIL: committer.email, GIT_COMMITTER_DATE: committer.date});
   const commit = git(dir, ['rev-parse', 'HEAD']);
@@ -72,7 +72,7 @@ test("a planned commit is made again byte for byte from the plan, and checked ou
   } finally { clone.remove(); fs.rmSync(dir, {recursive: true, force: true}); }
 });
 
-// A plan anvil made for a crate with Rust users (merge-queue's newCargoPrepFix, written by its own
+// A plan anvil made for a crate with Rust users (anvil's newCargoPrepFix, written by its own
 // planner at d4e9788): romaine-life/example holds the crate, rmid a crate taking it by tag and rapp
 // an app taking both. Its origin is made again here as that test makes it (the same files, people
 // and dates), so the commits it names are these.
@@ -330,7 +330,7 @@ test('a process that exits without reading its input fails the call with what it
   await assert.rejects(spawnWith('no-such-command-for-this-test', []), /ENOENT/);
 });
 
-// A set's plan (MQ-13), written by merge-queue's own planner (its TestSetPlannedCommitsAreTheOnes
+// A set's plan (MQ-13), written by anvil's own planner (its TestSetPlannedCommitsAreTheOnes
 // GroupMjsMakesAgain, newSetFix): romaine-life/example#1 is the set's root, mid#1 and app#1 its
 // other members, each planned as its landing makes it, its pull request's change and its bumps in
 // one commit on main, authored by the pull request's opener and carrying the landing's and the
@@ -357,9 +357,9 @@ test("a set's members' planned commits, each its pull request's change with its 
     const members = plan.members.filter(member => member.prebuild);
     assert.deepEqual(members.map(member => member.repo), ['romaine-life/app', 'romaine-life/mid']);
     for (const member of members) {
-      // Its pull request's opener wrote it; merge-queue committed it, at the plan's date.
+      // Its pull request's opener wrote it; anvil committed it, at the plan's date.
       assert.equal(member.author.name, 'nelson');
-      assert.equal(member.committer.name, 'merge-queue');
+      assert.equal(member.committer.name, 'anvil');
       assert.equal(member.author.date, member.committer.date);
       // The landing's trailer (scan passes over it) and the prebuild's (findAnvil, batch.mjs), one block.
       assert.match(member.message, new RegExp(`\n\nAnvil-Landing: romaine-life/example#1\nAnvil-Prebuilt: romaine-life/example@${setFixture.head}\n$`));

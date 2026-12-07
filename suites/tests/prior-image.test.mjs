@@ -92,10 +92,10 @@ test('a merge builds its image when no run matches: other inputs or version, a f
   await assert.rejects(find(one(),{probe:async()=>false}),/can't be downloaded/);
 });
 
-// A run merge-queue started has no scope job: merge-queue attests the image its check builds as
+// A run anvil started has no scope job: anvil attests the image its check builds as
 // a commit status on the run's head (MQ-12), naming every image the run builds.
-test("a merge takes the image of a run merge-queue started, attested by merge-queue's status",async()=>{
-  const status=(over={},proof={fingerprint:'g',fingerprints:['g','f'],version:'v0.1.4',run:10})=>({id:1,context:'anvil / image build',status:'success',creator:{login:'merge-queue'},description:'CI_IMAGE_V1 '+JSON.stringify(proof),...over});
+test("a merge takes the image of a run anvil started, attested by anvil's status",async()=>{
+  const status=(over={},proof={fingerprint:'g',fingerprints:['g','f'],version:'v0.1.4',run:10})=>({id:1,context:'anvil / image build',status:'success',creator:{login:'anvil'},description:'CI_IMAGE_V1 '+JSON.stringify(proof),...over});
   const started=(statuses,over={})=>forgejo({jobs:{10:[{id:1001,name:'check-image',status:'success'}]},artifacts:{10:kept(10)},statuses:{h2:statuses},...over});
   assert.equal((await find(started([status()]))).run,10,"one of the run's images");
   assert.equal((await find(started([status({},{fingerprint:'f',version:'v0.1.4',run:10})]))).run,10,'its one image');

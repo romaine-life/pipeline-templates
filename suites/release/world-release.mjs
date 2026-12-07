@@ -1,5 +1,5 @@
 // A world's root's release, built once in its world batch (PIPT-114; kb
-// world-release-built-once-by-prebuild). anvil (merge-queue) builds a world batch once, in the
+// world-release-built-once-by-prebuild). anvil builds a world batch once, in the
 // root's tree, as a run of default/group.yml on the root's batch commit, which is the very commit
 // the batch lands; the group input names that commit and the tag it takes (release, MQ-36). So
 // the run also builds the root's release there, with the release suite's own build.mjs and the
@@ -23,7 +23,7 @@
 // the release's.
 //
 // The release trusts the build as findAnvil trusts a prebuild (prior-build.mjs): a run of
-// default/group.yml in the root that merge-queue dispatched, whose plan job (which runs no
+// default/group.yml in the root that anvil dispatched, whose plan job (which runs no
 // repository's code) attests this repository, this exact commit and tag, this build's
 // fingerprint and these parts for the batch the commit's Anvil-World trailer names, whose release
 // jobs all passed, and which keeps every part's files.

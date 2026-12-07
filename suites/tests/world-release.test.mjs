@@ -130,7 +130,7 @@ test("a batch commit on no branch reaches cargo's fetch through its held reposit
 });
 
 // The root's runs as Forgejo lists them, the plan job's log lines and the run's release jobs.
-const dispatched = (id, extra = {}) => ({id, workflow_id: 'default/group.yml', event: '', trigger_event: 'workflow_dispatch', trigger_user: {login: 'merge-queue'}, commit_sha: sha(1), ...extra});
+const dispatched = (id, extra = {}) => ({id, workflow_id: 'default/group.yml', event: '', trigger_event: 'workflow_dispatch', trigger_user: {login: 'anvil'}, commit_sha: sha(1), ...extra});
 const proof = (change = {}) => ({batch: 20, root: 'ordos/ordos', repo: 'ordos/ordos', commit: sha(1), tag: 'v0.1.14', fingerprint: 'f'.repeat(64), parts: ['rust-x86_64-pc-windows-msvc'], ...change});
 const kept = id => [{id, name: 'prebuilt-ordos.ordos-rust-x86_64-pc-windows-msvc', expired: false, expires_at: new Date(Date.now() + 3 * 86400e3).toISOString()}];
 const passed = run => [{id: run * 10, name: 'plan', status: 'success'}, {id: run * 10 + 1, name: 'release (rust, x86_64-pc-windows-msvc)', status: 'success'}, {id: run * 10 + 2, name: 'rust-windows', status: 'success'}];

@@ -1,6 +1,6 @@
 name: Suite release group
 # A landing's release builds, made while its library change is still a pull request (MQ-11, anvil
-# stage 6b): anvil (merge-queue) dispatches this on the library pull request's head branch, next to
+# stage 6b): anvil dispatches this on the library pull request's head branch, next to
 # go/group.yml, with the plan it made of the landing, and the release run of each planned commit
 # it later pushes publishes these files (release/group.mjs, release/prior-build.mjs findAnvil).
 'on':

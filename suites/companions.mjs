@@ -18,10 +18,10 @@
 // that names it is a stack of that repository's own changes, not a companion, and isn't followed.
 // A set holds one pull request per repository, so two open ones of a repository are refused, as
 // is a dependency the job's token can't read, rather than testing without it. A set spans only
-// repositories carrying anvil-sets (topics.mjs setsTopic), as merge-queue's do: a dependency on a
+// repositories carrying anvil-sets (topics.mjs setsTopic), as anvil's do: a dependency on a
 // pull request of a repository without it is no companion: the pull request is tested without
 // it, and Forgejo's dependency block holds it until that one lands or closes. The job says so as
-// a warning, in the words merge-queue's held status and log use.
+// a warning, in the words anvil's held status and log use.
 import os from 'node:os';
 import path from 'node:path';
 import {request} from './lib.mjs';

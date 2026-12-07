@@ -1,6 +1,6 @@
 // Go modules among our repositories (PIPT-34). A repository whose root go.mod names a module
 // under one of our prefixes (go/environment.mjs; served from Forgejo) releases it with each
-// release. Its users take a release up from merge-queue, which writes each one's go.mod and
+// release. Its users take a release up from anvil, which writes each one's go.mod and
 // go.sum bump onto its default branch once the change has passed with them (MQ-8); the suites
 // dispatch nothing to them. Nothing lists who uses what: go.mod says it.
 

@@ -10,7 +10,7 @@ const sha = 'a'.repeat(40), url = 'https://forgejo.test/api/v1/repos/o/app';
 const app = {matrix: {include: [{id: 'go'}]}, local: true, external: [], app: true, image: ''};
 const cfg = {release: {toolchains: ['go'], app: true}};
 const kinds = {plan: app, exists: () => false, npm: () => null};
-const status = (over = {}) => ({id: 5, context: 'merge-queue / delivery', status: 'pending', creator: {login: 'merge-queue'}, ...over});
+const status = (over = {}) => ({id: 5, context: 'anvil / delivery', status: 'pending', creator: {login: 'anvil'}, ...over});
 // The commit's statuses, page by page as Forgejo lists them (50 a page).
 const statuses = pages => async address => {
   const page = Number(new URL(address).searchParams.get('page'));
@@ -27,21 +27,17 @@ test("a bump anvil pushed, whose delivery anvil holds, ends as a complete draft 
   assert.equal(await run({get: statuses([[status({id: 9, status: 'success'}), status({id: 7})]])}), false);
 });
 
-test("anvil's renamed status and user hold the delivery as merge-queue's did (MQ-41)", async () => {
-  const renamed = (over = {}) => status({context: 'anvil / delivery', creator: {login: 'anvil'}, ...over});
-  assert.equal(await run({get: statuses([[renamed()]])}), true);
-  assert.equal(await run({get: statuses([[status({creator: {login: 'anvil'}})]])}), true);
-  // The newest of either name decides.
-  assert.equal(await run({get: statuses([[status({id: 7}), renamed({id: 9, status: 'success'})]])}), false);
-  assert.equal(await run({get: statuses([[renamed({id: 7, status: 'success'}), status({id: 9})]])}), true);
+test("merge-queue's old status and user no longer hold a delivery (MQ-41)", async () => {
+  assert.equal(await run({get: statuses([[status({context: 'merge-queue / delivery'})]])}), false);
+  assert.equal(await run({get: statuses([[status({creator: {login: 'merge-queue'}})]])}), false);
 });
 
 test('any other run publishes and delivers as it always has, saying why', async () => {
   const refused = async (over, why) => { const logs = []; assert.equal(await run({...over, log: line => logs.push(line)}), false, why); assert.match(logs.join('\n'), why); };
   await refused({trailed: () => false, get: () => { throw new Error('read the statuses'); }}, /names no prebuild/);
-  await refused({get: statuses([[]])}, /No merge-queue \/ delivery status/);
-  await refused({get: statuses([[status({creator: {login: 'nelson'}})]])}, /isn't merge-queue's/);
-  await refused({get: statuses([[status({creator: null})]])}, /isn't merge-queue's/);
+  await refused({get: statuses([[]])}, /No anvil \/ delivery status/);
+  await refused({get: statuses([[status({creator: {login: 'nelson'}})]])}, /isn't anvil's/);
+  await refused({get: statuses([[status({creator: null})]])}, /isn't anvil's/);
   await refused({get: statuses([[status({status: 'success'})]])}, /is success, not pending/);
   await refused({plan: {...app, app: false}}, /isn't an app's release/);
   await refused({plan: {...app, image: 'cluster'}}, /joins a cluster image/);
@@ -70,7 +66,7 @@ test('the trailer is read from the commit itself', () => {
 });
 
 test('the newest status of a context is found across pages', async () => {
-  assert.equal(await newestStatus(sha, 'merge-queue / delivery', {get: statuses([[]]), url}), null);
+  assert.equal(await newestStatus(sha, 'anvil / delivery', {get: statuses([[]]), url}), null);
 });
 
 test("the release suite asks only a pushed commit naming the trailer, and only then skips publish and deliver", async () => {

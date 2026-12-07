@@ -1,5 +1,5 @@
-// Whether a repository is a member of a world (PIPT-107; merge-queue's world queue, MQ-28; kb
-// world-queue-batches-one-event), read as merge-queue (anvil) reads it, so no list is kept by hand:
+// Whether a repository is a member of a world (PIPT-107; anvil's world queue, MQ-28; kb
+// world-queue-batches-one-event), read as anvil (anvil) reads it, so no list is kept by hand:
 // a world's root is a live repository of ours carrying anvil-cargo whose root Cargo.toml declares
 // `[package.metadata.anvil] world = true` on its default branch (ordos), and its members are the
 // repositories its Cargo.lock there takes a package from by git, the root aside.
@@ -7,7 +7,7 @@
 // A member's change is checked in its root's tree, the world's build (Nelson, 2026-12-05, ORD-46):
 // its pull request's rust suite runs no build or test job of its own, since the world batch builds
 // the root once on each platform with the change in place (inputs.mjs). So is the root's own
-// change (PIPT-120): merge-queue sends the root's pull requests through the same batch (its rootOf
+// change (PIPT-120): anvil sends the root's pull requests through the same batch (its rootOf
 // names a root as its own world), which tests the root's tree and builds its release (PIPT-108,
 // PIPT-114), so the root's pull request builds neither again.
 import {request} from './lib.mjs';
@@ -35,7 +35,7 @@ export function declaresWorld(text) {
 
 // The repositories (owner/name, lowercased) a root's Cargo.lock takes a package from by git on
 // this Forgejo.
-// A git source's repository as merge-queue reads it (lockURL, homeOf): host and path lowercased,
+// A git source's repository as anvil reads it (lockURL, homeOf): host and path lowercased,
 // with no scheme, query, commit, `.git` or trailing slash. Read here, not through rust/group.mjs,
 // whose imports reach inputs.mjs, which imports this.
 export function lockRepositories(lock, base = server()) {
@@ -53,7 +53,7 @@ export function lockRepositories(lock, base = server()) {
 }
 
 // The root of the world repo is in ('' for none), with every root found: a root names itself, as
-// merge-queue's rootOf does, since its pull requests are checked in its world's batch too.
+// anvil's rootOf does, since its pull requests are checked in its world's batch too.
 export async function worldOf(repo, {token, get = request, base = server(), log = console.log} = {}) {
   const roots = [];
   for (let page = 1; ; page++) {

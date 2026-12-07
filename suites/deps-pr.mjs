@@ -3,9 +3,9 @@ import {api, post, request, run} from './lib.mjs';
 import {queuePR} from './queue.mjs';
 
 // A take-up of newer npm packages (packages.mjs): the files an update rewrote, proposed as one
-// PR to merge-queue. An open take-up with the same contents is queued again instead of opening
+// PR to anvil. An open take-up with the same contents is queued again instead of opening
 // another, unless Forgejo says it doesn't merge into the default branch: one cut from a
-// main another take-up has since moved conflicts on the same lines, and merge-queue
+// main another take-up has since moved conflicts on the same lines, and anvil
 // would only stop it again (ROLAT-3). Older ones are closed as superseded. strip-owner
 // follows the open take-up (agent-tools pr/deliver.go).
 export async function proposeDependencies({files, title, message, summary, token, env},

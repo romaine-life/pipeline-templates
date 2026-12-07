@@ -6,7 +6,7 @@
 //
 // A run batches only when all of these hold; otherwise it publishes and delivers as it always has:
 // - its commit is one anvil pushed from a landing's plan: its trailer `Anvil-Prebuilt:`;
-// - anvil holds its delivery: the commit's newest `merge-queue / delivery` status is merge-queue's
+// - anvil holds its delivery: the commit's newest `anvil / delivery` status is anvil's
 //   own, and pending (anvil posts it on each app commit it pushes);
 // - the batch's delivery does everything its publishing would: the release is an app's, with no
 //   joined image (deployed by deploy-image), no released.yml (the repository's own workflow), no
@@ -14,7 +14,7 @@
 //   Keeper), whose steps only release.mjs publish runs; and no external part, whose build.yml
 //   completes the release in a callback run of its own after this one has ended.
 //
-// The contract with anvil: while the commit's `merge-queue / delivery` is pending, any run of it
+// The contract with anvil: while the commit's `anvil / delivery` is pending, any run of it
 // ends as a draft, a rerun included, by design: the batch delivers it. anvil sets the status to
 // success or failure when the batch's deliver.yml run ends, so a run after that (a rerun of a
 // failed release, a dispatch) publishes and delivers itself as it always has.
@@ -28,11 +28,8 @@ import {released} from '../release.mjs';
 import {releasePlan} from './plan.mjs';
 
 export const trailer = 'Anvil-Prebuilt';
-export const context = 'merge-queue / delivery';
-export const creator = 'merge-queue';
-// anvil's names after the rename (MQ-41), read beside merge-queue's until it writes only them.
-export const contexts = [context, 'anvil / delivery'];
-export const creators = [creator, 'anvil'];
+export const context = 'anvil / delivery';
+export const creator = 'anvil';
 
 // The commit's trailer values for Anvil-Prebuilt (git's own reading of its trailers).
 export function hasTrailer(ref = 'HEAD') {
@@ -71,9 +68,9 @@ export async function decide({sha = process.env.GITHUB_SHA, cfg = config(), trai
   if (!trailed()) { log(`${sha} names no prebuild (no ${trailer} trailer): publishing and delivering here`); return false; }
   const why = unbatchable(cfg, kinds);
   if (why) { log(`Publishing and delivering here: ${why}`); return false; }
-  const status = await newestStatus(sha, contexts, {get, url});
+  const status = await newestStatus(sha, context, {get, url});
   if (!status) { log(`No ${context} status on ${sha}: publishing and delivering here`); return false; }
-  if (!creators.includes(status.creator?.login)) { log(`The ${context} status on ${sha} isn't ${creator}'s: publishing and delivering here`); return false; }
+  if (status.creator?.login !== creator) { log(`The ${context} status on ${sha} isn't ${creator}'s: publishing and delivering here`); return false; }
   if (status.status !== 'pending') { log(`The ${context} status on ${sha} is ${status.status}, not pending: publishing and delivering here`); return false; }
   log(`${creator} holds this release's delivery (${context} pending): the release stays a complete draft, and its landing's batch publishes and delivers it`);
   return true;

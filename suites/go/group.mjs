@@ -1,5 +1,5 @@
 // The go suite's group job (go/group.yml; MQ-5, RLMQ-6): a Go library's change tested with
-// everything downstream of it before it lands. anvil (merge-queue) reads the group from the
+// everything downstream of it before it lands. anvil reads the group from the
 // module graph and dispatches the job on the tested pull request's head branch with it: a library
 // pull request's, or, in a line (MQ-10), any pull request tested as if the library changes ahead
 // of it had landed. One Go workspace holds the changed library modules and every member module
@@ -57,7 +57,7 @@ function folder(value, where) {
 //
 // Version 1: {"version":1,"repo","sha","libraries":[{"module","dir"}],"members":[...]}: the
 // tested pull request is a library's, and every library module is in its repository, at sha.
-// Version 1 goes once merge-queue sends version 2 (it lands with merge-queue's stage 5, MQ-10).
+// Version 1 goes once anvil sends version 2 (it lands with anvil's stage 5, MQ-10).
 //
 // Version 2: {"version":2,"repo","sha","libraries":[{"repo","sha","module","dir"}],"members":[...]}:
 // each library module carries its own repository and commit (the library changes of the pull

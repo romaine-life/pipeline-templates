@@ -56,7 +56,7 @@ test('go.sum keeps both sides once each', () => {
   assert.equal(unionGoSum('b h1:2\na h1:1\n', 'a h1:1\nc h1:3\n'), 'a h1:1\nb h1:2\nc h1:3\n');
 });
 
-// A repository whose PR and default branch each took a different fzt, as merge-queue's bump and a
+// A repository whose PR and default branch each took a different fzt, as anvil's bump and a
 // PR needing a new release do, merged up with real git and a stand-in for go.
 function repository() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-up-'));
@@ -143,7 +143,7 @@ test('a conflict outside go.mod and go.sum is written to the head, and nothing i
   }
 });
 
-test('a PR that moved since merge-queue judged it, or closed, is left alone', async () => {
+test('a PR that moved since anvil judged it, or closed, is left alone', async () => {
   const {root, work, git} = repository();
   try {
     const head = git(work, 'rev-parse', 'HEAD');

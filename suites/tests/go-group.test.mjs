@@ -372,7 +372,7 @@ test('the group workflow is a dispatch with pr and group, planned once and teste
   assert.equal(workflow.jobs['test-windows'].steps.some(step => /services/.test(step.run || '')), false);
 });
 
-// go-cargo: Go code whose tests run cargo (merge-queue's Cargo bumps) is tested with the pinned
+// go-cargo: Go code whose tests run cargo (anvil's Cargo bumps) is tested with the pinned
 // Rust toolchain, in its own pull request's test jobs and in a group test that holds it; a group
 // without such a member sets none up.
 test('a go-cargo member gets the Rust toolchain in its test jobs, and in a group test that holds it', () => {

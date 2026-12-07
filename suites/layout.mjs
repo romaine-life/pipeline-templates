@@ -177,7 +177,7 @@ export function rustTargets(targets, text) {
 // root go.mod names, as a Go job does, and cgo's C compiler is the runner's gcc. A repository with
 // Go beside its Rust (logline) builds them apart and says nothing.
 // Each flag is set when the package's table or the workspace's sets it, read flag by flag, as
-// merge-queue reads go (cargo.go workspaceBuildsGo): a workspace table never hides a package's.
+// anvil reads go (cargo.go workspaceBuildsGo): a workspace table never hides a package's.
 const rustFlag = (text, key) => {
   const manifest = text ? TOML.parse(text) : {};
   const values = [manifest.package?.metadata, manifest.workspace?.metadata].map(metadata => metadata?.['pipeline-templates']?.[key]);

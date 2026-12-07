@@ -95,7 +95,7 @@ globalThis.fetch = async (url, options = {}) => {
   if (u.includes('/secret/data/')) body = {data:{data:{'registry-token':'registry'}}};
   if (u.endsWith('/pulls')) body = {number:7,html_url:'https://forgejo.romaine.life/test/probe/pulls/7'};
   if (u.includes('/commits/') && u.endsWith('/pull')) body = process.env.PROBE_MERGED ? {number:3,title:'Merged',html_url:'https://forgejo.romaine.life/test/probe/pulls/3',body:process.env.PROBE_MERGED} : {};
-  if (u.includes('/labels?')) body = [{id:1,name:'queue'}];
+  if (u.includes('/labels?')) body = [{id:1,name:'anvil'}];
   if (u.includes('/pulls?')) body = process.env.PROBE_OPEN_PIN ? [{number:5,body:'Previous pin',html_url:'https://forgejo.romaine.life/test/probe/pulls/5',head:{ref:`ci-pin/${process.env.PROBE_OPEN_PIN}`,sha:'a'.repeat(40)}}] : [];
   if (u.includes('/contents/')) body={content:Buffer.from('old dependency').toString('base64')};
   if (u.includes('/releases/latest')) return new Response('{}',{status:404});

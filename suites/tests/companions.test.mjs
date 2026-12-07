@@ -313,10 +313,10 @@ test("a repository's companions are read only when it carries anvil-sets", () =>
   }
 });
 
-// The shared case (merge-queue's settopic_test.go runs the same): example#1 depends on user#1,
+// The shared case (anvil's settopic_test.go runs the same): example#1 depends on user#1,
 // in a repository carrying anvil-sets, and on lib2#1, in one that doesn't. user#1 is a companion;
 // lib2#1 is none, and the job warns that Forgejo holds example#1 until lib2#1 lands or closes, in
-// the words merge-queue's held status and log use (settopic_test.go outsideHold).
+// the words anvil's held status and log use (settopic_test.go outsideHold).
 test("a dependency in a repository without anvil-sets is no companion, and the job says so", async () => {
   await fakeForgejo({
     dependencies: {'romaine-life/example#1': [pr('romaine-life/user', 1), pr('romaine-life/lib2', 1)]},

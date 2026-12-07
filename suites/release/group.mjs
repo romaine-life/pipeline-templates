@@ -1,9 +1,9 @@
 // The prebuild run (release/group.yml; MQ-11, anvil stage 6b): a landing's release builds, made
-// while its library change is still a pull request. anvil (merge-queue) plans the landing
+// while its library change is still a pull request. anvil plans the landing
 // without pushing anything: the tag the library takes, each member's bump commit (built in its
 // clone with a fixed author, committer and date, so the same commit can be made again here) and
 // the tag each member's release will take. It serves the not-yet-tagged library versions to Go
-// through its module proxy (merge-queue README, Module proxy), so these builds record real
+// through its module proxy (anvil README, Module proxy), so these builds record real
 // versions, and dispatches this run on the library pull request's head with the plan's id and
 // digest. Once the landing pushes a planned commit, that commit's release run takes these files
 // instead of building (prior-build.mjs findAnvil), so nothing compiles after the merge.
@@ -31,7 +31,7 @@
 // A member that isn't prebuild (a module, a nested module, anything anvil builds after landing)
 // is left out of the run. A set's member (MQ-13) is a member like any other: its commit is its pull
 // request's change merged onto parent with the versions it takes, so its files are every file that
-// change writes too, its author the pull request's opener and its committer merge-queue.
+// change writes too, its author the pull request's opener and its committer anvil.
 //
 // A Rust user's planned Cargo.lock records the commit its crates' tags name, so anvil makes the
 // library's landing commit itself rather than leaving it to a squash merge: library is the head's

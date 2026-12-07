@@ -36,7 +36,7 @@ function library({jobs: byRun = {}, artifacts = {}, logs = {}, runs, files = []}
 // A release/group.yml run anvil dispatched at head, as Forgejo's API lists it: its event is empty,
 // since Forgejo names no webhook event for a dispatch (modules/webhook/type.go Event), and the
 // dispatch is its trigger_event.
-const dispatched = (id, over = {}) => ({id, workflow_id: 'release/group.yml', commit_sha: head, event: '', trigger_event: 'workflow_dispatch', trigger_user: {login: 'merge-queue'}, ...over});
+const dispatched = (id, over = {}) => ({id, workflow_id: 'release/group.yml', commit_sha: head, event: '', trigger_event: 'workflow_dispatch', trigger_user: {login: 'anvil'}, ...over});
 // anvil's plan p1: o/lib at head, with o/app prebuilt at v0.3.7.
 const anvilPlan = (over = {}) => ({version: 1, id: 'p1', repo: 'o/lib', head, members: [{repo: 'o/app', prebuild: true, tag: 'v0.3.7'}, {repo: 'o/mod', prebuild: false}], ...over});
 const plans = (over = {}) => async id => { assert.equal(id, 'p1'); return Buffer.from(JSON.stringify(anvilPlan(over))); };
@@ -70,7 +70,7 @@ test('a release builds when no prebuild run proves it', async () => {
   await refused({...good, logs: {90: JSON.stringify({content: 'CI_PREBUILT_V1 {'}) + '\n'}}, 'a line that is no proof');
   await refused({...good, runs: [dispatched(9, {commit_sha: 'c'.repeat(40)})]}, 'a run at another head');
   await refused({...good, runs: [dispatched(9, {workflow_id: 'go/group.yml'})]}, "the go group's run");
-  // Only a run anvil dispatched: merge-queue's workflow_dispatch.
+  // Only a run anvil dispatched: anvil's workflow_dispatch.
   await refused({...good, runs: [dispatched(9, {trigger_user: {login: 'nelson'}})]}, 'a run someone else dispatched');
   await refused({...good, runs: [dispatched(9, {trigger_user: null})]}, 'a run with no trigger user');
   await refused({...good, runs: [dispatched(9, {event: 'push', trigger_event: 'push'})]}, 'a push run of a workflow named release/group.yml');
@@ -106,7 +106,7 @@ test('a miss says, for each prebuild run, why it was refused, and on another fin
   const good = {jobs: {9: jobs(9)}, artifacts: {9: kept(9)}, logs: {90: attest()}};
   const said = (text, pattern) => { assert.match(text, /No prebuild run at o\/lib@bbbbbbbbbbbb built these exact inputs as this release; building/); assert.match(text, pattern); };
   said(await miss({...good, runs: [dispatched(9, {event: 'push', trigger_event: 'push'})]}), /run 9: not a dispatch \(event "push", trigger_event "push"\)/);
-  said(await miss({...good, runs: [dispatched(9, {trigger_user: {login: 'nelson'}})]}), /run 9: dispatched by nelson, not merge-queue/);
+  said(await miss({...good, runs: [dispatched(9, {trigger_user: {login: 'nelson'}})]}), /run 9: dispatched by nelson, not anvil/);
   said(await miss({...good, jobs: {9: jobs(9, {linux: 'failure'})}}), /run 9: build-linux failure/);
   said(await miss({...good, artifacts: {9: []}}), /run 9: keeps no prebuilt-o\.app-go for an hour more/);
   said(await miss({...good, logs: {90: attest({repo: 'o/other'})}}), /run 9: its plan job attests no build of o\/app/);

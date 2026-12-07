@@ -26,12 +26,12 @@ export const testToolNames = Object.keys(testToolDefs);
 
 // Every topic the suites read: with nas and the applier- topics below, every topic
 // infra-bootstrap's list sets besides `ci-` (tofu/forgejo-repositories.tf).
-// no-take-up is read by the npm take-ups (packages.mjs) and by merge-queue, which writes no Go
+// no-take-up is read by the npm take-ups (packages.mjs) and by anvil, which writes no Go
 // bump onto its default branch (MQ-8); the suites dispatch no Go take-up of their own.
-// anvil-cargo is read by merge-queue alone: only in a repository carrying it are its crates
+// anvil-cargo is read by anvil alone: only in a repository carrying it are its crates
 // nodes of anvil's graph, group-tested with their Rust users and bumped by tag (ATT-55). A
 // repository without it is read as Go modules only, as before Cargo support.
-// anvil-sets has a repository's pull requests read for sets (MQ-13): merge-queue reads their
+// anvil-sets has a repository's pull requests read for sets (MQ-13): anvil reads their
 // dependency links, and the go and rust suites' scope jobs read their companions (companions.mjs).
 // A repository without it makes no such read: each pull request is tested and lands alone.
 export const setsTopic = 'anvil-sets';
@@ -75,7 +75,7 @@ export function resolve(entry, topics, repo = 'owner/repo') {
     if (linux || windows) section(tool).platforms = [...(linux || !windows ? ['ubuntu-latest'] : []), ...(windows ? ['windows-latest'] : [])];
   }
   if (on.has('go-race')) section('go').race = ['./...'];
-  // Go code whose tests run cargo (merge-queue's Cargo bumps): its test jobs set up the pinned Rust
+  // Go code whose tests run cargo (anvil's Cargo bumps): its test jobs set up the pinned Rust
   // toolchain (actions/rust-toolchain), as release-tofu-provider's set up tofu.
   if (on.has('go-cargo')) section('go').cargo = true;
   const rustLints = lints.filter(lint => on.has(`rust-${lint}`));

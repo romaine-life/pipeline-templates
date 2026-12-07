@@ -179,7 +179,7 @@ test("a Go component's change reaches ordos's Rust build: its go.work takes the 
     const kb = remote('kb', {'go.mod': `module ${KB}\n\ngo 1.26.1\n`});
     const pane = remote('claude-pane', {'go.mod': `module ${PANE}\n\ngo 1.26.1\n\nrequire ${KB} v1.0.40\n`});
     const ordosHead = remote('ordos', {'Cargo.toml': ordos, 'Cargo.lock': 'version = 4\n', 'go.mod': `module ${ORDOS}\n\ngo 1.27.4\n\nrequire (\n\t${KB} v1.0.40\n\t${PANE} v0.2.0\n)\n`});
-    // anvil's graph gives ordos's crate the Go requires of its go.mod (merge-queue cargo.go), so a
+    // anvil's graph gives ordos's crate the Go requires of its go.mod (anvil cargo.go), so a
     // kb change has ordos as a Rust member as well as a Go one.
     const value = parseGroup(JSON.stringify({version: 3, repo: 'romaine-life/kb', sha: kb,
       libraries: [{repo: 'romaine-life/kb', sha: kb, module: KB, dir: '', kind: 'go'}],

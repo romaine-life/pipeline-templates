@@ -160,7 +160,7 @@ export async function dispatch() {
   if (name) await dispatchConsumers(name);
   // The release's OpenTofu provider packages, to Artifact Keeper (release/tofu-provider.mjs).
   if (config().release?.tofuProvider) console.log(`Published ${await publishProvider({repository: currentRepository()})}`);
-  // A Go module's release dispatches nothing: merge-queue writes each user's bump onto its
+  // A Go module's release dispatches nothing: anvil writes each user's bump onto its
   // default branch (MQ-8).
   // The repository's own released.yml, when it has one, runs on its default branch once the
   // release is out (spirelens uploads it to Steam Workshop). The release's own event can't start

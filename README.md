@@ -169,7 +169,7 @@ repository's old release files.
 
 The apps a landed library change released are delivered together instead (MQ-11): each of
 their release runs ends at a complete draft, and `.forgejo/workflows/deliver.yml`, which
-merge-queue dispatches on main once they have all ended, publishes them and asks each PC once
+anvil dispatches on main once they have all ended, publishes them and asks each PC once
 for all of them (`release <owner/repo> <tag> release <owner/repo> <tag> ... since <time>`), the
 same script and the same certificate, which auth signs for this workflow dispatched on main
 ([A landing's apps, delivered together](suites/README.md#a-landings-apps-delivered-together-mq-11)).

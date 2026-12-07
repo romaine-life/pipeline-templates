@@ -1,5 +1,5 @@
 // A world member's cluster image, built once in its world batch (PIPT-110; kb
-// no-pointless-ci-world-batch, world-components-no-version-pins). anvil (merge-queue) lands a world
+// no-pointless-ci-world-batch, world-components-no-version-pins). anvil lands a world
 // batch as one event and builds it once, in the root's tree (default/group.yml); a member's pull
 // request builds no image of its own (inputs.mjs). So the batch's run also builds the image of each
 // member it lands that carries cluster-image: the member at the commit the batch lands, with the
@@ -16,7 +16,7 @@
 //                                   keep it in the member's .ci-image for the run's artifact
 //
 // The release trusts the image as findAnvil trusts a prebuild (release/prior-build.mjs): a run of
-// default/group.yml in the root that merge-queue dispatched, whose plan job (which runs no
+// default/group.yml in the root that anvil dispatched, whose plan job (which runs no
 // repository's code) attests this repository, this exact commit and this tag for the batch the
 // commit's Anvil-World trailer names, and which keeps this repository's image. The commit is the
 // one the batch lands, so the image stamps it, as no pull request's image can (prior-image.mjs

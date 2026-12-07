@@ -14,7 +14,7 @@ export const workflow = groupWorkflow;
 export const artifactName = repo => `world-image-${repo.toLowerCase().replace(/[^\w.-]+/g, '-')}`;
 
 // The batch run that built this release's image: newest first among the root's runs of the
-// group workflow that merge-queue dispatched, the one whose plan job attests this repository at
+// group workflow that anvil dispatched, the one whose plan job attests this repository at
 // this commit and tag in this batch, keeping its image for an hour or more. null (and why) when
 // there is none: the release builds.
 export async function findWorldImage({source, repository = process.env.GITHUB_REPOSITORY, sha = process.env.GITHUB_SHA, version = process.env.VERSION,

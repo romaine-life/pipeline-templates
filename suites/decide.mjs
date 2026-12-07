@@ -4,7 +4,7 @@
 // runs with the fingerprint of the check's inputs at head, whether the change touched them and
 // whether a recorded pass of the same inputs is reused, and the check jobs that run. The suites'
 // scope jobs decide through the same code (inputs.mjs, suiteScope); pull-request check runs the
-// jobs this names (check.mjs); anvil (romaine-life/merge-queue, MQ-12) runs it for every PR from
+// jobs this names (check.mjs); anvil (romaine-life/anvil, MQ-12) runs it for every PR from
 // a released version of this package (@romaine-life/ci-suites) and starts each suite's run with
 // the jobs and outputs it names, the plan its jobs read as github.event.plan.
 //

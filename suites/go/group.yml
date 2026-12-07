@@ -1,6 +1,6 @@
 name: Suite go group
 # A Go library's change tested with everything downstream of it before it lands (MQ-5, RLMQ-6):
-# anvil (merge-queue) dispatches this on the tested pull request's head branch (a library's, or in a
+# anvil dispatches this on the tested pull request's head branch (a library's, or in a
 # line any pull request behind a library change, MQ-10) with the group it read from the module
 # graph, and gates landing on the test jobs (go/group.mjs). default/group.yml, which runs these same
 # jobs and the Rust ones, replaces it: this file goes once anvil dispatches that (ATT-55).
@@ -12,7 +12,7 @@ name: Suite go group
         type: string
         required: true
       group:
-        description: 'The group as JSON: {"version":2,"repo","sha","libraries":[{"repo","sha","module","dir"}],"members":[{"repo","sha","topics","modules":[{"path","dir"}]}]}, or version 1 (libraries [{"module","dir"}], all in repo at sha) until merge-queue sends 2'
+        description: 'The group as JSON: {"version":2,"repo","sha","libraries":[{"repo","sha","module","dir"}],"members":[{"repo","sha","topics","modules":[{"path","dir"}]}]}, or version 1 (libraries [{"module","dir"}], all in repo at sha) until anvil sends 2'
         type: string
         required: true
 # A newer dispatch for the same pull request replaces the run still going.

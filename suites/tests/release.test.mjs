@@ -63,7 +63,7 @@ test('source release, publication, pruning, dispatch and successful-input gating
     carriedTopics(({version:1,docs:{release:true}}),'test/source');
     // The repository's own released.yml runs once the release is out.
     fs.mkdirSync('.forgejo/workflows',{recursive:true});fs.writeFileSync('.forgejo/workflows/released.yml','on: workflow_dispatch\n');
-    // A Go module's release dispatches nothing to its users: merge-queue writes their bumps (MQ-8).
+    // A Go module's release dispatches nothing to its users: anvil writes their bumps (MQ-8).
     fs.writeFileSync('README.md','# Source\n');
     fs.writeFileSync('go.mod','module github.com/romaine-life/source\n');
     run('git',['init','-b','main']);run('git',['add','.']);

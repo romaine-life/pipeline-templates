@@ -385,7 +385,7 @@ test("a batch delivers what published, says each release's outcome, and fails wh
 
 // The batch end to end (ATT-55 M7): the deliver.yml input anvil dispatched for a prepared landing
 // of a crate with two Rust apps among its users, and for a prepared set (MQ-13), each written by
-// merge-queue's own test of it (batchflow_test.go, ANVIL_PT_FIXTURES), run through deliver.mjs's
+// anvil's own test of it (batchflow_test.go, ANVIL_PT_FIXTURES), run through deliver.mjs's
 // batch as the deliver job runs it: every draft published in its own repository, then each home PC
 // asked once, one SSH request naming every release of the batch.
 for (const name of ['cargo', 'set']) {

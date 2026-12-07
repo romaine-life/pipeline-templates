@@ -96,7 +96,7 @@ function fakeRoot({runs, proofs = {}, artifacts = {}, jobs = {}}) {
   };
   return {get, seen};
 }
-const dispatched = (id, extra = {}) => ({id, workflow_id: 'default/group.yml', event: '', trigger_event: 'workflow_dispatch', trigger_user: {login: 'merge-queue'}, ...extra});
+const dispatched = (id, extra = {}) => ({id, workflow_id: 'default/group.yml', event: '', trigger_event: 'workflow_dispatch', trigger_user: {login: 'anvil'}, ...extra});
 const proof = (change = {}) => ({batch: 12, root: 'ordos/ordos', rootSha: sha(1), repo: 'ordos/tuimail', commit: sha(2), tag: 'v0.2.11', ...change});
 const kept = id => [{id, name: 'world-image-ordos-tuimail', expired: false, expires_at: new Date(Date.now() + 3 * 86400e3).toISOString()}];
 const find = (fake, extra = {}) => findWorldImage({source: {root: 'ordos/ordos', batch: 12}, repository: 'ordos/tuimail', sha: sha(2), version: 'v0.2.11',

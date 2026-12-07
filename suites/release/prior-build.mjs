@@ -160,10 +160,10 @@ async function attemptProofs(job,attempt,mark,get,url) {
   return proofs;
 }
 
-// merge-queue's attestation of a run it started (MQ-12): a commit status on the run's head,
+// anvil's attestation of a run it started (MQ-12): a commit status on the run's head,
 // `anvil / release build` (or `anvil / image build`), success, whose description is the marker
 // and {fingerprint, version, run}; an image's may list every image the run builds as
-// fingerprints. Only merge-queue's own statuses count: anyone who can write a status could write
+// fingerprints. Only anvil's own statuses count: anyone who can write a status could write
 // one, while the scope log the PR's code can't reach is the other proof (attested).
 export const statusContexts={[marker]:'anvil / release build','CI_IMAGE_V1 ':'anvil / image build'};
 export async function statusAttested(run,fingerprint,get,url,mark=marker) {
@@ -181,7 +181,7 @@ export async function statusAttested(run,fingerprint,get,url,mark=marker) {
     if(statuses.length<100 || !fresh.length)return false;
   }
 }
-// A run's proof of a fingerprint: its scope's log, or merge-queue's status for a run it started,
+// A run's proof of a fingerprint: its scope's log, or anvil's status for a run it started,
 // which has no scope job.
 export async function proven(run,scope,fingerprint,get,url,mark=marker) {
   return Boolean(scope && await attested(run,scope,fingerprint,get,url,mark)) || await statusAttested(run,fingerprint,get,url,mark);
@@ -208,7 +208,7 @@ export async function pullRuns(sha,workflow,get,url,log) {
 const keptFor=(artifacts,id,now)=>artifacts.find(artifact=>artifact.name===artifactName(id) && !artifact.expired && Date.parse(artifact.expires_at)>now+3600e3);
 
 // The newest run of the merged PR's release suite, at any of its commits, whose scope (or, for a
-// run merge-queue started, its status) attested this fingerprint, whose
+// run anvil started, its status) attested this fingerprint, whose
 // every build part succeeded, and whose files are all still kept for an hour or more.
 export async function findPrior({sha=process.env.GITHUB_SHA,fingerprint,parts,get=request,url=api(),now=Date.now(),probe=zipReadable,log=console.log}) {
   const found=await pullRuns(sha,'release/ci.yml',get,url,log);
@@ -294,12 +294,11 @@ export function commitTrailer(ref='HEAD') {
 }
 const runnerJob={'ubuntu-latest':'build-linux','windows-latest':'build-windows'};
 
-// anvil (merge-queue), which plans landings and serves each plan to a token that reads the
+// anvil, which plans landings and serves each plan to a token that reads the
 // library's repository, as its module proxy does (release/group.mjs reads it the same way).
 export const anvil='https://anvil.home.romaine.life';
-export const anvilUser='merge-queue';
-// anvil's Forgejo user under either name while it is renamed from merge-queue (MQ-41).
-export const isAnvilUser=login=>login===anvilUser || login==='anvil';
+export const anvilUser='anvil';
+export const isAnvilUser=login=>login===anvilUser;
 export async function fetchPlan(input,{token,fetch=waitingFetch,base=anvil}={}) {
   if(!token)throw new Error("the plan is read with the job's read token (actions/forgejo-token)");
   if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(String(input?.id)))throw new Error(`plan id ${JSON.stringify(input?.id)} isn't a plan anvil names`);
@@ -313,7 +312,7 @@ export const shadowingWorkflows=['.forgejo','.gitea','.github'].map(dir=>`${dir}
 
 // The prebuild run that built this release ahead (release/group.yml in the library's repository,
 // at the head the trailer names), newest first: a run anvil dispatched (workflow_dispatch, by
-// merge-queue), whose plan job and every build job this release's parts ran on succeeded, which
+// anvil), whose plan job and every build job this release's parts ran on succeeded, which
 // keeps each part's files for an hour or more, and whose plan job's log attests this repository,
 // this tag and this build's fingerprint (CI_PREBUILT_V1) for exactly these parts. Forgejo lists a
 // dispatched run with an empty event (it names no webhook event for a dispatch, modules/webhook
@@ -408,7 +407,7 @@ export function batchOf(ref='HEAD',read=args=>capture('git',args)) {
   return match ? {root:match[1],batch:Number(match[2])} : null;
 }
 // The batch run that built this release: newest first among the root's runs of the group workflow
-// that merge-queue dispatched at this commit, the one whose plan job attests this repository at
+// that anvil dispatched at this commit, the one whose plan job attests this repository at
 // this commit and tag in this batch, with this fingerprint and exactly these parts, whose release
 // jobs all passed, and which keeps each part's files for an hour or more. null (and why) when
 // there is none: the release builds. source is the commit's batch (batchOf).

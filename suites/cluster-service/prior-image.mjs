@@ -70,7 +70,7 @@ export function attest(section,version,{log=console.log}={}) {
 export const joinedCheck=release=>release?.module ? {workflow:'cluster-service/ci.yml',job:'check-image'} : {workflow:'release/ci.yml',job:'check-package'};
 
 // The newest run of the merged PR's suite workflow, at any of its commits, whose scope (or, for a
-// run merge-queue started, its status) attested this fingerprint, whose image check (job)
+// run anvil started, its status) attested this fingerprint, whose image check (job)
 // succeeded, and whose image is still kept for an hour or more.
 export async function findPriorImage({sha=process.env.GITHUB_SHA,workflow,job:check='check-image',fingerprint,get=request,url=api(),now=Date.now(),probe=zipReadable,log=console.log}) {
   const found=await pullRuns(sha,workflow,get,url,log);

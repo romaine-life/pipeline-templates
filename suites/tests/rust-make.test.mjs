@@ -45,7 +45,7 @@ test("zig and cargo-zigbuild are pinned for Windows beside Linux, the Linux pins
 test("a Rust build makes files when its Cargo.toml says make = true, and only then", () => {
   assert.equal(rustMakes(ordos), true);
   assert.equal(rustMakes('[workspace]\n[workspace.metadata.pipeline-templates]\nmake = true\n'), true);
-  // Flag by flag, either table: a workspace's own table never hides the package's (as merge-queue reads go).
+  // Flag by flag, either table: a workspace's own table never hides the package's (as anvil reads go).
   const both = '[workspace]\n[workspace.metadata.pipeline-templates]\npdb = true\n\n[package]\nname = "ordos"\n[package.metadata.pipeline-templates]\nmake = true\n';
   assert.equal(rustMakes(both), true);
   assert.equal(rustPublishesPdb(both), true);

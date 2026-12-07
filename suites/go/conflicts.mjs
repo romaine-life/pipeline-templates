@@ -1,13 +1,13 @@
 // A pull request whose go.mod or go.sum conflicts with the default branch, merged up to it
 // (PIPT-66, MQ-3). Two branches that each took a newer version of the same module, a PR that
-// needs a module's new release and the bump merge-queue wrote onto the default branch for it
-// (MQ-8), change the same go.mod and go.sum lines, so Forgejo can't update the PR and merge-queue
-// would stop it. merge-queue dispatches this instead (go/dependencies.yml with the PR's
+// needs a module's new release and the bump anvil wrote onto the default branch for it
+// (MQ-8), change the same go.mod and go.sum lines, so Forgejo can't update the PR and anvil
+// would stop it. anvil dispatches this instead (go/dependencies.yml with the PR's
 // number and head): it merges the default branch into the PR's branch, keeps each module
 // at the newer of the two versions, runs go mod tidy, and pushes the merge, a new head
-// merge-queue carries on with. A conflict it can't settle (one in another file, or in
+// anvil carries on with. A conflict it can't settle (one in another file, or in
 // go.mod lines other than require, go and toolchain) is written to the head as a failed
-// `go.mod merge` status, which merge-queue reports as the conflict.
+// `go.mod merge` status, which anvil reports as the conflict.
 import fs from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {api, capture, post, request, run} from '../lib.mjs';
@@ -127,7 +127,7 @@ function defaultGit(env) {
 }
 
 // Merges the default branch into PR number's branch, settling go.mod and go.sum, and pushes
-// the merge. head is the head merge-queue judged: a PR that has moved since, or closed, is
+// the merge. head is the head anvil judged: a PR that has moved since, or closed, is
 // left to its own events.
 export async function mergeUp({number, head, token, env},
   {call = request, send = post, git = defaultGit(env), go = (args) => run('go', args, {env}), write = fs.writeFileSync} = {}) {

@@ -30,7 +30,7 @@ test('unknown settings and unsafe paths fail visibly', () => {
   // infra-bootstrap's list sets them as it does the suites' settings, of which they select none.
   assert.ok(isSettingTopic('nas') && isSettingTopic('applier-avatars.home') && !isSettingTopic('applier-avatars'));
   assert.deepEqual(resolve({suites: ['go']}, ['nas', 'applier-avatars.home', 'go-race']), {suites: ['go'], go: {race: ['./...']}, topics: ['go-race']});
-  // anvil-cargo is merge-queue's alone (its crates join anvil's graph): known, so a repository
+  // anvil-cargo is anvil's alone (its crates join anvil's graph): known, so a repository
   // carrying it passes, and it turns on no suite setting.
   assert.deepEqual(validate({suites: ['rust', 'release'], topics: ['release-module', 'anvil-cargo']}).topics, ['release-module', 'anvil-cargo']);
   assert.deepEqual(resolve({suites: ['rust']}, ['anvil-cargo']), {suites: ['rust'], topics: ['anvil-cargo']});

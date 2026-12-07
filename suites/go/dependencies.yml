@@ -1,8 +1,8 @@
 name: Suite Go dependencies
 'on':
   # A merge-up of a PR whose go.mod or go.sum conflicts with the default branch, which
-  # merge-queue dispatches with the PR and the head it judged (go/conflicts.mjs, PIPT-66).
-  # Nothing else: a module's users take its releases from merge-queue's bumps (MQ-8).
+  # anvil dispatches with the PR and the head it judged (go/conflicts.mjs, PIPT-66).
+  # Nothing else: a module's users take its releases from anvil's bumps (MQ-8).
   workflow_dispatch:
     inputs:
       pr:
@@ -10,7 +10,7 @@ name: Suite Go dependencies
         type: string
         default: ''
       head:
-        description: The PR head merge-queue judged
+        description: The PR head anvil judged
         type: string
         default: ''
 concurrency:

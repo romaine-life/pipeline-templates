@@ -1,5 +1,5 @@
 // The group test's plan (default/group.yml; RLMQ-6, ATT-55): a library's change tested with
-// everything downstream of it before it lands, in one run for every language. anvil (merge-queue)
+// everything downstream of it before it lands, in one run for every language. anvil
 // reads the group from its graph and dispatches the run on the tested pull request's head branch.
 // This plan checks the group and the dispatch, and says which language's jobs run on which
 // platform: the Go jobs run go/group.mjs, the Rust jobs rust/group.mjs, each over its own entries.

@@ -1,5 +1,5 @@
 // What a merge at a commit would release, decided before the merge (MQ-11, anvil stage 6b): anvil
-// (romaine-life/merge-queue) plans a landing's bumps and the tags they will take before it pushes
+// (romaine-life/anvil) plans a landing's bumps and the tags they will take before it pushes
 // any of them, and builds their releases ahead (release/group.yml). It runs this from the released
 // package (@romaine-life/ci-suites) in its clone, checked out at the planned commit, with the
 // repository's tags; no network, no token. The answer is the release suite's own: whether the

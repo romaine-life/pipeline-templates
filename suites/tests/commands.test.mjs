@@ -456,10 +456,10 @@ test('a js/wasm release target is vetted as js/wasm and ships its wasm_exec.js',
   assert.deepEqual(shipped,['fzt.wasm','wasm_exec.js']);
   fs.rmSync(goroot,{recursive:true,force:true});
 });
-test('Go dependencies only merge up a PR merge-queue names: dispatched without one, the run refuses and touches nothing', () => {
+test('Go dependencies only merge up a PR anvil names: dispatched without one, the run refuses and touches nothing', () => {
   const {result,trace} = probe('go/dependencies.mjs',[],{},{},{'go.mod':goMod});
   assert.notEqual(result.status,0);
-  assert.match(result.stderr,/only merges up a PR merge-queue names/);
+  assert.match(result.stderr,/only merges up a PR anvil names/);
   assert.equal(trace.some(t=>t.command==='go' || t.command==='git' || t.url),false);
 });
 test('web publication logs into ACR, and its pin PR moves the file that pins the image', () => {
@@ -480,7 +480,7 @@ test('manifest script executes every renderer, strict schemas and digest check',
 });
 
 
-test('bot PRs are queued for merge-queue by their queue label',()=>{
+test('bot PRs are queued for anvil by their queue label',()=>{
   const cfg={suites:['cluster-service']},tracked={PROBE_TRACKED:'k8s/deployment.yaml'};
   for(const [script,args,settings,extra,files] of [['cluster-service/image.mjs',['publish'],cfg,tracked],['cluster-service/pin.mjs',[],cfg,tracked]]) {
     const result=probe(script,args,extra,settings,files);assert.equal(result.result.status,0,result.result.stderr);

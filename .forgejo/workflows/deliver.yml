@@ -2,7 +2,7 @@ name: Deliver a landing
 
 # A landing's batch (MQ-11, anvil stage 6b): the apps a library change released, each left a
 # complete draft by its own release run (suites/release/batch.mjs), published and delivered
-# together. anvil (merge-queue) dispatches this on main once every member's release run has ended;
+# together. anvil dispatches this on main once every member's release run has ended;
 # each PC installs the batch in one at-update pass (suites/release/deliver.mjs batch).
 on:
   workflow_dispatch:

@@ -1,6 +1,6 @@
 name: Suite group
 # A library's change tested with everything downstream of it before it lands (MQ-5, RLMQ-6, ATT-55):
-# anvil (merge-queue) dispatches this on the tested pull request's head branch (a library's, or in a
+# anvil dispatches this on the tested pull request's head branch (a library's, or in a
 # line any pull request behind a library change, MQ-10) with the group it read from its graph of Go
 # modules and Cargo crates, and gates landing on the run. The default suite reaches every repository,
 # so a Rust-only library has it too. The plan (default/group.mjs) turns on each language's jobs that

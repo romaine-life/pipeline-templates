@@ -93,7 +93,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 |---|---|
 | `go-test-linux`, `go-test-windows`, and the same for `rust`, `cmake`, `dotnet`, `python`, `android` | The platforms the toolchain's tests run on: Linux with neither, Windows with `-test-windows` alone, both with both; Android's on Linux only |
 | `go-race` | Every package's tests run again under the race detector, in the Linux test job |
-| `go-cargo` | The Go tests run cargo (merge-queue's Cargo bumps): the go suite's test jobs, and a group test holding the repository, set up the pinned Rust toolchain (`actions/rust-toolchain`) first, as `release-tofu-provider`'s set up tofu |
+| `go-cargo` | The Go tests run cargo (anvil's Cargo bumps): the go suite's test jobs, and a group test holding the repository, set up the pinned Rust toolchain (`actions/rust-toolchain`) first, as `release-tofu-provider`'s set up tofu |
 | `rust-typos`, `rust-machete`, `rust-audit` | Rust lints; `audit` checks RustSec's advisories, read fresh through Artifact Keeper, when `Cargo.lock` changes |
 | `windows-powershell` | The PowerShell parse check runs in Windows PowerShell too |
 | `service-postgres`, `service-manticore`, `service-greenmail`, `service-forgejo` | The tests' services, each the one image every repository's tests use (`suites/conventions.mjs`). GreenMail has two accounts, `alice@example.com` and `bob@example.com`, password `secret`, each signing in with its whole address. The tests get `DATABASE_URL`, `MANTICORE_URL`, or GreenMail's `SMTP_HOST`, `IMAP_HOST` and `POP3_HOST` (one address) with `SMTP_PORT`, `IMAP_PORT`, `POP3_PORT` and, over TLS, `SMTPS_PORT`, `IMAPS_PORT`, `POP3S_PORT`, and `GREENMAIL_CERT`: a file holding the certificate GreenMail presents. Forgejo, on SQLite, has a site administrator, `tfadmin`, whose password and token it makes for the run: the tests get `FORGEJO_HOST` (its address, which is also its `ROOT_URL`), `FORGEJO_USERNAME`, `FORGEJO_PASSWORD` and `FORGEJO_API_TOKEN` |
@@ -103,7 +103,7 @@ Without its topic a setting is off. `topics.mjs` lists them.
 | `web-static` | The web app deploys to its Static Web App |
 | `web-history` | The tests compare with the base branch, so the test job gets full history (`origin/<base>`) |
 | `release-source` | A documentation repository cuts a source release |
-| `release-module` | A library (Go module or Cargo crate), a data repository its services load (avatar-pack), or this repository's package of the suites ([The package](#the-package)): a merge that changes the code takes the next tag and publishes it with its source, building nothing; merge-queue then writes the bump onto the default branch of each repository whose `go.mod` requires it (MQ-8), unless it is `no-take-up`. No PC installs a library, so it can't be an `app`: a component that joins ordos takes `release-module` and leaves `app`. With a joined cluster image, its `rust-build-linux-` targets are the programs that image's pod stages from the release (spotify-player's session): the `module` job builds them on its Linux runner and publishes them beside the source with `SHA256SUMS` (`release/programs.mjs`); a module builds no other target |
+| `release-module` | A library (Go module or Cargo crate), a data repository its services load (avatar-pack), or this repository's package of the suites ([The package](#the-package)): a merge that changes the code takes the next tag and publishes it with its source, building nothing; anvil then writes the bump onto the default branch of each repository whose `go.mod` requires it (MQ-8), unless it is `no-take-up`. No PC installs a library, so it can't be an `app`: a component that joins ordos takes `release-module` and leaves `app`. With a joined cluster image, its `rust-build-linux-` targets are the programs that image's pod stages from the release (spotify-player's session): the `module` job builds them on its Linux runner and publishes them beside the source with `SHA256SUMS` (`release/programs.mjs`); a module builds no other target |
 | `release-go`, `release-rust`, `release-npm`, `release-python`, `release-dotnet`, `release-cmake`, `release-powershell`, `release-android` | The toolchains a release builds ([An Android app](#an-android-app) for `android`) |
 | `rust-build-windows-amd64`, `rust-build-windows-arm64`, `rust-build-linux-amd64`, `rust-build-linux-arm64`, `rust-build-gba`, `rust-build-wasm` | The Rust release targets (`gba` is a Game Boy Advance ROM, `wasm` a WebAssembly module for a page); with none, Linux x86_64 |
 | `version-from-manifest` | The version series comes from the root manifest's version, or a fork's `VERSION` file; for a release that builds nothing, from its pinned download's ([What a release downloads](#what-a-release-downloads)) |
@@ -111,9 +111,9 @@ Without its topic a setting is off. `topics.mjs` lists them.
 | `app` | The release is one app's: once published, at-update installs it on every home PC (the suite's [`deliver` job](../README.md#app-delivery), AHT-231) |
 | `release-external` | The repository's own `.forgejo/workflows/build.yml` builds a release part: the release dispatches it with the tag it reserved, and publishes the files that build uploads (`release/complete-external.mjs`). On a pull request that changes what the release reads, it builds the part too, stamped with the tag its merge would take, and keeps the files ([below](#a-release-external-part-on-a-pull-request)), which the merge publishes instead of dispatching it |
 | `release-tofu-provider` | The repository, `terraform-provider-<type>`, is an OpenTofu provider: its release publishes it to Artifact Keeper ([OpenTofu providers](#opentofu-providers-on-artifact-keeper)), and its Go tests run with OpenTofu on PATH, `TF_ACC=1` and `TF_ACC_TERRAFORM_PATH` naming tofu, so its tests drive it through tofu |
-| `no-take-up` | No take-up reaches the repository when a module or package it requires releases: merge-queue writes it no Go bump, and no npm take-up (`release/dependencies.yml`, `web-app/dependencies.yml`) is dispatched to it; its requirements move only by hand. No repository has it now; at-home-tools had it while it was taken apart (AHT-231, AGT-85), since each take-up cost a full CI run and release for programs that were leaving it |
-| `anvil-cargo` | merge-queue reads the repository's Cargo crates as part of its dependency graph: a change to a crate is group-tested with every repository carrying this topic whose Cargo.toml takes it, and lands with a bump of their `tag = "…"` and `cargo update -p` (ATT-55). Without it merge-queue reads only the repository's Go modules, as it did before Cargo support; the suites read nothing from it |
-| `anvil-sets` | The repository's pull requests take part in sets (MQ-13): merge-queue reads their Forgejo dependency links, and the go, rust and release suites' scope jobs read each pull request's companions (the open pull requests it depends on in other repositories carrying the topic): the tests and the release's check-build build with them (MQ-31), and their heads are in those checks' fingerprints and the build the pull request attests, so a merge never publishes a build that held one. Without it neither reads a link: each pull request is tested and lands alone, as before sets |
+| `no-take-up` | No take-up reaches the repository when a module or package it requires releases: anvil writes it no Go bump, and no npm take-up (`release/dependencies.yml`, `web-app/dependencies.yml`) is dispatched to it; its requirements move only by hand. No repository has it now; at-home-tools had it while it was taken apart (AHT-231, AGT-85), since each take-up cost a full CI run and release for programs that were leaving it |
+| `anvil-cargo` | anvil reads the repository's Cargo crates as part of its dependency graph: a change to a crate is group-tested with every repository carrying this topic whose Cargo.toml takes it, and lands with a bump of their `tag = "…"` and `cargo update -p` (ATT-55). Without it anvil reads only the repository's Go modules, as it did before Cargo support; the suites read nothing from it |
+| `anvil-sets` | The repository's pull requests take part in sets (MQ-13): anvil reads their Forgejo dependency links, and the go, rust and release suites' scope jobs read each pull request's companions (the open pull requests it depends on in other repositories carrying the topic): the tests and the release's check-build build with them (MQ-31), and their heads are in those checks' fingerprints and the build the pull request attests, so a merge never publishes a build that held one. Without it neither reads a link: each pull request is tested and lands alone, as before sets |
 
 ### What the repository's name and files decide
 
@@ -245,17 +245,17 @@ own business; the check is about the stamp landing.
 
 ## A Go PR whose go.mod conflicts with its base
 
-A PR that takes a module's new release itself and the bump merge-queue wrote onto the default
+A PR that takes a module's new release itself and the bump anvil wrote onto the default
 branch for it change the same `go.mod` and `go.sum` lines, so once one lands the other conflicts
-and Forgejo can't update it (PIPT-66). merge-queue then dispatches `go/dependencies.yml` on the
+and Forgejo can't update it (PIPT-66). anvil then dispatches `go/dependencies.yml` on the
 default branch with the PR's number and the head it judged (`pr`, `head`), the only thing that
 workflow does (`go/conflicts.mjs`): it merges the default branch into the PR's branch, keeps each module at
 the newer of the two versions, keeps what only the PR added or dropped, takes the newer `go`
 and `toolchain`, unions `go.sum`, runs `go mod tidy`, and pushes the merge, a new head
-merge-queue carries on with. It runs on the default branch because `ci-repo-write`, the write
+anvil carries on with. It runs on the default branch because `ci-repo-write`, the write
 token's integration, is limited to it. A conflict it can't settle (in another file, or a PR
 that changes `go.mod`'s `replace` or other directives) is written to the head as a failed
-`go.mod merge` status, linking the run, and merge-queue reports it as the conflict. A PR that
+`go.mod merge` status, linking the run, and anvil reports it as the conflict. A PR that
 moved or closed meanwhile is left to its own events.
 
 ## An image joined to a release
@@ -406,18 +406,18 @@ each container's log on a failure; a cancelled run's is removed by `smoke.mjs st
 ## A landing's release builds, made before it lands (MQ-11)
 
 A library change that lands makes a release of every app that uses it, through the bump
-merge-queue (anvil) writes onto each app's default branch (MQ-8). Those builds are made while the
+anvil (anvil) writes onto each app's default branch (MQ-8). Those builds are made while the
 library change is still a pull request, so nothing compiles after it merges. anvil plans the
 landing without pushing: the tag the library takes, each app's bump commit, made in its clone with
 a fixed author, committer and date, and the tag each app's release will take (`predict.mjs`). Its
-module proxy serves the library's not-yet-tagged version to Go (romaine-life/merge-queue README,
+module proxy serves the library's not-yet-tagged version to Go (romaine-life/anvil README,
 Module proxy), so the builds record real versions. Nothing here acts until anvil dispatches the
 run and writes the trailer and status below; until then every release runs as it did.
 
-A set of pull requests that land as one (merge-queue README, Sets; MQ-13) is planned by its root
+A set of pull requests that land as one (anvil README, Sets; MQ-13) is planned by its root
 the same way: each other member's commit is its pull request's change merged onto its default
 branch with the versions it takes, one commit authored by the pull request's opener and committed
-by merge-queue, its message the pull request's title with the trailers `Anvil-Landing:` and
+by anvil, its message the pull request's title with the trailers `Anvil-Landing:` and
 `Anvil-Prebuilt:`. To this run it is a member like any other (a parent, the files the commit writes
 over it, and the people and dates), so its plan's shape is the same; anvil lands no member of the
 set until this run has passed.
@@ -489,7 +489,7 @@ from a plan carries the trailer `Anvil-Prebuilt: <library owner/name>@<library h
 merged pull request's own build doesn't match (a bump has none), the reserve job reads the
 trailer, gets a read token (the step runs only for a pushed commit whose message names the
 trailer), and lists the library repository's `release/group.yml` runs at that head, newest first.
-It takes one merge-queue dispatched (`workflow_dispatch`, triggered by `merge-queue`) whose
+It takes one anvil dispatched (`workflow_dispatch`, triggered by `anvil`) whose
 `plan` job and every build job its parts ran on succeeded, which keeps each part's files for an
 hour or more, and whose plan job's log attests this repository, this tag (the one reserve took),
 this build's fingerprint and exactly these parts. The plan that line names must be anvil's: read
@@ -614,14 +614,14 @@ both `at-app.toml` and `at-app.json` fails: at-update reads the TOML alone.
 
 ## A landing's apps, delivered together (MQ-11)
 
-A library change that lands releases every app that uses it (merge-queue writes each one's bump,
+A library change that lands releases every app that uses it (anvil writes each one's bump,
 MQ-8), and each PC installs them in one at-update pass rather than one per app. A release run
 ends at its complete draft, its `publish` and `deliver` jobs skipped, when `finalize`'s `batch`
 is `true` (`release/batch.mjs`), which takes all of:
 
 - the run is a push of a commit whose message carries the trailer `Anvil-Prebuilt:`, a bump
   anvil pushed from a landing's plan (a callback or a dispatch never batches);
-- the commit's newest `merge-queue / delivery` status is merge-queue's own and pending, which
+- the commit's newest `anvil / delivery` status is anvil's own and pending, which
   anvil posts on each app commit it pushes;
 - the release is an app's (`app`), with no joined image, no external part (its `build.yml`
   completes it in a callback run of its own), no `.forgejo/workflows/released.yml`, no npm package
@@ -629,8 +629,8 @@ is `true` (`release/batch.mjs`), which takes all of:
   its push mirrors.
 
 Any other run, or one whose decision fails, publishes and delivers as before. While the
-commit's `merge-queue / delivery` status is pending, a rerun of its release ends as a draft again,
-by design: the batch delivers it. merge-queue sets that status to success or failure when the
+commit's `anvil / delivery` status is pending, a rerun of its release ends as a draft again,
+by design: the batch delivers it. anvil sets that status to success or failure when the
 batch's `deliver.yml` run ends, so any run after that publishes and delivers itself as today.
 
 Once every app's run has ended, anvil dispatches pipeline-templates' own
@@ -950,10 +950,10 @@ the other run. Each check job carries `!cancelled()`, so it is decided by its co
 scope job the started run skips, and `(github.event.plan || needs.scope.result == 'success')` in
 place of the implicit `success()` that drops, so a native run whose scope failed after setting
 its outputs starts nothing (`scope` and `reused-checks` carry `!github.event.plan`). A
-native run reads each job as before. A started run has no scope log, so merge-queue attests its
+native run reads each job as before. A started run has no scope log, so anvil attests its
 builds as a commit status on its head, `anvil / release build` or `anvil / image build`, success,
 described `CI_BUILD_V1 {"fingerprint","version","run"}` (`CI_IMAGE_V1`, with every image's in
-`fingerprints`), which a merge takes only from merge-queue (`release/prior-build.mjs`).
+`fingerprints`), which a merge takes only from anvil (`release/prior-build.mjs`).
 
 ### What a merge would release (MQ-11)
 
@@ -985,7 +985,7 @@ time in a process.
 
 The decision and the scripts it names are released as one versioned npm package,
 `@romaine-life/ci-suites`, on Forgejo's registry, which `pull-request check` and anvil
-(romaine-life/merge-queue, MQ-5) each pin by version; a commit is not a version.
+(romaine-life/anvil, MQ-5) each pin by version; a commit is not a version.
 pipeline-templates releases it as a module (its topics `ci-release` and `release-module`, in
 infra-bootstrap's list): a merge that changes what it ships takes the next tag, `vX.Y.N`, and
 the release suite publishes the package the root `package.json` names at that version

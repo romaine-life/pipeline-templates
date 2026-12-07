@@ -104,11 +104,11 @@ test('a merge builds when no run matches: another version or inputs, a failed pa
   assert.equal(await find(forgejo({pull:{number:25,merged:false}})),null);
 });
 
-// A run merge-queue started has no scope job: merge-queue attests its build as a commit status
+// A run anvil started has no scope job: anvil attests its build as a commit status
 // on the run's head (MQ-12), which only its own statuses prove.
-const status=(over={},proof={fingerprint:'f',version:'v0.1.4',run:10})=>({id:1,context:'anvil / release build',status:'success',creator:{login:'merge-queue'},description:'CI_BUILD_V1 '+JSON.stringify(proof),...over});
+const status=(over={},proof={fingerprint:'f',version:'v0.1.4',run:10})=>({id:1,context:'anvil / release build',status:'success',creator:{login:'anvil'},description:'CI_BUILD_V1 '+JSON.stringify(proof),...over});
 const started=run=>builds(run).filter(job=>job.name!=='scope');
-test("a merge takes the build of a run merge-queue started, attested by merge-queue's status",async()=>{
+test("a merge takes the build of a run anvil started, attested by anvil's status",async()=>{
   const find=f=>findPrior({sha:'m',fingerprint:'f',parts,get:f.get,url:f.url,now,probe:async()=>true,log:quiet});
   const prior=await find(forgejo({jobs:{10:started(10),11:started(11)},artifacts:{10:kept(10),11:kept(11)},statuses:{h2:[status()]}}));
   assert.equal(prior.run,10);assert.equal(prior.artifacts[0].id,10000);
@@ -123,7 +123,7 @@ test("a merge takes the build of a run merge-queue started, attested by merge-qu
   await refused([status({},{fingerprint:'other',version:'v0.1.4',run:10})],'another fingerprint');
   await refused([status({},{fingerprint:'f',version:'v0.1.4',run:12})],'another run');
   await refused([status({description:'CI_BUILD_V1 {'})],'a description that is not its proof');
-  // A scope's log still proves a native run, with merge-queue's status beside it or not.
+  // A scope's log still proves a native run, with anvil's status beside it or not.
   assert.equal((await find(forgejo({jobs:{11:builds(11)},artifacts:{11:kept(11)},logs:{1100:proof('h2','f')}}))).run,11);
 });
 
