@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {cacheRoot, capture, hash, kept} from '../lib.mjs';
+import {fileURLToPath} from 'node:url';
+import {cacheRoot, capture, childEnvironment, hash, kept} from '../lib.mjs';
 import {currentRepository} from '../config.mjs';
 import {summarize} from './units.mjs';
 
@@ -233,6 +234,10 @@ export function cargoCache(job, toolchain = capture('rustc', ['--version']).repl
   const shared = targetDirectory(root, toolchain, copy);
   const existed = fs.existsSync(`${shared}.used`); // a run used this copy before
   fs.writeFileSync(`${shared}.used`, ''); // its time is the copy's last use
+  // The job count its builds use, said once: the environment's, else outside CI 4 (lib.mjs
+  // childEnvironment), else every core the job sees (PIPT-118, PIPT-126).
+  const jobs = childEnvironment().CARGO_BUILD_JOBS;
+  console.error(`Cargo builds in ${copy} at -j ${jobs || `${os.availableParallelism()} (every core)`}`);
   // What this run's builds compile is recorded here (units.mjs) and reported at its end, before
   // the claim is released (claimCopy's own exit handler), warm or cold (PIPT-117).
   const record = `${shared}.uses.run`, started = Date.now();
@@ -252,4 +257,33 @@ export function cargoCache(job, toolchain = capture('rustc', ['--version']).repl
     process.env.CARGO_BUILD_BUILD_DIR = shared;
     process.env.CARGO_TARGET_DIR = path.join(process.env.RUNNER_TEMP, 'cargo-target');
   } else process.env.CARGO_TARGET_DIR = shared;
+}
+
+// The pull request's test job's copy (rust/ci.yml check-test-windows and check-test-linux): what
+// the PR test and the group test name in every run, and a local build's copy unless it names its own.
+export const testCopy = (os = process.platform === 'win32' ? 'windows' : 'linux') => `check-test-${os}-${process.platform}`;
+
+// Any local build in the PC's one warm copy (PIPT-126): `node suites/rust/cache.mjs exec [--key
+// <copy>] -- <command> [args...]` claims the repository's copy (the PR test's unless --key names
+// another) as CI claims it, runs the command there with CARGO_TARGET_DIR (and the build folder) on
+// it, and exits with its status, the claim released. Where the PC is a Windows runner it is CI's
+// own copy (lib.mjs cacheRoot); on Linux the claim is flock's, as in a container. For a build an
+// agent runs by hand or through a helper (the hub's remote-build), which otherwise each kept a
+// folder of their own and started cold.
+export function execArgs(args) {
+  let key = null, i = 0;
+  if (args[i] === '--key') { key = args[i + 1]; i += 2; }
+  if (args[i] !== '--' || args.length <= i + 1 || (key !== null && !/^[\w.+-]+$/.test(key || ''))) throw new Error('usage: cache.mjs exec [--key <copy>] -- <command> [args...]');
+  return {key: key || testCopy(), command: args.slice(i + 1)};
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv[2] !== 'exec') throw new Error('usage: cache.mjs exec [--key <copy>] -- <command> [args...]');
+  const {key, command} = execArgs(process.argv.slice(3));
+  cargoCache(`local-${process.platform}`, undefined, key);
+  console.error(`cache.mjs: building in ${process.env.CARGO_BUILD_BUILD_DIR || process.env.CARGO_TARGET_DIR}`);
+  // The job's caps, as every suite command has them: outside CI each build tool keeps to 4 jobs
+  // unless the environment says otherwise (lib.mjs childEnvironment; nelsonpc is a gaming PC).
+  const result = spawnSync(command[0], command.slice(1), {stdio: 'inherit', env: childEnvironment()});
+  if (result.error) throw result.error;
+  process.exitCode = result.status ?? 1;
 }

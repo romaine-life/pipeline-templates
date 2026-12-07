@@ -2,7 +2,7 @@ import {run} from '../lib.mjs';
 import {runCargoRecorded} from './units.mjs';
 import {cargoCompanions} from './companions.mjs';
 import {patchIntoConfig} from './group.mjs';
-import {cargoCache} from './cache.mjs';
+import {cargoCache, testCopy} from './cache.mjs';
 import fs from 'node:fs';
 import {goBuildEnvironment, makeTools, rustEnvironment} from './environment.mjs';
 import {gbaFolders} from './gba.mjs';
@@ -19,7 +19,9 @@ if (rustBuildsGo(manifest)) Object.assign(process.env, goBuildEnvironment(fs.rea
 // A build that makes files with zig and cargo-zigbuild (ordos, layout.mjs rustMakes) has them on PATH.
 if (rustMakes(manifest)) await makeTools();
 rustEnvironment();
-cargoCache(`test-${process.platform}`);
+// The copy is the pull request's test job's in every run, a check on a PC included, so a local
+// check builds in CI's warm copy where the PC is a runner (PIPT-126).
+cargoCache(`test-${process.platform}`, undefined, testCopy());
 const args = ['--locked', '--workspace'];
 const gba = gbaFolders();
 // A pull request's upstream companions (companions.mjs) are patched in where its Cargo.lock names

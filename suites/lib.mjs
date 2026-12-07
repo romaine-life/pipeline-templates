@@ -53,6 +53,10 @@ export function output(name, value) {
 export function cacheRoot() {
   if (process.env.CI_CACHE_ROOT) return path.resolve(process.env.CI_CACHE_ROOT);
   if (process.platform === 'win32' && process.env.GITHUB_ACTIONS) return path.resolve('D:/agents/ci/cache');
+  // A local run on a PC that is a Windows runner uses the runner's own caches, so a check or a
+  // build there starts from CI's warm copies (PIPT-126; kb no-world-build-before-handover: "it
+  // should use a warm cache every time"); elsewhere, its own.
+  if (process.platform === 'win32' && !process.env.RUNNER_TOOL_CACHE && fs.existsSync('D:/agents/ci/cache')) return path.resolve('D:/agents/ci/cache');
   if (process.platform === 'win32' && !process.env.RUNNER_TOOL_CACHE && fs.existsSync('D:/')) return path.resolve('D:/agents/ci-suites');
   return path.resolve(process.env.RUNNER_TOOL_CACHE || path.join(os.homedir(), '.cache'), 'ci-suites');
 }

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {boundCopies, cargoHomeFor, claimCopy, freeFloor, sweepCopy, targetDirectory, unitFolders} from '../rust/cache.mjs';
+import {boundCopies, cargoHomeFor, claimCopy, execArgs, freeFloor, sweepCopy, targetDirectory, testCopy, unitFolders} from '../rust/cache.mjs';
 const day = 24 * 3600 * 1000;
 const makeCopy = (root, repo, copy, usedAt) => {
   const dir = path.join(root, repo, '1.100.0', copy);
@@ -273,5 +273,26 @@ process.stdout.write(process.env.CARGO_BUILD_BUILD_DIR || process.env.CARGO_TARG
     });
     assert.equal(dirs[0], dirs[1]);
     assert.equal(dirs[0], path.join(root, 'cache', 'cargo-target', 'ordos-ordos', '1.100.0', `build-${process.platform}`));
+  } finally { fs.rmSync(root, {recursive: true, force: true}); }
+});
+
+// PIPT-126: a local build uses the PC's one warm copy: the PR test's, claimed as CI claims it.
+// The copy's name takes the toolchain from rustc, which a runner with no Rust lacks.
+const rustc = spawnSync('rustc', ['--version']).status === 0;
+test("a local build runs in the repository's PR test copy, claimed, and exits with its command's status", {skip: !rustc && 'no rustc here'}, () => {
+  assert.equal(testCopy('windows'), `check-test-windows-${process.platform}`);
+  assert.deepEqual(execArgs(['--', 'cargo', 'test']), {key: testCopy(), command: ['cargo', 'test']});
+  assert.deepEqual(execArgs(['--key', 'build-win32', '--', 'cargo', 'build']), {key: 'build-win32', command: ['cargo', 'build']});
+  for (const bad of [[], ['cargo'], ['--key', '../x', '--', 'cargo'], ['--']]) assert.throws(() => execArgs(bad), /usage/);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-exec-'));
+  try {
+    const env = {...process.env, CI_CACHE_ROOT: path.join(root, 'cache'), GITHUB_REPOSITORY: 'ordos/ordos', CI_CARGO_LOCKED: '1'};
+    for (const name of ['CI_CARGO_COPY', 'CI_REPOSITORY', 'RUNNER_TEMP', 'GITHUB_JOB']) delete env[name];
+    const cache = path.join(import.meta.dirname, '../rust/cache.mjs');
+    const script = 'process.stdout.write(process.env.CARGO_TARGET_DIR); process.exit(7)';
+    const run = spawnSync(process.execPath, [cache, 'exec', '--', process.execPath, '-e', script], {cwd: root, env, encoding: 'utf8'});
+    assert.equal(run.status, 7, run.stderr);
+    assert.match(run.stdout, new RegExp(`${testCopy().replace(/[.+-]/g, '\$&')}$`));
+    assert.ok(run.stdout.startsWith(path.join(root, 'cache', 'cargo-target', 'ordos-ordos')), run.stdout);
   } finally { fs.rmSync(root, {recursive: true, force: true}); }
 });

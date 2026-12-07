@@ -13,6 +13,7 @@ import {config, currentRepository} from './config.mjs';
 import {currentTopics, localToken, readTopics} from './topics.mjs';
 import {changed} from './inputs.mjs';
 import {decide} from './decide.mjs';
+import {worldOf} from './world.mjs';
 import {runOwn} from './own-workflows.mjs';
 import {condition, planJobs} from './plan-jobs.mjs';
 export {condition} from './plan-jobs.mjs';
@@ -113,7 +114,12 @@ export async function check({platform = process.platform, branch, from} = {}) {
   // Every suite's outputs and the check jobs it starts, as its pull request's run would were no
   // pass recorded (decide.mjs).
   const root = capture('git', ['rev-parse', '--show-toplevel']);
-  const decided = await decide({dir: root, base: from, head: capture('git', ['rev-parse', 'HEAD']), repository, topics: currentTopics()});
+  // The repository's world, read as the scope job reads it (world.mjs worldOf), so a world
+  // member's check builds and tests nothing, as its pull request's CI doesn't (PIPT-107): without
+  // it a member's check built and tested it cold (PIPT-126).
+  // CI_WORLD, when set, says it instead (as CI_TOPICS does the topics), as a test sets it.
+  const world = process.env.CI_WORLD ?? await worldOf(repository, {token: localToken()});
+  const decided = await decide({dir: root, base: from, head: capture('git', ['rev-parse', 'HEAD']), repository, topics: currentTopics(), world});
   // npm packages from Forgejo, read with the token OpenBao signs for this PC, as CI reads
   // them with the job's own (packages.mjs).
   if (process.env.FORGEJO_PACKAGES_TOKEN === undefined && usesPackages()) process.env.FORGEJO_PACKAGES_TOKEN = await readToken();
