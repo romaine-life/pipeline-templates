@@ -31,7 +31,9 @@ export async function dependencies(kind) {
       const response=await waitingFetch(url,{headers,timeout: 120000,redirect:'error'});
       if (!response.ok) throw new Error(`release dependency download: HTTP ${response.status}`);
       const bytes=Buffer.from(await response.arrayBuffer());
-      if (hash(bytes)!==sha) throw new Error('release dependency checksum mismatch');
+      // Named in full, so a pin taken from the wrong copy (a file signed after it was built) is
+      // corrected from this message alone.
+      if (hash(bytes)!==sha) throw new Error(`release dependency checksum mismatch for ${dependency.destination}: the pin has ${sha}, the download of ${url} is ${hash(bytes)}`);
       const temp=`${file}.${process.pid}`;fs.writeFileSync(temp,bytes);
       try {fs.renameSync(temp,file);}catch(error){fs.unlinkSync(temp);if (!fs.existsSync(file))throw error;}
     }
