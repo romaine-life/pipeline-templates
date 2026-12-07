@@ -6,8 +6,11 @@
 // member's own tests would run nowhere. Here the same batch also runs, for every member it
 // changes and every member whose crates depend on a changed one, the tests of every package of
 // that member's workspace with the world's Cargo.lock, on the platforms its topics name, in the
-// batch's one build folder. Since PIPT-119 the members are one generated workspace, built once
-// with their features unified as the root's executable has them (world-workspace.mjs).
+// batch's one build folder. Since PIPT-119 the members are one generated workspace, built once.
+// Since PIPT-134 every member placed on the platform is in it, tested or not, and every test names
+// world-pin, so cargo resolves features as for the whole world whichever members a batch tests:
+// batch 25 tested a set no batch had and compiled most of the world's crates again
+// (world-workspace.mjs pinFiles).
 //
 // The world's Cargo.lock is the root's at the batch commit, which anvil moved to every changed
 // member's batch commit: it is copied over the member's own lock, so every crate the world builds
@@ -32,7 +35,7 @@ import {checkout, defaultClones, gba, patchFile} from './patch.mjs';
 import {rustEnvironment} from './environment.mjs';
 import {testToolEnvironment} from './tools.mjs';
 import {cargoRecorded} from './units.mjs';
-import {makeWorkspace} from './world-workspace.mjs';
+import {makeWorkspace, pinName} from './world-workspace.mjs';
 import {spawnSync} from 'node:child_process';
 
 // Whether a group is a world batch: anvil's build of a root that declares a world, with the root
@@ -128,8 +131,17 @@ export async function planWorld(group, lock, topicsOf, base = server(), lockOf =
   const packages = lockPackages(lock, base), found = new Map();
   for (const member of [...dependents(packages, changed.keys()), ...await lockDependents(packages, changed.keys(), lockOf, base)]) if (!found.has(member.repo)) found.set(member.repo, member);
   const members = [...changed.values(), ...[...found.values()].sort((a, b) => a.repo.localeCompare(b.repo)).map(member => ({...member, changed: false}))];
-  const topics = await mapLimit(members, 8, member => topicsOf(member.repo));
-  return {members: members.map((member, i) => placeMember(member, topics[i]))};
+  // Every other member of the world (a repository the lock takes a package of), placed the same
+  // way: the batch doesn't test them, but its build resolves features as if it did (pinned,
+  // world-workspace.mjs pinFiles, PIPT-134), so each platform's members' build is the same
+  // whatever subset a batch tests.
+  const named = new Set([...members.map(member => member.repo.toLowerCase()), group.repo.toLowerCase()]), others = new Map();
+  for (const {repo, commit} of packages) if (repo && commit && !named.has(repo) && !others.has(repo)) others.set(repo, {repo, sha: commit});
+  const rest = [...others.values()].sort((a, b) => a.repo.localeCompare(b.repo));
+  const topics = await mapLimit([...members, ...rest], 8, member => topicsOf(member.repo));
+  const pinned = rest.map((member, i) => placeMember(member, topics[members.length + i])).filter(member => member.linux || member.windows)
+    .map(({repo, sha, linux, windows}) => ({repo, sha, linux: Boolean(linux), windows: Boolean(windows)}));
+  return {members: members.map((member, i) => placeMember(member, topics[i])), pinned};
 }
 
 async function mapLimit(items, limit, work) {
@@ -157,7 +169,7 @@ export function parseWorld(text) {
   if (!text) return null;
   const world = JSON.parse(text);
   if (!Array.isArray(world?.members)) throw new Error('WORLD must be the plan\'s world output: {"members":[...]}');
-  return world;
+  return {...world, pinned: Array.isArray(world.pinned) ? world.pinned : []};
 }
 
 export function describeWorld(world) {
@@ -191,8 +203,9 @@ export async function prepareWorld(group, world, platform, {root = '.', clones =
   fs.mkdirSync(path.join(root, workspaceDir), {recursive: true});
   fs.copyFileSync(path.join(root, 'Cargo.lock'), worldLockFile(root));
   const repos = world.members.filter(member => member[platform] && !member.changed).map(({repo, sha}) => ({repo, sha}));
-  if (repos.length) await cloneRepositories(repos, {root: clones, url, env});
-  console.log(`${platform}: ${world.members.filter(member => member[platform]).length} world members to test (${repos.length} cloned at the world's commits)`);
+  const pinned = (world.pinned || []).filter(member => member[platform]).map(({repo, sha}) => ({repo, sha}));
+  if (repos.length || pinned.length) await cloneRepositories([...repos, ...pinned], {root: clones, url, env});
+  console.log(`${platform}: ${world.members.filter(member => member[platform]).length} world members to test (${repos.length} cloned at the world's commits), and ${pinned.length} more whose features the build takes in`);
 }
 
 const seconds = started => `${Math.round((Date.now() - started) / 1000)}s`;
@@ -202,13 +215,16 @@ function cargo(args, {cwd, env, stderr}) {
 }
 
 // The workspace of a repository's clone, as cargo reads it before anything changes: its root
-// folder and its packages, each {name, manifest}.
+// folder and its packages, each {name, manifest, lib}: lib, whether it has a library another
+// package can depend on (the world's feature pin depends on it, or on a stand-in when it hasn't).
+const libKinds = new Set(['lib', 'rlib', 'dylib', 'proc-macro']);
 export function cloneWorkspace(dir) {
   const result = spawnSync('cargo', ['metadata', '--no-deps', '--format-version', '1'], {cwd: dir, encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'inherit']});
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`cargo metadata failed in ${dir}`);
   const metadata = JSON.parse(result.stdout), members = new Set(metadata.workspace_members);
-  return {root: metadata.workspace_root, packages: metadata.packages.filter(pkg => members.has(pkg.id)).map(pkg => ({name: pkg.name, manifest: pkg.manifest_path}))};
+  return {root: metadata.workspace_root, packages: metadata.packages.filter(pkg => members.has(pkg.id))
+    .map(pkg => ({name: pkg.name, manifest: pkg.manifest_path, lib: (pkg.targets || []).some(target => target.kind.some(kind => libKinds.has(kind)))}))};
 }
 
 // The root's own Cargo config, as committed (its build adds the group's patch to the file), so the
@@ -237,7 +253,20 @@ export async function testWorld(group, world, platform, {root = '.', clones = de
     else if (gba(dir)) { console.log(`${member.repo}: a GBA crate, built for the console alone; no host tests`); outcome[member.repo] = {result: 'pass', failed: [], seconds: 0}; }
     else buildable.push(member);
   }
-  const together = buildable.length ? await testTogether(group, buildable, {root, clones, run, workspaceOf, base, lock, envOf}) : {};
+  // The members the batch doesn't test, whose packages the build resolves features with (pinned).
+  const pinned = (world.pinned || []).filter(member => member[platform]).map(member => ({...member, dir: checkout(group, member.repo, root, clones)}))
+    .filter(member => fs.existsSync(path.join(member.dir, 'Cargo.toml')) && !gba(member.dir));
+  let together = {};
+  if (buildable.length) {
+    together = await testTogether(group, buildable, {root, clones, run, workspaceOf, base, lock, envOf, pinned});
+    // A pin that can't be made or fetched (a member the batch doesn't test whose manifest cargo
+    // refuses) leaves the tested members' own feature set, as before PIPT-134, which the cold check
+    // then judges like any other build.
+    if (!together && pinned.length) {
+      console.log(`::warning title=World build not pinned::the members' workspace couldn't be made with the ${pinned.length} members the batch doesn't test; their features are left out, so shared crates may build in a set the copy hasn't`);
+      together = await testTogether(group, buildable, {root, clones, run, workspaceOf, base, lock, envOf, pinned: []});
+    }
+  }
   Object.assign(outcome, together || await testEach(group, buildable, {root, clones, run, lock, envOf}));
   const ordered = Object.fromEntries(tested.map(member => [member.repo, outcome[member.repo]]));
   console.log(`== ${platform}: world members' tests (${tested.length}, ${seconds(started)} in all)`);
@@ -250,15 +279,27 @@ const changedNodes = (group, root, clones) => libraries(group).filter(library =>
 
 // The members as one workspace above their clones; null when it can't be made or fetched, for the
 // caller to test each member's own instead.
-async function testTogether(group, members, {root, clones, run, workspaceOf, base, lock, envOf}) {
+async function testTogether(group, members, {root, clones, run, workspaceOf, base, lock, envOf, pinned = []}) {
   const dir = path.join(clones, workspaceDir), host = new URL(base).hostname.toLowerCase();
-  // Every repository the workspace holds: the tested members, and the changed ones it patches in
-  // (their clones sit in its folder, so cargo would read them as its members too).
+  // Every repository the workspace holds: the tested members, the changed ones it patches in
+  // (their clones sit in its folder, so cargo would read them as its members too), and the members
+  // it doesn't test, whose packages world-pin takes in.
   const repos = new Map(members.map(member => [member.repo, checkout(group, member.repo, root, clones)]));
   for (const library of libraries(group)) if (kindOf(library) === 'cargo' && library.repo !== group.repo && !repos.has(library.repo)) repos.set(library.repo, checkout(group, library.repo, root, clones));
+  for (const member of pinned) if (!repos.has(member.repo)) repos.set(member.repo, member.dir);
+  const pin = pinned.length > 0;
   let restore;
   try {
-    const workspaces = [...repos].map(([repo, cloned]) => ({repo, ...workspaceOf(cloned)}));
+    // A workspace can't hold two packages of one name (several repositories have an `xtask`): a
+    // member the batch doesn't test gives up a package whose name a tested one has.
+    const untested = new Set(pinned.map(member => member.repo)), taken = new Set();
+    const workspaces = [...repos].map(([repo, cloned]) => {
+      const workspace = workspaceOf(cloned);
+      const packages = untested.has(repo) ? workspace.packages.filter(pkg => !taken.has(pkg.name)) : workspace.packages;
+      if (packages.length < workspace.packages.length) console.log(`${repo}: ${workspace.packages.filter(pkg => taken.has(pkg.name)).map(pkg => pkg.name).join(', ')} left out of ${pinName}, named as a package of another member`);
+      for (const pkg of packages) taken.add(pkg.name);
+      return {repo, ...workspace, packages};
+    }).filter(workspace => workspace.packages.length);
     const packagesOf = new Map(workspaces.map(workspace => [workspace.repo, workspace.packages.map(pkg => pkg.name)]));
     const nodes = [...changedNodes(group, root, clones), ...workspaces.flatMap(workspace => workspace.packages.map(pkg =>
       ({key: `${host}/${workspace.repo.toLowerCase()}#${pkg.name}`, repo: workspace.repo.toLowerCase(), dir: path.dirname(pkg.manifest)})))];
@@ -266,11 +307,11 @@ async function testTogether(group, members, {root, clones, run, workspaceOf, bas
     const {text} = patchFile([lock, ...owns], nodes, null, {self: true});
     const patch = path.resolve(root, workspaceDir, 'world-patch.toml');
     fs.writeFileSync(patch, text);
-    restore = makeWorkspace(dir, workspaces.map(workspace => ({repo: workspace.repo, root: workspace.root, packages: workspace.packages.map(pkg => pkg.manifest)})), {lock, config: rootConfig(root)});
-    console.log(`== world members: ${members.length} tested as one workspace of ${workspaces.reduce((n, workspace) => n + workspace.packages.length, 0)} packages in ${dir}`);
+    restore = makeWorkspace(dir, workspaces.map(workspace => ({repo: workspace.repo, root: workspace.root, packages: workspace.packages.map(pkg => ({manifest: pkg.manifest, lib: pkg.lib !== false}))})), {lock, config: rootConfig(root), pin});
+    console.log(`== world members: ${members.length} tested as one workspace of ${workspaces.reduce((n, workspace) => n + workspace.packages.length, 0)} packages in ${dir}${pin ? `, its features pinned to all ${repos.size} members (${pinName})` : ''}`);
     const all = Object.assign({}, ...members.map(envOf));
     if (await run(['fetch', '--config', patch], {cwd: dir, env: all}) !== 0) throw new Error("cargo fetch failed in the members' workspace");
-    return await testAll(members, packagesOf, {dir, patch, run, env: all});
+    return await testAll(members, packagesOf, {dir, patch, run, env: all, pin});
   } catch (error) {
     console.log(`::warning title=World members tested one by one::${error.message}; each member's own workspace is tested instead`);
     restore?.();
@@ -297,14 +338,16 @@ export function testFailures(text) {
 // built once in 715 s, then 1,551 s in all as each member rebuilt). --no-fail-fast runs every
 // test target past a failed one, and cargo's stderr names each failed target's package, which
 // gives each member its result. A package that doesn't compile stops the run before any test:
-// its member fails, and the run goes again without that member.
-export async function testAll(members, packagesOf, {dir, patch, run, env}) {
+// its member fails, and the run goes again without that member. With pin, every run names world-pin
+// too (world-workspace.mjs pinFiles), so the runs resolve the same features whichever members are
+// left.
+export async function testAll(members, packagesOf, {dir, patch, run, env, pin = false}) {
   const outcome = {}, memberOf = new Map(members.flatMap(member => packagesOf.get(member.repo).map(name => [name, member.repo])));
   let left = [...members];
   const began = Date.now();
   while (left.length) {
     let said = '';
-    const status = await run(['test', '--locked', '--no-fail-fast', '--config', patch, ...left.flatMap(member => packagesOf.get(member.repo).flatMap(name => ['-p', name]))],
+    const status = await run(['test', '--locked', '--no-fail-fast', '--config', patch, ...(pin ? ['-p', pinName] : []), ...left.flatMap(member => packagesOf.get(member.repo).flatMap(name => ['-p', name]))],
       {cwd: dir, env, stderr: text => { said += text; }});
     const {compiled, targets} = testFailures(said);
     const unbuilt = new Set([...compiled].map(pkg => memberOf.get(pkg)).filter(Boolean));

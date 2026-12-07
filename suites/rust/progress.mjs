@@ -11,7 +11,7 @@
 import {spawn} from 'node:child_process';
 import {childEnvironment} from '../lib.mjs';
 import {elapsed} from '../progress.mjs';
-import {builds, recordingFilter, withMessages} from './units.mjs';
+import {builds, coldGuard, recordingFilter, withMessages} from './units.mjs';
 
 const bar = /^\s*Building \[[^\]]*\]\s+(\d+)\/(\d+)(?::\s*(.*?))?\s*$/;
 // Colour and erase-line sequences, should cargo send any.
@@ -61,7 +61,7 @@ export function runCargo(args, {command = 'cargo', every = 60_000, env = {}, log
     const childEnv = childEnvironment({...env, CARGO_TERM_PROGRESS_WHEN: 'always', CARGO_TERM_PROGRESS_WIDTH: '1000'});
     const tracked = builds(args, childEnv);
     const child = spawn(command, tracked ? withMessages(args) : args, {stdio: ['inherit', tracked ? 'pipe' : 'inherit', 'pipe'], env: childEnv});
-    const messages = tracked ? recordingFilter(childEnv) : null;
+    const messages = tracked ? recordingFilter(childEnv, undefined, coldGuard(child, childEnv)) : null;
     if (messages) { child.stdout.setEncoding('utf8'); child.stdout.on('data', chunk => messages.write(chunk)); }
     const progress = cargoProgress({out: text => process.stderr.write(text)});
     let tenth = 0, last = Date.now();

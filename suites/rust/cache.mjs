@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {cacheRoot, capture, childEnvironment, currentRepository, hash, kept} from '../lib.mjs';
 import {builds, recordingFilter, summarize, withMessages} from './units.mjs';
-import {claimOf, claimText, exitWritten, outerCargoConfigs, outerConfigText, runWatched, subfoldersOf, unitFolders} from './cold.mjs';
+import {claimOf, claimText, exitWritten, outerCargoConfigs, outerConfigText, runWatched, subfoldersOf, unitFolders, watchCopy} from './cold.mjs';
 export {unitFolders};
 
 // Each run in a kept copy reports what its builds compiled (PIPT-117): cold builds went unseen,
@@ -348,6 +348,17 @@ export function cargoCache(job, toolchain = capture('rustc', ['--version']).repl
   const seeded = seedCopy(shared, {root: kept('cargo-target'), toolchain, copy, home});
   const existed = seeded !== null || fs.existsSync(`${shared}.used`); // a run used this copy before, or a warm one seeded it
   fs.writeFileSync(`${shared}.used`, ''); // its time is the copy's last use
+  // CI's builds in a copy a run used before are judged as they compile (cold.mjs judgeUnit,
+  // PIPT-134) against what it holds now; a new copy nothing seeded is a first fill, and
+  // CI_ALLOW_COLD lets a deliberate rebuild through.
+  if (process.env.RUNNER_TEMP && !exec && existed) {
+    if (process.env.CI_ALLOW_COLD) console.error(`Cargo cold check off in ${copy}: CI_ALLOW_COLD (${process.env.CI_ALLOW_COLD})`);
+    else {
+      const units = unitFolders(shared);
+      watchCopy({dir: shared, units, started: Date.now()});
+      console.error(`Cargo cold check on in ${copy}: ${units.length} unit folders held; a third-party crate compiled is judged against them`);
+    }
+  }
   // The job count its builds use, said once: the environment's, else outside CI 4 (lib.mjs
   // childEnvironment), else every core the job sees (PIPT-118, PIPT-126).
   const jobs = childEnvironment().CARGO_BUILD_JOBS;

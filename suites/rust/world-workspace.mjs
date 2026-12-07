@@ -67,6 +67,62 @@ export function inlineManifest(manifest, shared, pkgDir, where = pkgDir) {
   return out;
 }
 
+// The world's feature pin (PIPT-134). Cargo unifies features over the packages a command names, so
+// testing a batch's members alone gave every crate they share the feature set of that batch's
+// members: batch 25 (ix/ix run 406) tested 37 members on Linux and 52 on Windows, a set no batch had
+// built, and compiled 1,205 of 1,371 and 2,002 of 4,603 dependencies again (serde_core wanted `rc`
+// and `default`, which no earlier set had asked for). Cargo's own answer, `resolver.
+// feature-unification = "workspace"`, still needs -Zfeature-unification in 1.100. So the workspace
+// gets a package, world-pin, that every test names beside the tested members: it depends on every
+// package of every member (tested or not), with its default features, as naming it would, and on
+// every package's dev-dependencies, which a test of it turns on. Cargo then resolves each shared
+// crate's features as for the whole world, whatever subset a batch tests. world-pin's library is
+// neither tested nor documented, so cargo builds nothing of it and nothing only it reaches: it only
+// takes part in resolving features. A package with no library can't be depended on, so it gets a
+// stand-in, world-pin-<n>, with its dependency and feature tables and an empty library.
+export const pinName = 'world-pin';
+const pinLib = {path: 'lib.rs', test: false, doctest: false};
+// A dependency as a table, its path absolute (read against the folder of the manifest it was in)
+// and its package named, so it can sit under another key in another manifest.
+function movedDependency(key, spec, from) {
+  const table = typeof spec === 'string' ? {version: spec} : {...spec};
+  if (typeof table.path === 'string') table.path = slash(path.resolve(from, table.path));
+  table.package ??= key;
+  return table;
+}
+const movedTable = (table, from) => Object.fromEntries(Object.entries(table || {}).map(([key, spec]) => [key, movedDependency(key, spec, from)]));
+// A package's tables of one kind, the top level's and each target's: [[target or null, table]].
+const tablesOf = (manifest, kind) => [[null, manifest[kind]], ...Object.entries(manifest.target || {}).map(([cfg, table]) => [cfg, table[kind]])].filter(([, table]) => table && Object.keys(table).length);
+
+// The pin's files, as [file relative to dir, text]: world-pin and each stand-in. packages are the
+// workspace's, each {name, dir (its folder), manifest (as makeWorkspace wrote it), lib (whether it
+// has a library another package can depend on)}.
+export function pinFiles(packages) {
+  const pin = {package: {name: pinName, version: '0.0.0', edition: '2021', publish: false}, lib: pinLib, dependencies: {}, target: {}};
+  const files = [];
+  const put = (cfg, key, spec) => {
+    const at = cfg === null ? pin : (pin.target[cfg] ??= {});
+    (at.dependencies ??= {})[key] = spec;
+  };
+  packages.forEach((pkg, i) => {
+    if (pkg.lib) put(null, `m${i}`, {path: slash(pkg.dir), package: pkg.name});
+    else {
+      const name = `${pinName}-${i}`, folder = path.join(pinName, 'stand-ins', String(i));
+      const stand = {package: {name, version: '0.0.0', edition: '2021', publish: false, build: false, autobins: false, autoexamples: false, autotests: false, autobenches: false}, lib: pinLib};
+      if (pkg.manifest.features) stand.features = pkg.manifest.features;
+      for (const kind of ['dependencies', 'build-dependencies']) for (const [cfg, table] of tablesOf(pkg.manifest, kind)) {
+        const moved = movedTable(table, pkg.dir);
+        if (cfg === null) stand[kind] = moved; else ((stand.target ??= {})[cfg] ??= {})[kind] = moved;
+      }
+      files.push([path.join(folder, 'Cargo.toml'), TOML.stringify(stand)], [path.join(folder, 'lib.rs'), '']);
+      put(null, `m${i}`, {path: `stand-ins/${i}`, package: name}); // read against world-pin's folder
+    }
+    for (const [cfg, table] of tablesOf(pkg.manifest, 'dev-dependencies')) for (const [key, spec] of Object.entries(table)) put(cfg, `d${i}-${key}`, movedDependency(key, spec, pkg.dir));
+  });
+  if (!Object.keys(pin.target).length) delete pin.target;
+  return [[path.join(pinName, 'Cargo.toml'), TOML.stringify(pin)], [path.join(pinName, 'lib.rs'), ''], ...files];
+}
+
 // The generated workspace's manifest: its members as paths from its folder.
 export function workspaceManifest(dir, packageDirs) {
   const members = [...new Set(packageDirs.map(pkg => slash(path.relative(dir, pkg))))].sort();
@@ -76,8 +132,11 @@ export function workspaceManifest(dir, packageDirs) {
 // Makes the member clones one workspace at dir: each repository's workspace ({repo, root, packages:
 // [manifest paths]}, read from cargo metadata before anything changes) loses its own [workspace],
 // its packages' manifests take what they inherited, and dir gets the manifest, the world's lock and
-// the root's Cargo config. Returns restore(), which puts every manifest back and removes dir's files.
-export function makeWorkspace(dir, repositories, {lock, config = null}) {
+// the root's Cargo config. A package is its manifest's path, or {manifest, lib} where lib says
+// whether it has a library (by default it has). With pin, the workspace also gets world-pin
+// (pinFiles) over all of them. Returns restore(), which puts every manifest back and removes dir's
+// files.
+export function makeWorkspace(dir, repositories, {lock, config = null, pin = false}) {
   const saved = new Map();
   const keep = file => { if (!saved.has(file)) saved.set(file, fs.existsSync(file) ? fs.readFileSync(file) : null); };
   const restore = () => {
@@ -85,15 +144,18 @@ export function makeWorkspace(dir, repositories, {lock, config = null}) {
     for (const [file] of saved) fs.rmSync(`${file}.member-workspace`, {force: true});
   };
   try {
-    const packageDirs = [];
+    const packageDirs = [], pinned = [];
     for (const {repo, root, packages} of repositories) {
       const rootFile = path.join(root, 'Cargo.toml'), rootManifest = TOML.parse(fs.readFileSync(rootFile, 'utf8'));
       const shared = sharedSettings(rootManifest, root);
-      for (const file of packages) {
+      for (const entry of packages) {
+        const file = typeof entry === 'string' ? entry : entry.manifest;
         const manifest = path.resolve(file) === path.resolve(rootFile) ? rootManifest : TOML.parse(fs.readFileSync(file, 'utf8'));
         keep(file);
-        fs.writeFileSync(file, TOML.stringify(inlineManifest(manifest, shared, path.dirname(file), `${repo} ${slash(path.relative(root, file))}`)));
+        const inlined = inlineManifest(manifest, shared, path.dirname(file), `${repo} ${slash(path.relative(root, file))}`);
+        fs.writeFileSync(file, TOML.stringify(inlined));
         packageDirs.push(path.dirname(file));
+        if (inlined.package?.name) pinned.push({name: inlined.package.name, dir: path.dirname(file), manifest: inlined, lib: typeof entry === 'string' || entry.lib !== false});
       }
       // A virtual root (no package of its own) is set aside: a manifest with neither is an error.
       if (!rootManifest.package && rootManifest.workspace) {
@@ -101,7 +163,9 @@ export function makeWorkspace(dir, repositories, {lock, config = null}) {
         fs.renameSync(rootFile, `${rootFile}.member-workspace`);
       }
     }
-    for (const [file, text] of [['Cargo.toml', workspaceManifest(dir, packageDirs)], ['Cargo.lock', lock], ...(config ? [[path.join('.cargo', 'config.toml'), config]] : [])]) {
+    const pins = pin ? pinFiles(pinned) : [];
+    for (const [file] of pins) if (path.basename(file) === 'Cargo.toml') packageDirs.push(path.join(dir, path.dirname(file)));
+    for (const [file, text] of [['Cargo.toml', workspaceManifest(dir, packageDirs)], ['Cargo.lock', lock], ...(config ? [[path.join('.cargo', 'config.toml'), config]] : []), ...pins]) {
       const full = path.join(dir, file);
       keep(full);
       fs.mkdirSync(path.dirname(full), {recursive: true});

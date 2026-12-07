@@ -94,36 +94,134 @@ const depValue = value => value == null ? null : value.replace(/\\/g, '\\\\').re
 // The unit's outputs say how it was built: compiled in full (a library, program or build script)
 // or only checked (metadata alone). A map of crate key to {kinds, homes, envs}: envs, each
 // environment variable its units read (envDeps) to the values they were built with.
+const registrySource = /(?:^|[^\S\\])([^\s]+?)[\\/]registry[\\/]src[\\/][^\\/\s]+[\\/]([^\\/\s]+?)-(\d+\.\d+\.\d+[^\\/\s]*)[\\/]/;
+const gitSource = /(?:^|[^\S\\])([^\s]+?)[\\/]git[\\/]checkouts[\\/][^\\/\s]+[\\/]([0-9a-f]{7,})[\\/]/;
+// One unit folder's third-party crate, as heldCrates reads it: {key, home, kind (Compiling or
+// Checking), envs ([variable, value] pairs)}, or null for the run's own crate, a build script's run,
+// or a unit left unfinished.
+export function unitCrate(folder, unit) {
+  const out = path.join(folder, 'out');
+  let files;
+  try { files = fs.readdirSync(out); } catch { return null; }
+  const depInfo = files.find(file => file.endsWith('.d'));
+  if (!depInfo) return null; // a build script's run: its outputs, not a crate built
+  if (unfinishedUnit(folder)) return null;
+  let text;
+  try { text = fs.readFileSync(path.join(out, depInfo), 'utf8'); } catch { return null; }
+  const name = unit.split('/').at(-2);
+  const fromRegistry = text.match(registrySource), fromGit = fromRegistry ? null : text.match(gitSource);
+  const found = fromRegistry ? {home: fromRegistry[1], key: crateKey(fromRegistry[2], {version: fromRegistry[3]})}
+    : fromGit ? {home: fromGit[1], key: crateKey(name, {commit: fromGit[2]})} : null;
+  if (!found) return null;
+  // Only a finished unit is held: an interrupted build (killed, or out of disk) leaves dep-info
+  // and object files but no library or program, and cargo rightly builds it again.
+  const full = files.some(file => /\.(rlib|dll|so|dylib|exe)$/.test(file) || /^build[-_]script[-_]build(-[0-9a-f]{16})?$/.test(file));
+  const checked = !full && files.some(file => file.endsWith('.rmeta'));
+  if (!full && !checked) return null;
+  return {...found, kind: full ? 'Compiling' : 'Checking', envs: envDeps(text)};
+}
 export function heldCrates(dir) {
   const held = new Map();
-  const registry = /(?:^|[^\S\\])([^\s]+?)[\\/]registry[\\/]src[\\/][^\\/\s]+[\\/]([^\\/\s]+?)-(\d+\.\d+\.\d+[^\\/\s]*)[\\/]/;
-  const git = /(?:^|[^\S\\])([^\s]+?)[\\/]git[\\/]checkouts[\\/][^\\/\s]+[\\/]([0-9a-f]{7,})[\\/]/;
   for (const unit of unitFolders(dir)) {
-    const folder = path.join(dir, ...unit.split('/')), out = path.join(folder, 'out');
-    let files;
-    try { files = fs.readdirSync(out); } catch { continue; }
-    const depInfo = files.find(file => file.endsWith('.d'));
-    if (!depInfo) continue; // a build script's run: its outputs, not a crate built
-    if (unfinishedUnit(folder)) continue;
-    let text;
-    try { text = fs.readFileSync(path.join(out, depInfo), 'utf8'); } catch { continue; }
-    const name = unit.split('/').at(-2);
-    const fromRegistry = text.match(registry), fromGit = fromRegistry ? null : text.match(git);
-    const found = fromRegistry ? {home: fromRegistry[1], key: crateKey(fromRegistry[2], {version: fromRegistry[3]})}
-      : fromGit ? {home: fromGit[1], key: crateKey(name, {commit: fromGit[2]})} : null;
+    const found = unitCrate(path.join(dir, ...unit.split('/')), unit);
     if (!found) continue;
-    // Only a finished unit is held: an interrupted build (killed, or out of disk) leaves dep-info
-    // and object files but no library or program, and cargo rightly builds it again.
-    const full = files.some(file => /\.(rlib|dll|so|dylib|exe)$/.test(file) || /^build[-_]script[-_]build(-[0-9a-f]{16})?$/.test(file));
-    const checked = !full && files.some(file => file.endsWith('.rmeta'));
-    if (!full && !checked) continue;
     const entry = held.get(found.key) || {kinds: new Set(), homes: new Set(), envs: new Map()};
-    entry.kinds.add(full ? 'Compiling' : 'Checking');
+    entry.kinds.add(found.kind);
     entry.homes.add(found.home);
-    for (const [variable, value] of envDeps(text)) entry.envs.set(variable, (entry.envs.get(variable) || new Set()).add(value));
+    for (const [variable, value] of found.envs) entry.envs.set(variable, (entry.envs.get(variable) || new Set()).add(value));
     held.set(found.key, entry);
   }
   return held;
+}
+
+// CI's cold check (PIPT-134). A local build is refused at the first third-party crate the copy holds
+// compiling again, whatever the reason, since nothing a local build does should change what CI
+// built. CI's builds change what they build with the code: a pull request or a batch that changes a
+// manifest, a feature, a profile or the flags compiles crates the copy holds in another form, which
+// is warm work, not a cold copy. So CI judges each third-party unit once cargo has built it, by its
+// fingerprint records (fingerprint/<kind>-<target>.json: features, profile, rustflags, the Cargo
+// config's hash, rustc, the source's path, and each dependency's fingerprint hash) against the
+// copy's units of the same crate, read when the copy was claimed (copyBaseline). It is cold, and the
+// build is refused, when the copy built that crate under another CARGO_HOME; when it holds a unit
+// with the same features and dependencies built with other rustflags or Cargo config, though this
+// build's flags are ones the copy knows; when that unit's source path differs; or when cargo
+// compiled again a unit the copy already held, with no dependency and no environment variable it
+// reads changed. A version the copy never built, features or dependencies it never built the crate
+// with, a profile, and a flags set new to the copy are the build's own change and pass.
+//
+// A fingerprint's u64s are read from its text, every digit kept (JSON.parse rounds them), and a
+// dependency's is written as cargo names the hash in its file: its 8 bytes little-endian, in hex.
+export const fingerprintHex = decimal => { let n = BigInt(decimal), hex = ''; for (let i = 0; i < 8; i++) { hex += (n & 255n).toString(16).padStart(2, '0'); n >>= 8n; } return hex; };
+export function unitFingerprints(folder) {
+  let names;
+  try { names = fs.readdirSync(path.join(folder, 'fingerprint')); } catch { return []; }
+  return names.filter(name => name.endsWith('.json')).flatMap(name => {
+    try {
+      const text = fs.readFileSync(path.join(folder, 'fingerprint', name), 'utf8'), json = JSON.parse(text);
+      const number = key => text.match(new RegExp(`"${key}":(\\d+)`))?.[1] ?? null;
+      let hash = null;
+      try { hash = fs.readFileSync(path.join(folder, 'fingerprint', name.slice(0, -'.json'.length)), 'utf8').trim(); } catch { /* not finished */ }
+      const deps = [...text.matchAll(/\[\d+,"[^"]*",(?:true|false),(\d+)\]/g)].map(match => fingerprintHex(match[1])).sort();
+      return [{target: name.slice(0, -'.json'.length), hash, features: String(json.features ?? ''), profile: number('profile'), rustc: number('rustc'),
+        config: number('config'), path: number('path'), kind: JSON.stringify(json.compile_kind ?? null), rustflags: JSON.stringify(json.rustflags ?? []), deps: deps.join(',')}];
+    } catch { return []; }
+  });
+}
+// What a copy held as CI claimed it. Listing its unit folders as it is claimed takes a moment (6,533
+// in 0.17 s on upstairspc), reading them all much longer (26 s), so the list is taken then (claimed:
+// {dir, units, started}) and the rest read only when a build first compiles a third-party crate,
+// which a warm build never does. A unit whose records were written since the claim was built again
+// by this run: its old records are gone, so it counts as held but not read. Returns every unit
+// folder held (with its crate and fingerprints when it is a third-party crate's and still as it
+// was), each crate's units, every fingerprint hash, and the flags sets its third-party units were
+// built with.
+export function copyBaseline({dir, units: listed = unitFolders(dir), started = Infinity}) {
+  const units = new Map(), crates = new Map(), hashes = new Set(), flags = new Set();
+  for (const unit of listed) {
+    const folder = path.join(dir, ...unit.split('/'));
+    let rewritten = false;
+    try { rewritten = fs.readdirSync(path.join(folder, 'fingerprint')).some(name => fs.statSync(path.join(folder, 'fingerprint', name)).mtimeMs >= started); } catch { /* no records */ }
+    if (rewritten) { units.set(unit, {rewritten: true}); continue; }
+    const prints = unitFingerprints(folder);
+    for (const print of prints) if (print.hash) hashes.add(print.hash);
+    const crate = unitCrate(folder, unit);
+    units.set(unit, crate && {...crate, prints});
+    if (!crate) continue;
+    for (const print of prints) flags.add(`${print.rustflags} ${print.config}`);
+    if (!crates.has(crate.key)) crates.set(crate.key, []);
+    crates.get(crate.key).push(unit);
+  }
+  return {dir, units, crates, hashes, flags};
+}
+// A third-party unit cargo just compiled (unit: its folder as units.mjs unitOf names it), judged
+// against the copy's baseline: {crate, why} when it ran cold, else null.
+export function judgeUnit(unit, baseline, env = process.env) {
+  const folder = path.join(baseline.dir, ...unit.split('/')), crate = unitCrate(folder, unit);
+  if (!crate) return null;
+  const prints = unitFingerprints(folder), what = crate.key;
+  const newDependency = prints.some(print => print.deps && print.deps.split(',').some(dep => !baseline.hashes.has(dep)));
+  if (baseline.units.has(unit)) {
+    // Compiled again in a folder the copy held: one a killed build left half-written, a dependency
+    // built anew (a build script's run that read a changed variable) and a crate reading an
+    // environment variable, whose value may have changed (its old one went with the old records:
+    // prompt-links reads VERSION, which every release sets anew), are the build's own.
+    const before = baseline.units.get(unit);
+    if (baseline.unfinished?.has(unit) || newDependency || crate.envs.length || (before?.envs || []).some(([variable, value]) => value !== depValue(env[variable]))) return null;
+    return {crate: what, why: `the copy held this very unit (${unit}), and cargo compiled it again with no dependency built anew: its sources changed under CARGO_HOME, or a file its build reads`};
+  }
+  const held = (baseline.crates.get(crate.key) || []).map(other => baseline.units.get(other)).filter(Boolean);
+  if (!held.length) return null; // a version or commit the copy never built
+  if (!held.some(other => samePath(other.home, crate.home))) return {crate: what, why: `the copy built it from CARGO_HOME ${[...new Set(held.map(other => other.home))].join(', ')} and this build uses ${crate.home}, so every crate compiles again`};
+  for (const print of prints) {
+    const same = held.flatMap(other => other.prints).filter(other => other.target === print.target && other.kind === print.kind && other.features === print.features && other.deps === print.deps && other.profile === print.profile);
+    if (!same.length) continue; // features, dependencies or a profile it was never built with: the build's own change
+    if (!same.some(other => other.rustflags === print.rustflags && other.config === print.config)) {
+      if (!baseline.flags.has(`${print.rustflags} ${print.config}`)) continue; // flags new to the copy: the build's own change
+      return {crate: what, why: `the copy holds it with these features and dependencies built with other rustflags or Cargo config (this build: ${print.rustflags}), flags the copy's other crates were built with`};
+    }
+    if (!same.some(other => other.path === print.path)) return {crate: what, why: 'the copy holds it with these features, dependencies and flags, built from a source at another path'};
+  }
+  return null;
 }
 
 // Whether a line of the build's output shows it running cold: the crate and why, or null. claim:
@@ -172,10 +270,43 @@ export function outerCargoConfigs(cwd = process.cwd(), env = process.env, top = 
 }
 export const outerConfigText = (files, cwd = process.cwd()) => `cold.mjs: refused before building: this build in ${cwd} would read ${files.join(', ')}, above its checkout, besides the checkout's own Cargo config. Cargo joins the rustflags of every config it reads, so every crate would build with other flags than CI's and compile again in the copy. Build in a worktree outside any folder with a .cargo config (git worktree add into %TEMP%\\claude\\<branch>), as CI's checkout is.`;
 
+// The copy CI's builds in this process are judged against: cache.mjs sets it ({dir, units,
+// started}) as it claims a copy CI used before, and watchedCopy() reads its baseline when a build
+// first needs it (units.mjs coldGuard); null when nothing is judged.
+// The units a killed build left half-written (unfinishedUnit) are found as the copy is claimed, while
+// the build starts (3 s for upstairspc's 6,533): cargo compiles one again in its folder, which is not
+// cold.
+let watched = null;
+export const watchCopy = claimed => { watched = claimed && {...claimed, baseline: null, unfinished: unfinishedUnits(claimed.dir, claimed.units)}; };
+export const watchedCopy = async () => {
+  if (!watched) return null;
+  if (!watched.baseline) {
+    const began = Date.now();
+    watched.baseline = {...copyBaseline(watched), unfinished: await watched.unfinished};
+    console.error(`Cargo cold check: ${watched.baseline.units.size} unit folders, ${watched.baseline.crates.size} third-party crates read in ${((Date.now() - began) / 1000).toFixed(1)}s`);
+  }
+  return watched.baseline;
+};
+export async function unfinishedUnits(dir, units) {
+  const found = new Set(), queue = [...units];
+  const fingerprintFile = name => !/^(?:dep|output)-|\.json$|^invoked\.timestamp$/.test(name);
+  await Promise.all(Array.from({length: 32}, async () => {
+    for (let unit; (unit = queue.pop()) !== undefined;) {
+      const records = path.join(dir, ...unit.split('/'), 'fingerprint');
+      let names;
+      try { names = await fs.promises.readdir(records); } catch { continue; }
+      for (const name of names.filter(fingerprintFile)) {
+        try { if ((await fs.promises.stat(path.join(records, name))).size === 0) { found.add(unit); break; } } catch { /* gone */ }
+      }
+    }
+  }));
+  return found;
+}
+
 // Ends a process and everything it started. On Windows taskkill finds the tree by parent process,
 // so a process started as it runs, or one whose parent had already ended, is missed; the command
 // itself is ended either way.
-function killTree(child) {
+export function killTree(child) {
   if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], {stdio: 'ignore'});
   else try { process.kill(-child.pid, 'SIGKILL'); } catch { /* the group is gone */ }
   try { child.kill('SIGKILL'); } catch { /* already gone */ }

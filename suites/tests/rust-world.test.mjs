@@ -134,8 +134,12 @@ source = "git+https://${F}/ordos/goos#${sha(6)}"
 
 test('each member is tested where its topics say its rust suite tested it, and the plan turns those jobs on', async () => {
   const asked = [];
-  const world = await planWorld(batch(), lock(), async repo => { asked.push(repo); return topics[repo] ?? []; });
-  assert.deepEqual(asked.sort(), ['ordos/goos', 'ordos/music-core', 'ordos/tuner']);
+  const more = {...topics, 'ordos/kb': ['ci-rust', 'rust-test-linux', 'rust-test-windows']};
+  const world = await planWorld(batch(), lock(), async repo => { asked.push(repo); return more[repo] ?? []; });
+  // Every member of the world is placed: the ones the batch tests, and the rest, whose features its
+  // build pins (PIPT-134); logline is out of the rust suite, so nothing pins it.
+  assert.deepEqual(asked.sort(), ['ordos/goos', 'ordos/kb', 'ordos/logline', 'ordos/music-core', 'ordos/tuner']);
+  assert.deepEqual(world.pinned, [{repo: 'ordos/kb', sha: sha(3), linux: true, windows: true}]);
   const where = Object.fromEntries(world.members.map(m => [m.repo, [m.changed && 'changed', m.skip || [m.linux && 'linux', m.windows && 'windows'].filter(Boolean).join('+'), m.tools.join(',')].filter(Boolean).join(' ')]));
   assert.deepEqual(where, {'ordos/goos': 'changed linux+windows', 'ordos/music-core': 'windows', 'ordos/tuner': 'linux bash'});
   assert.deepEqual(world.members.map(m => m.sha), [sha(9), sha(2), sha(1)]);
@@ -231,20 +235,24 @@ test('the world members are tested as one workspace, built once, each keeping it
     fs.mkdirSync(path.join(root, '_group'), {recursive: true});
     const worldLock = `version = 4\n\n[[package]]\nname = "goos"\nversion = "0.1.0"\nsource = "git+https://${F}/ordos/goos#${sha(4)}"\n`;
     fs.writeFileSync(worldLockFile(root), worldLock);
-    for (const [repo, manifest] of [['goos', '[package]\nname = "goos"\n\n[workspace]\n'], ['music-core', '[workspace]\nmembers = ["core", "cli"]\n'], ['music-core/core', '[package]\nname = "music-core"\n'], ['music-core/cli', '[package]\nname = "music-cli"\n']]) {
+    for (const [repo, manifest] of [['goos', '[package]\nname = "goos"\n\n[workspace]\n'], ['music-core', '[workspace]\nmembers = ["core", "cli"]\n'], ['music-core/core', '[package]\nname = "music-core"\n'], ['music-core/cli', '[package]\nname = "music-cli"\n'], ['kb', '[package]\nname = "kb"\n'], ['tuner', '[package]\nname = "tuner"\n']]) {
       fs.mkdirSync(path.join(dir, 'ordos', repo), {recursive: true});
       fs.writeFileSync(path.join(dir, 'ordos', repo, 'Cargo.toml'), manifest);
     }
     const at = (...parts) => path.join(dir, 'ordos', ...parts, 'Cargo.toml');
     const workspaces = {goos: {root: path.join(dir, 'ordos', 'goos'), packages: [{name: 'goos', manifest: at('goos')}]},
-      'music-core': {root: path.join(dir, 'ordos', 'music-core'), packages: [{name: 'music-core', manifest: at('music-core', 'core')}, {name: 'music-cli', manifest: at('music-core', 'cli')}]}};
+      'music-core': {root: path.join(dir, 'ordos', 'music-core'), packages: [{name: 'music-core', manifest: at('music-core', 'core')}, {name: 'music-cli', manifest: at('music-core', 'cli')}]},
+      // kb isn't tested, and its package's name is its own; tuner's only package is named as goos's.
+      kb: {root: path.join(dir, 'ordos', 'kb'), packages: [{name: 'kb', manifest: at('kb'), lib: false}]},
+      tuner: {root: path.join(dir, 'ordos', 'tuner'), packages: [{name: 'goos', manifest: at('tuner')}]}};
     const group = {repo: 'ordos/ordos', sha: sha(1), libraries: [{repo: 'ordos/goos', sha: sha(4), module: `${F}/ordos/goos#goos`, dir: '.', kind: 'cargo'}], members: []};
-    const world = {members: [{repo: 'ordos/goos', changed: true, windows: true, tools: []}, {repo: 'ordos/music-core', changed: false, windows: true, tools: []}]};
+    const world = {members: [{repo: 'ordos/goos', changed: true, windows: true, tools: []}, {repo: 'ordos/music-core', changed: false, windows: true, tools: []}],
+      pinned: [{repo: 'ordos/kb', sha: sha(3), windows: true}, {repo: 'ordos/tuner', sha: sha(1), windows: true}, {repo: 'ordos/logline', sha: sha(5), linux: true}]};
     const calls = [], seen = {};
     // cargo's stderr as a run with music-cli's integration test failing prints it.
     const run = (args, {cwd, stderr}) => {
       calls.push([path.relative(clones, cwd), args.join(' ')]);
-      if (args[0] === 'fetch') { seen.manifest = fs.readFileSync(path.join(cwd, 'Cargo.toml'), 'utf8'); seen.goos = fs.readFileSync(at('goos'), 'utf8'); seen.virtual = fs.existsSync(path.join(dir, 'ordos', 'music-core', 'Cargo.toml')); return 0; }
+      if (args[0] === 'fetch') { seen.manifest = fs.readFileSync(path.join(cwd, 'Cargo.toml'), 'utf8'); seen.goos = fs.readFileSync(at('goos'), 'utf8'); seen.virtual = fs.existsSync(path.join(dir, 'ordos', 'music-core', 'Cargo.toml')); seen.pin = fs.readFileSync(path.join(cwd, 'world-pin', 'Cargo.toml'), 'utf8'); return 0; }
       stderr('     Running tests\\play.rs\nerror: test failed, to rerun pass `-p music-cli --test play`\nerror: 1 target failed:\n    `-p music-cli --test play`\n');
       return 101;
     };
@@ -256,10 +264,13 @@ test('the world members are tested as one workspace, built once, each keeping it
     const patch = path.resolve(root, '_group', 'world-patch.toml');
     assert.deepEqual(calls, [
       ['_group', `fetch --config ${patch}`],
-      ['_group', `test --locked --no-fail-fast --config ${patch} -p goos -p music-core -p music-cli`],
+      ['_group', `test --locked --no-fail-fast --config ${patch} -p world-pin -p goos -p music-core -p music-cli`],
     ]);
-    assert.match(seen.manifest, /members = \[\n  "ordos\/goos",\n  "ordos\/music-core\/cli",\n  "ordos\/music-core\/core",\n\]/);
-    assert.doesNotMatch(seen.goos, /\[workspace\]/, "a member's clone is no workspace of its own while the members' is");
+    // Every member placed on Windows is in the workspace, tested or not; logline is placed on Linux alone.
+    assert.match(seen.manifest, /members = \[\n  "ordos\/goos",\n  "ordos\/kb",\n  "ordos\/music-core\/cli",\n  "ordos\/music-core\/core",\n  "world-pin",\n  "world-pin\/stand-ins\/3",\n\]/);
+    assert.match(seen.pin, /\[dependencies\.m0\]\npath = ".*ordos\/goos"\npackage = "goos"\n/);
+    assert.match(seen.pin, /\[dependencies\.m3\]\npath = "stand-ins\/3"\npackage = "world-pin-3"\n/);
+    assert.doesNotMatch(seen.pin, /tuner/, "a package named as a tested one's stays out");    assert.doesNotMatch(seen.goos, /\[workspace\]/, "a member's clone is no workspace of its own while the members' is");
     assert.equal(seen.virtual, false, "a virtual root's manifest is set aside");
     assert.match(fs.readFileSync(patch, 'utf8'), /^\[patch\."https:\/\/forgejo\.romaine\.life\/ordos\/goos"\]\ngoos = \{ path = /);
     assert.deepEqual(Object.fromEntries(Object.entries(outcome).map(([repo, {result, failed}]) => [repo, [result, ...failed]])), {'ordos/goos': ['pass'], 'ordos/music-core': ['fail', 'music-cli --test play']});

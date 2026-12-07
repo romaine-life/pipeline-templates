@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {childEnvironment} from '../lib.mjs';
+import {judgeUnit, killTree, watchedCopy} from './cold.mjs';
 
 const building = new Set(['build', 'check', 'clippy', 'test', 'bench', 'doc', 'run', 'rustc', 'rustdoc', 'zigbuild']);
 export const messageFormat = '--message-format=json-render-diagnostics';
@@ -69,9 +70,37 @@ export function messageFilter({out, record, buildDir}) {
 // The build folder cargo uses: build-dir where it is set, else the target folder.
 export const buildFolder = (env = process.env) => path.resolve(env.CARGO_BUILD_BUILD_DIR || env.CARGO_TARGET_DIR || 'target');
 
-// The filter writing to the run's record (CI_CARGO_USES) and passing other lines to write.
-export const recordingFilter = (env = process.env, write = text => process.stdout.write(text)) =>
-  messageFilter({out: write, buildDir: buildFolder(env), record: lines => fs.appendFileSync(env.CI_CARGO_USES, lines.map(line => `${line}\n`).join(''))});
+// The filter writing to the run's record (CI_CARGO_USES) and passing other lines to write; each
+// batch of record lines is also handed to recorded (coldGuard).
+export const recordingFilter = (env = process.env, write = text => process.stdout.write(text), recorded = null) =>
+  messageFilter({out: write, buildDir: buildFolder(env), record: lines => { fs.appendFileSync(env.CI_CARGO_USES, lines.map(line => `${line}\n`).join('')); recorded?.(lines); }});
+
+// CI's cold check (cold.mjs judgeUnit, PIPT-134) on the build child is running: each third-party
+// unit cargo compiled is judged against the claimed copy's baseline, and at a cold one the build's
+// process tree is killed and this process exits 3, failing the job with the crate and the reason (its
+// exit handlers still report the build and sweep the copy). Nothing is judged without a baseline
+// (outside CI, a copy no run used, or CI_ALLOW_COLD).
+// Units are judged in the order cargo reports them, each after the copy's baseline is read.
+export const coldGuard = (child, env = process.env, {copy = watchedCopy, judge = judgeUnit, kill = killTree, exit = status => process.exit(status), log = console.log} = {}) => {
+  let queue = Promise.resolve(), stopped = false;
+  const check = async lines => {
+    const compiled = lines.map(line => line.split('\t')).filter(([unit, built, own]) => built === '1' && own === '0' && !unit.startsWith('?/'));
+    if (stopped || !compiled.length) return;
+    const baseline = await copy();
+    if (!baseline) return;
+    for (const [unit] of compiled) {
+      const cold = judge(unit, baseline, env);
+      if (!cold) continue;
+      stopped = true;
+      log(`::error title=Cold Rust build refused::Cargo build refused as cold in ${baseline.dir}: ${cold.crate} compiled though ${cold.why}. A deliberate rebuild of the copy passes with CI_ALLOW_COLD set to the reason (PIPT-134).`);
+      kill(child);
+      exit(3);
+      return;
+    }
+  };
+  const guard = lines => { queue = queue.then(() => check(lines)).catch(error => log(`Cargo cold check failed: ${error.message}`)); return queue; };
+  return guard;
+};
 
 // A run's record, summed: each crate (unit) once, compiled when any build of the run compiled it.
 // {crates, compiled, deps, depsCompiled, units}: units every unit folder the run used.
@@ -93,9 +122,10 @@ export function summarize(text) {
 // copy; resolves with its exit status.
 // stderr, when given, is also handed each chunk of cargo's stderr, which still reaches the log.
 export function cargoRecorded(args, {cwd, env = process.env, stderr} = {}) {
-  const tracked = builds(args, env), filter = tracked ? recordingFilter(env) : null;
+  const tracked = builds(args, env);
   return new Promise((resolve, reject) => {
     const child = spawn('cargo', tracked ? withMessages(args) : args, {cwd, env, stdio: ['inherit', tracked ? 'pipe' : 'inherit', stderr ? 'pipe' : 'inherit']});
+    const filter = tracked ? recordingFilter(env, undefined, coldGuard(child, env)) : null;
     if (filter) { child.stdout.setEncoding('utf8'); child.stdout.on('data', chunk => filter.write(chunk)); }
     if (stderr) { child.stderr.setEncoding('utf8'); child.stderr.on('data', chunk => { process.stderr.write(chunk); stderr(chunk); }); }
     child.on('error', reject);
