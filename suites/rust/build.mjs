@@ -13,7 +13,7 @@ import {buildRoms, gbaTarget} from './gba.mjs';
 import {mingwRuntimeImports} from '../mingw.mjs';
 import {zipDirectory} from '../release/zip.mjs';
 import {assetName} from '../release/assets.mjs';
-import {compileEnvironment, rustBuildsGo, rustMakes, rustPublishesPdb, rustStampsAtRun} from '../layout.mjs';
+import {compileEnvironment, rustBuildsGo, rustPublishesPdb, rustStampsAtRun} from '../layout.mjs';
 import {rustBuilds} from '../topics.mjs';
 import {declaresWorld} from '../world.mjs';
 
@@ -94,10 +94,11 @@ await phases(`rust build${target ? ` (${target})` : ''}`, [
   {name: 'setup', run: setup},
   {name: `cargo ${build}`, run: compile},
   {name: 'outputs', run: outputs},
-  // A world's root (ordos), or a build that makes files, also publishes what its repository's
-  // at-app.toml names. Its build checks that manifest against what it stages, by at-update's own
-  // rules (the at-app crate, ORD-43, ORD-57), so nothing here downloads at-update to check it again.
-  ...((declaresWorld(manifest) || rustMakes(manifest)) && target !== wasmTarget ? [{name: 'made files', run: () => publishMade({target, dist: 'dist', repoManifest: 'at-app.toml', folders: [process.env.CARGO_BUILD_BUILD_DIR, process.env.CARGO_TARGET_DIR]})}] : []),
+  // A world's root (ordos) also publishes what its repository's at-app.toml names. Its build checks
+  // that manifest against what it stages, by at-update's own rules (the at-app crate, ORD-43,
+  // ORD-57), so nothing here downloads at-update to check it again. Its build makes nothing (kb
+  // world-build-makes-nothing): what it ships but doesn't compile is release/dependencies.json's.
+  ...(declaresWorld(manifest) && target !== wasmTarget ? [{name: 'made files', run: () => publishMade({target, dist: 'dist', repoManifest: 'at-app.toml', folders: [process.env.CARGO_BUILD_BUILD_DIR, process.env.CARGO_TARGET_DIR]})}] : []),
 ]);
 function outputs() {
 const metadata = JSON.parse(capture('cargo', ['metadata', '--no-deps', '--format-version', '1']));
@@ -150,7 +151,7 @@ export function publishMade({target = '', dist, repoManifest, folders}) {
   let file = repoManifest;
   if (!fs.existsSync(file)) {
     const generated = dirs.find(candidate => fs.existsSync(path.join(candidate, 'at-app.json')));
-    if (!generated) throw new Error(`${repoManifest} isn't in the repository, and the build generated no at-app.json: nothing names the assets a build that makes files publishes`);
+    if (!generated) throw new Error(`${repoManifest} isn't in the repository, and the build generated no at-app.json: nothing names the assets a world's root publishes`);
     file = path.join(generated, 'at-app.json');
   }
   const text = fs.readFileSync(file, 'utf8');

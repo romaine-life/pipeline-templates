@@ -194,10 +194,6 @@ export function rustBuildsGo(text, read = readFile) {
 // with, as at-tmux's tmux.exe shipped with tmux.pdb (ordos.md 1.2). The release profile has to
 // make one: MSVC writes none under `strip = "symbols"`.
 export const rustPublishesPdb = text => rustFlag(text, 'pdb');
-// Whether a Rust build makes files with programs beyond cargo: the same table's `make = true`.
-// ordos's build.rs runs the makes its components declare (music-core's model through uv and
-// pwsh), so the jobs that build it set up uv.
-export const rustMakes = text => rustFlag(text, 'make');
 // Whether a Rust build holds other repositories' components and hands each its own stamp when
 // it runs: the same table's `stamp-at-run = true`. ordos builds every component into one
 // program and stamps each role from its record (buildinfo::use_stamp), so its compile gets no
@@ -221,7 +217,6 @@ export function compileEnvironment(env, stampsAtRun) {
 export function layout(cfg, repo, {files, read = readFile} = {}) {
   if (cfg.release?.rustTargets) cfg.release.rustTargets = rustTargets(cfg.release.rustTargets, read('Cargo.toml'));
   if ((cfg.suites?.includes('rust') || cfg.release?.toolchains?.includes('rust')) && rustBuildsGo(read('Cargo.toml'), read)) cfg.rust = {...cfg.rust, go: true};
-  if ((cfg.suites?.includes('rust') || cfg.release?.toolchains?.includes('rust')) && rustMakes(read('Cargo.toml'))) cfg.rust = {...cfg.rust, make: true};
   if (cfg.suites?.includes('release')) {
     const text = read(downloadsFile);
     if (text) cfg.release = {...cfg.release, dependencies: downloads(text, cfg.release?.toolchains, repo)};

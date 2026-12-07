@@ -21,8 +21,7 @@ export function releasePlan(cfg=config(),goBuilds) {
       // installTarget is the target whose standard library rustup installs: a GBA ROM builds its
       // own (rust/gba.mjs), and rustup ships none for it. go: the build runs Go too (layout.mjs
       // rustBuildsGo), so the job installs it; only then, so no other part's entry changes.
-      // make: the build makes files with uv (layout.mjs rustMakes), the same way.
-      for (const part of release.rustTargets || [{target:'x86_64-unknown-linux-gnu'}]) include.push({id:`rust-${part.target}`,toolchain:kind,target:part.target,installTarget:part.target===rustBuilds.gba ? '' : part.target,features:(part.features || []).join(','),noDefault:part.noDefaultFeatures ?? false,runner:part.target.endsWith('windows-msvc') ? 'windows-latest' : 'ubuntu-latest',...(cfg.rust?.go ? {go:true} : {}),...(cfg.rust?.make ? {make:true} : {})});
+      for (const part of release.rustTargets || [{target:'x86_64-unknown-linux-gnu'}]) include.push({id:`rust-${part.target}`,toolchain:kind,target:part.target,installTarget:part.target===rustBuilds.gba ? '' : part.target,features:(part.features || []).join(','),noDefault:part.noDefaultFeatures ?? false,runner:part.target.endsWith('windows-msvc') ? 'windows-latest' : 'ubuntu-latest',...(cfg.rust?.go ? {go:true} : {})});
     } else if(kind==='go') {
       for(const part of goParts(goBuilds))include.push({id:part.part,toolchain:kind,target:part.target,features:'',noDefault:false,runner:part.runner});
     } else include.push({id:kind,toolchain:kind,target:'',features:'',noDefault:false,runner:buildRunner(cfg,kind)});

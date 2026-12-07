@@ -176,14 +176,14 @@ gives ordos's crate what its `go.mod` requires), a Go component's change reaches
 too: the member's `go.work` uses its own module and every Go module of the group its `go.mod`
 requires, and every package of its workspace is tested. `pdb = true` publishes each Windows program's and DLL's PDB beside it
 (`ordos-windows-amd64.pdb`), which Windows' crash reports are read with; the release profile has to
-make one, and MSVC writes none under `strip = "symbols"`. `make = true` says the build makes files
-with programs beyond cargo: ordos's `build.rs` runs the makes its components declare (music-core's
-model through uv and pwsh). Its rust test jobs (which set up uv for every repository), its group
-tests and its release builds and prebuilds then set up uv. (They also put zig and cargo-zigbuild on
-PATH until browser-test's Linux driver, the one make that used them, left the world for
-romaine-life/browser-test-driver's image, ORD-84; zig remains only for a Linux target at a glibc
-floor.) A repository with Go
-beside its Rust that builds them apart (logline) sets none of the three.
+make one, and MSVC writes none under `strip = "symbols"`. A world's root (ordos, `[package.metadata.anvil]
+world = true`) also publishes the files its build stages beside the executable that its
+repository's `at-app.toml` names (`rust/build.mjs` publishMade). Its build makes nothing (kb
+world-build-makes-nothing, ORD-97): what it ships but doesn't compile is pinned in
+`release/dependencies.json`. (`make = true` set up uv for a world build that made music-core's
+model through uv and pwsh until ORD-97, and zig and cargo-zigbuild until browser-test's Linux
+driver left the world, ORD-84; zig remains only for a Linux target at a glibc floor.) A
+repository with Go beside its Rust that builds them apart (logline) sets neither flag.
 
 A Game Boy Advance ROM (`rust-build-gba`, target `thumbv4t-none-eabi`) is an agb crate as agb's
 template lays it out: the folder whose `.cargo/config.toml` builds for that target and builds the

@@ -397,8 +397,6 @@ export function assign(releases) {
       rust: first('rust') ? `${workspaceDir}/${first('rust')}` : '',
       rustTargets: [...new Set(builds.filter(build => build.toolchain === 'rust').map(build => build.installTarget).filter(Boolean))].join(','),
       dotnet: builds.some(build => build.toolchain === 'dotnet'),
-      // A Rust part whose build makes files (make: true, release/plan.mjs) needs uv set up.
-      make: builds.some(build => build.make === true),
     };
   }
   return {chosen, skipped, runners};
@@ -542,7 +540,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       output(`${name}-rust`, runner.rust);
       output(`${name}-rust-targets`, runner.rustTargets);
       output(`${name}-dotnet`, runner.dotnet);
-      output(`${name}-make`, runner.make);
     }
   } else {
     const builds = JSON.parse(process.env.BUILDS || '[]');

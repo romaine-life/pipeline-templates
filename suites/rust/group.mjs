@@ -21,7 +21,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {config} from '../config.mjs';
 import {testJobs} from '../inputs.mjs';
-import {rustBuildsGo, rustMakes} from '../layout.mjs';
+import {rustBuildsGo} from '../layout.mjs';
 import {childEnvironment, output} from '../lib.mjs';
 import {cargoCache} from './cache.mjs';
 import {cargoRecorded} from './units.mjs';
@@ -79,10 +79,6 @@ export function workspaces(group, plan, platform, root = '.', clones = defaultCl
 // Go (layout.mjs rustBuildsGo: ordos builds its Go roles into its executable): the first such
 // workspace's, by the order the workspaces are tested; '' when none does. Another one naming a
 // newer Go fetches it through go.mod's toolchain line, as go does anywhere.
-// Whether a patched workspace's build makes files with uv (layout.mjs rustMakes: ordos), so the
-// job sets up uv.
-export const makes = written => written.some(workspace => rustMakes(manifestOf(workspace.dir)));
-
 export function goFile(written) {
   for (const workspace of written) {
     const read = file => { const full = path.join(workspace.dir, file); return fs.existsSync(full) ? fs.readFileSync(full, 'utf8') : null; };
@@ -294,7 +290,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const written = await prepare(group, plan, platform, access);
     if (world) await prepareWorld(group, world, platform, access);
     output('go', goFile(written));
-    output('make', makes(written));
   }
   else if (command === 'services') await startServices({...plan.linux.services, ...servicesOf(world)});
   else if (command === 'test') {

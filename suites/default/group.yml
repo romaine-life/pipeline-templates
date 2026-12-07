@@ -223,9 +223,6 @@ jobs:
       if: steps.prepare.outputs.go != ''
       with:
         go-version-file: ${{ steps.prepare.outputs.go }}
-    # A member whose build makes files (ordos: music-core's model through uv) gets uv.
-    - uses: ./_ci/actions/setup-uv
-      if: steps.prepare.outputs.make == 'true'
     - run: node _ci/suites/rust/group.mjs services
       if: needs.plan.outputs.rust-services == 'true'
       env:
@@ -296,9 +293,6 @@ jobs:
       if: steps.prepare.outputs.go != ''
       with:
         go-version-file: ${{ steps.prepare.outputs.go }}
-    # A member whose build makes files (ordos: music-core's model through uv) gets uv.
-    - uses: ./_ci/actions/setup-uv
-      if: steps.prepare.outputs.make == 'true'
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token
       with:
@@ -370,8 +364,9 @@ jobs:
       with:
         dotnet-version: '9.0'
       if: matrix.toolchain == 'dotnet'
+    # As the release's own build job (release/ci.yml): a Python part gets uv.
     - uses: ./_ci/actions/setup-uv
-      if: matrix.make
+      if: matrix.toolchain == 'python'
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token
       with:

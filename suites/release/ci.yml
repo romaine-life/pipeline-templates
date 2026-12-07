@@ -368,7 +368,7 @@ jobs:
         dotnet-version: ${{ needs.scope.outputs.dotnet }}
       if: matrix.toolchain == 'dotnet'
     - uses: ./_ci/actions/setup-uv
-      if: matrix.toolchain == 'python' || matrix.make
+      if: matrix.toolchain == 'python'
     - uses: ./_ci/actions/setup-python
       with:
         python-version: ${{ needs.scope.outputs.python }}
@@ -666,7 +666,7 @@ jobs:
         dotnet-version: ${{ github.event.plan.outputs.dotnet || needs.scope.outputs.dotnet }}
       if: matrix.toolchain == 'dotnet'
     - uses: ./_ci/actions/setup-uv
-      if: matrix.toolchain == 'python' || matrix.make
+      if: matrix.toolchain == 'python'
     - uses: ./_ci/actions/setup-python
       with:
         python-version: ${{ github.event.plan.outputs.python || needs.scope.outputs.python }}

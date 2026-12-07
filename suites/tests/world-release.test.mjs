@@ -38,7 +38,7 @@ test("a version 3 group names the root's release at the group's own commit, with
   refused({release: {repo: 'ordos/ordos', sha: sha(1)}}, /needs tag/);
 });
 
-const parts = [{id: 'rust-x86_64-pc-windows-msvc', toolchain: 'rust', target: 'x86_64-pc-windows-msvc', installTarget: 'x86_64-pc-windows-msvc', runner: 'windows-latest', make: true}];
+const parts = [{id: 'rust-x86_64-pc-windows-msvc', toolchain: 'rust', target: 'x86_64-pc-windows-msvc', installTarget: 'x86_64-pc-windows-msvc', runner: 'windows-latest'}];
 
 test("the plan builds the root's release parts, one job each, and attests them in its log", () => {
   const lines = [], asked = [];
