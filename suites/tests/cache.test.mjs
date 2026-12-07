@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {boundCopies, cargoHomeFor, claimCopy, execArgs, freeFloor, lockPackages, seedCopy, seedDonors, sweepCopy, targetDirectory, testCopy, unitFolders} from '../rust/cache.mjs';
+import {boundCopies, cargoHomeFor, claimCopy, execArgs, execHome, freeFloor, homeUsable, lockPackages, recordedHome, seedCopy, seedDonors, sweepCopy, targetDirectory, testCopy, unitFolders} from '../rust/cache.mjs';
+import {cacheRoot} from '../lib.mjs';
 const day = 24 * 3600 * 1000;
 const makeCopy = (root, repo, copy, usedAt) => {
   const dir = path.join(root, repo, '1.100.0', copy);
@@ -341,6 +342,49 @@ test("a local build runs in the repository's PR test copy, claimed, and exits wi
     // A command line through the shell, as the hub's remote-build hands one over.
     const line = `"${process.execPath}" -e "process.exit(5)"`;
     assert.equal(spawnSync(process.execPath, [cache, 'exec', '--shell-env', 'BUILD_LINE'], {cwd: root, env: {...env, BUILD_LINE: line}}).status, 5);
+    // The copy's recorded home is the one its builds use, whatever the caller's environment says
+    // (the prebuild's home, another CARGO_HOME), and it stays recorded.
+    const copy = run.stdout, ci = path.join(root, 'ci-home'), other = path.join(root, 'other-home');
+    fs.mkdirSync(ci); fs.mkdirSync(other);
+    fs.writeFileSync(`${copy}.cargo-home`, ci);
+    const seen = 'process.stdout.write(JSON.stringify([process.env.CARGO_HOME, process.env.CI_CARGO_HOME_BESIDE ?? null]))';
+    for (const caller of [{CI_CARGO_HOME_BESIDE: '1'}, {CARGO_HOME: other}]) {
+      const built = spawnSync(process.execPath, [cache, 'exec', '--', process.execPath, '-e', seen], {cwd: root, env: {...env, ...caller}, encoding: 'utf8'});
+      assert.equal(built.status, 0, built.stderr);
+      assert.deepEqual(JSON.parse(built.stdout), [ci, null], `the copy's home, not the caller's ${JSON.stringify(caller)}`);
+      assert.match(built.stderr, /building with .*'s CARGO_HOME .*ci-home.*, not /);
+      assert.equal(fs.readFileSync(`${copy}.cargo-home`, 'utf8'), ci);
+    }
+    // A recorded home that can't be used here refuses the build, naming both homes; the command
+    // never runs and the record is left.
+    const gone = path.join(root, 'gone-home');
+    fs.writeFileSync(`${copy}.cargo-home`, gone);
+    const refused = spawnSync(process.execPath, [cache, 'exec', '--', process.execPath, '-e', 'process.stdout.write("ran")'], {cwd: root, env: {...env, CARGO_HOME: other}, encoding: 'utf8'});
+    assert.equal(refused.status, 4, refused.stderr);
+    assert.equal(refused.stdout, '');
+    assert.ok(refused.stderr.includes(`CARGO_HOME ${gone}, as its last run recorded, which is missing here`), refused.stderr);
+    assert.ok(refused.stderr.includes(`would have used ${path.resolve(other)}`), refused.stderr);
+    assert.equal(fs.readFileSync(`${copy}.cargo-home`, 'utf8'), gone);
+  } finally { fs.rmSync(root, {recursive: true, force: true}); }
+});
+
+// exec's home (execHome): the copy's record, else the runner's own, never the prebuild's for want
+// of one; refused, naming both, when it can't be used.
+test("a local build's CARGO_HOME is the one its copy records", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-exec-home-')), copy = path.join(root, 'check-test-windows-win32');
+  const ci = path.join(root, 'ci'), mine = path.join(root, 'mine');
+  try {
+    fs.mkdirSync(ci); fs.mkdirSync(mine);
+    assert.equal(recordedHome(copy), null);
+    assert.deepEqual(execHome(copy, {CARGO_HOME: mine, CI_CARGO_HOME_BESIDE: '1'}), {home: mine, would: path.join(cacheRoot(), 'cargo-home', 'plans')}, 'no record: the runner home');
+    fs.writeFileSync(`${copy}.cargo-home`, `${ci}\n`);
+    assert.deepEqual(execHome(copy, {CARGO_HOME: mine}), {home: ci, would: mine});
+    assert.equal(execHome(copy, {CI_CARGO_HOME_BESIDE: '1'}).home, ci);
+    assert.throws(() => execHome(copy, {CARGO_HOME: mine}, () => 'not writable (EPERM)'),
+      error => error.code === 'COPY_HOME' && error.message.includes(`CARGO_HOME ${ci}, as its last run recorded, which is not writable (EPERM) here`) && error.message.includes(`would have used ${mine}`));
+    assert.equal(homeUsable(ci), null);
+    assert.equal(homeUsable(path.join(root, 'none')), 'missing');
+    assert.deepEqual(fs.readdirSync(ci), [], 'the probe is removed');
   } finally { fs.rmSync(root, {recursive: true, force: true}); }
 });
 

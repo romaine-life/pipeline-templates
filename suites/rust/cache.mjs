@@ -199,6 +199,43 @@ export function cargoHomeFor(env = process.env) {
   } else fs.rmSync(own, {force: true});
   return home;
 }
+// The runner's own CARGO_HOME, which CI's jobs build with unless they name another.
+export const runnerHome = (env = process.env) => path.resolve(env.CARGO_HOME || path.join(os.homedir(), '.cargo'));
+// The CARGO_HOME a copy's last run built with, which every run records (`<copy>.cargo-home`); null
+// when none has.
+export function recordedHome(dir) {
+  try { return fs.readFileSync(`${dir}.cargo-home`, 'utf8').trim() || null; } catch { return null; }
+}
+// A home cargo can build with: a folder this process can write in (cargo locks and fills it).
+export function homeUsable(home) {
+  try {
+    if (!fs.statSync(home).isDirectory()) return 'not a folder';
+    const probe = path.join(home, `.cache-mjs-probe-${process.pid}`);
+    fs.writeFileSync(probe, ''); fs.rmSync(probe);
+    return null;
+  } catch (error) { return error.code === 'ENOENT' ? 'missing' : `not writable (${error.code})`; }
+}
+// A local build (exec) builds with the CARGO_HOME its copy records, the one CI's jobs on this PC
+// build it with, whatever the caller's environment says (PIPT-126). A crate's source path under
+// CARGO_HOME is in cargo's record of whether it is up to date, so a build under another home
+// rebuilds every third-party unit in the copy, and CI's next job there rebuilds them all again:
+// on 2026-12-06 a local build on upstairspc, told to set CI_CARGO_HOME_BESIDE, built ix/ix's PR
+// test copy under the prebuild home (cargoHomeFor) while CI's jobs there use upstairspc's
+// ~/.cargo, and ix/ix run 273 recompiled every crates.io crate. A copy no run has recorded takes
+// the runner's home, as CI's test and release jobs do. When the copy's home can't be used here
+// (gone, or not writable by this account), the build is refused rather than run under another,
+// the error naming both homes. Returns {home, would}: would is the home the environment named.
+export function execHome(dir, env = process.env, usable = homeUsable) {
+  const would = env.CI_CARGO_HOME_BESIDE === '1' ? path.join(cacheRoot(), 'cargo-home', 'plans') : runnerHome(env);
+  const recorded = recordedHome(dir), home = recorded || runnerHome(env);
+  const problem = usable(home);
+  if (problem) {
+    const error = new Error(`cache.mjs: refused: ${path.basename(dir)} is built with CARGO_HOME ${home}${recorded ? ', as its last run recorded,' : ''} which is ${problem} here; this environment would have used ${would}, under which every crate the copy holds compiles again, for CI's next run there too`);
+    error.code = 'COPY_HOME';
+    throw error;
+  }
+  return {home, would};
+}
 // The crate names a workspace's Cargo.lock lists, from the nearest one at or above dir; empty when
 // there is none.
 export function lockPackages(dir = process.cwd()) {
@@ -278,7 +315,7 @@ export function seedCopy(dest, {root, toolchain, copy, home, packages = lockPack
 // worktree of a repository builds in the same warm copies CI does (ORD-46, AHT-233). A job's copy
 // is keyed by its job and platform; a caller whose job name says nothing of what it builds (the
 // group test, rust/group.mjs, which takes its repository's pull-request test copy) names its own.
-export function cargoCache(job, toolchain = capture('rustc', ['--version']).replace(/[^\w.+-]/g, '-'), ownKey = null) {
+export function cargoCache(job, toolchain = capture('rustc', ['--version']).replace(/[^\w.+-]/g, '-'), ownKey = null, {exec = false} = {}) {
   const repo = currentRepository().replace(/[^\w.-]/g, '-');
   if (process.env.CI_CARGO_LOCKED !== '1') boundCopies(kept('cargo-target'));
   const root = kept(`cargo-target/${repo}`);
@@ -299,7 +336,15 @@ export function cargoCache(job, toolchain = capture('rustc', ['--version']).repl
   }
   const copy = process.env.CI_CARGO_COPY || (process.platform === 'linux' ? key : claimCopy(path.join(root, toolchain), key));
   const shared = targetDirectory(root, toolchain, copy);
-  const home = process.env.CI_CARGO_HOME_BESIDE === '1' ? cargoHomeFor() : path.resolve(process.env.CARGO_HOME || path.join(os.homedir(), '.cargo'));
+  // A local build (exec) takes the copy's own recorded home, whatever its environment says.
+  let home;
+  if (exec) {
+    const chosen = execHome(shared);
+    home = chosen.home;
+    if (!samePath(home, chosen.would)) console.error(`cache.mjs: building with ${copy}'s CARGO_HOME ${home}, as CI's jobs here do, not ${chosen.would}, which this environment named`);
+    if (samePath(home, path.join(cacheRoot(), 'cargo-home', 'plans'))) cargoHomeFor(); // its registry config, as the prebuild writes it
+    delete process.env.CI_CARGO_HOME_BESIDE; // so nothing the command starts switches home again
+  } else home = process.env.CI_CARGO_HOME_BESIDE === '1' ? cargoHomeFor() : runnerHome();
   const seeded = seedCopy(shared, {root: kept('cargo-target'), toolchain, copy, home});
   const existed = seeded !== null || fs.existsSync(`${shared}.used`); // a run used this copy before, or a warm one seeded it
   fs.writeFileSync(`${shared}.used`, ''); // its time is the copy's last use
@@ -319,7 +364,7 @@ export function cargoCache(job, toolchain = capture('rustc', ['--version']).repl
     // Then the units no recent run used go (sweepCopy, PIPT-116).
     try { if (summary) sweepCopy(shared, {kind: job, started, used: summary.units}); } catch (error) { console.log(`Cargo sweep failed: ${error.message}`); }
   });
-  if (process.env.CI_CARGO_HOME_BESIDE === '1') process.env.CARGO_HOME = home;
+  if (exec || process.env.CI_CARGO_HOME_BESIDE === '1') process.env.CARGO_HOME = home;
   // The CARGO_HOME the copy's builds use, which seeding reads to pass over a donor built from
   // another (seedDonors): its crates' recorded sources name that home, so they'd all compile again.
   fs.writeFileSync(`${shared}.cargo-home`, home);
@@ -343,7 +388,8 @@ export const testCopy = (os = process.platform === 'win32' ? 'windows' : 'linux'
 // container. For a build an agent runs by hand or through a helper (the hub's remote-build), which
 // otherwise each kept a folder of their own and started cold. A cold build is refused (cold.mjs,
 // PIPT-127): the moment it compiles a third-party crate the copy holds, it is killed (exit 3) and
-// the reason printed; --allow-cold lets a deliberate first fill through.
+// the reason printed; --allow-cold lets a deliberate first fill through. It builds with the
+// CARGO_HOME the copy records, or exits 4 naming it when that home can't be used here (execHome).
 // --shell-env <VAR> runs the command line held in that environment variable through the shell
 // (cmd on Windows), exactly as written: how the hub's remote-build hands over its command.
 export function execArgs(args, env = process.env) {
@@ -366,7 +412,8 @@ const execUsage = 'usage: cache.mjs exec [--key <copy>] [--allow-cold "<reason>"
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv[2] !== 'exec') throw new Error(execUsage);
   const {key, allowCold, command} = execArgs(process.argv.slice(3));
-  cargoCache(`local-${process.platform}`, undefined, key);
+  try { cargoCache(`local-${process.platform}`, undefined, key, {exec: true}); }
+  catch (error) { if (error.code !== 'COPY_HOME') throw error; console.error(error.message); process.exit(4); }
   const claim = claimOf(process.env.CARGO_BUILD_BUILD_DIR || process.env.CARGO_TARGET_DIR);
   console.error(claimText(claim));
   const allowed = allowCold || process.env.CI_ALLOW_COLD || null;
