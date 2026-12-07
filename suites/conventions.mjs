@@ -19,13 +19,18 @@ export const serviceImages = {
 };
 
 // Tools a repository's Linux tests need beyond the runner's image, each selected by a
-// test-tool-<name> topic (topics.mjs) and set up before its tests (rust/tools.mjs): apt packages
-// of the runner's Ubuntu, or a prebuilt package pinned by its path in Artifact Keeper's Ubuntu
-// cache and its sha256, unpacked into the job's own temporary folder, with `env` naming the
-// variable that points the tests at its `program`. Nothing is built, and nothing is kept.
+// test-tool-<name> topic (topics.mjs) and set up before its tests (rust/tools.mjs): each a
+// prebuilt package pinned by its path in Artifact Keeper's Ubuntu cache and its sha256, unpacked
+// once into the runner's tool cache and kept there, with `env` naming the variable that points the
+// tests at its `program`, or `path` putting the program's folder on the tests' PATH. Nothing is
+// built, nothing is installed into the system, and nothing is downloaded again by a later job
+// (PIPT-137: apt's package-list update and install ran for every member with the topic, in every
+// Linux job).
 export const testToolDefs = {
-  // hexdump, which brush's bash-comparison cases call to show bytes (ordos/shell, ORD-45).
-  hexdump: {apt: ['bsdextrautils']},
+  // hexdump, which brush's bash-comparison cases call to show bytes (ordos/shell, ORD-45). Ubuntu
+  // 24.04's (the runner's) bsdextrautils from the release pocket, which never changes; hexdump
+  // needs only libc and libtinfo, both in the runner's image. The sha256 is the archive index's.
+  hexdump: {version: '2.39.3-9ubuntu6', deb: 'debian/ubuntu/pool/main/u/util-linux/bsdextrautils_2.39.3-9ubuntu6_amd64.deb', sha256: '1f820bbda0bcb79ba354b76b90823768117a0b400235d117c2527fd0ec9e1e89', program: 'usr/bin/hexdump', path: true},
   // The bash brush targets: its comparison suite judges every case against BASH_PATH's bash
   // and refuses one older than 5.3 (ordos/shell, ORD-45). Ubuntu 26.04's package (Pre-Depends
   // libc6 >= 2.38; the runner's Ubuntu 24.04 has 2.39): unpacked on Ubuntu 24.04 it runs as

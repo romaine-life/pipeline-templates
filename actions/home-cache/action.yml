@@ -40,6 +40,26 @@ runs:
         mkdir -p "$cargo_home"
         printf '%s\n' '[source.crates-io]' 'replace-with = "home"' '' '[source.home]' \
           "registry = \"sparse+$cache/cargo/crates/\"" > "$cargo_home/config.toml"
+        # What cargo downloads (the registry's index and crates, git dependencies) is kept in the
+        # runner's tool cache, which outlives the job's container, so a crate is downloaded once
+        # on the runner, not again in every job (PIPT-137: about 1,700 crates a world batch's Linux
+        # job, 403 even for one member). The folders are linked, not CARGO_HOME moved: a compiled
+        # crate's record names its source by its path under CARGO_HOME, which stays the same, so
+        # every kept build folder stays fresh. Cargo's own lock and its record of downloads are
+        # linked with them, so jobs sharing the folders take one lock, as the jobs sharing a
+        # Windows runner's home do. Only what the job hasn't got yet is linked.
+        if [ "$(uname -s)" = Linux ] && [ -n "${RUNNER_TOOL_CACHE:-}" ] && [ -d "$RUNNER_TOOL_CACHE" ]; then
+          kept="$RUNNER_TOOL_CACHE/ci-suites/cargo-downloads"
+          mkdir -p "$kept/registry" "$kept/git"
+          for d in registry git; do
+            [ -e "$cargo_home/$d" ] || ln -s "$kept/$d" "$cargo_home/$d"
+          done
+          for f in .package-cache .package-cache-mutate .global-cache; do
+            [ -e "$kept/$f" ] || touch "$kept/$f"
+            [ -e "$cargo_home/$f" ] || ln -s "$kept/$f" "$cargo_home/$f"
+          done
+          echo "Cargo's downloads kept in $kept"
+        fi
         mkdir -p "$HOME/.nuget/NuGet"
         printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<configuration>' '  <packageSources>' '    <clear />' \
           "    <add key=\"home\" value=\"$cache/nuget/nuget/v3/index.json\" protocolVersion=\"3\" />" \

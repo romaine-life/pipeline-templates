@@ -371,7 +371,9 @@ export async function testWorld(group, world, platform, {root = '.', clones = de
   const lock = fs.readFileSync(worldLockFile(root), 'utf8'), started = Date.now();
   rustEnvironment(process.env.PRIVATE_GIT_TOKEN, lock);
   const shared = childEnvironment();
-  const envOf = member => ({...shared, ...(platform === 'linux' ? testToolEnvironment(member.tools) : {})});
+  // The environment for a set of members tested together: their test tools set up once for all of
+  // them, so one member's PATH never replaces another's.
+  const envOf = some => ({...shared, ...(platform === 'linux' ? testToolEnvironment(some.flatMap(member => member.tools || []), platform, undefined, shared) : {})});
   const outcome = {}, buildable = [];
   for (const member of tested) {
     const dir = checkout(group, member.repo, root, clones);
@@ -495,7 +497,7 @@ async function testTogether(group, members, {root, clones, run, workspaceOf, bas
     fs.writeFileSync(patch, text);
     restore = makeWorkspace(dir, workspaces.map(workspace => ({repo: workspace.repo, root: workspace.root, unpinned: unpinned.has(workspace.repo), packages: workspace.packages.map(pkg => ({manifest: pkg.manifest, lib: pkg.lib !== false}))})), {lock, config: rootConfig(root), pin});
     console.log(`== world members: ${members.length} tested as one workspace of ${workspaces.reduce((n, workspace) => n + workspace.packages.length, 0)} packages in ${dir}${pin ? `, its features pinned to all ${repos.size - unpinned.size} members (${pinName})` : ''}`);
-    const all = Object.assign({}, ...members.map(envOf), hostDebuginfo);
+    const all = {...envOf(members), ...hostDebuginfo};
     if (await run(['fetch', '--config', patch], {cwd: dir, env: all}) !== 0) throw new Error("cargo fetch failed in the members' workspace");
     return await testAll(members, packagesOf, {dir, patch, run, env: all, pin, specs});
   } catch (error) {
@@ -581,7 +583,7 @@ async function testEach(group, members, {root, clones, run, lock, envOf}) {
     const patch = patchOf(member, root);
     fs.writeFileSync(patch, text);
     fs.writeFileSync(ownFile, lock);
-    const env = envOf(member);
+    const env = envOf([member]);
     if (await run(['fetch', '--config', patch], {cwd: dir, env}) !== 0) failed.push('cargo fetch');
     else if (await run(['test', '--locked', '--workspace', '--config', patch], {cwd: dir, env}) !== 0) failed.push('cargo test');
     outcome[member.repo] = {result: failed.length ? 'fail' : 'pass', failed, seconds: Math.round((Date.now() - began) / 1000)};
