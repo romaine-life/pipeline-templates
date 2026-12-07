@@ -323,8 +323,8 @@ process.stdout.write(process.env.CARGO_BUILD_BUILD_DIR || process.env.CARGO_TARG
 const rustc = spawnSync('rustc', ['--version']).status === 0;
 test("a local build runs in the repository's PR test copy, claimed, and exits with its command's status", {skip: !rustc && 'no rustc here'}, () => {
   assert.equal(testCopy('windows'), `check-test-windows-${process.platform}`);
-  assert.deepEqual(execArgs(['--', 'cargo', 'test']), {key: testCopy(), command: ['cargo', 'test']});
-  assert.deepEqual(execArgs(['--key', 'build-win32', '--', 'cargo', 'build']), {key: 'build-win32', command: ['cargo', 'build']});
+  assert.deepEqual(execArgs(['--', 'cargo', 'test']), {key: testCopy(), allowCold: null, command: ['cargo', 'test']});
+  assert.deepEqual(execArgs(['--key', 'build-win32', '--', 'cargo', 'build']), {key: 'build-win32', allowCold: null, command: ['cargo', 'build']});
   for (const bad of [[], ['cargo'], ['--key', '../x', '--', 'cargo'], ['--']]) assert.throws(() => execArgs(bad), /usage/);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-exec-'));
   try {

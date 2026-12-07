@@ -1,0 +1,181 @@
+// A cold build is refused, not watched for (PIPT-127; Nelson, 2026-12-06: a build that isn't warm is
+// cancelled at once, by the tools, not by agents watching). A local build runs here against the
+// kept build folder (copy) it builds in: the moment cargo compiles a third-party crate (a
+// registry's or git's, not a path in the workspace) the copy should already hold, the build's
+// process tree is killed and this says which crate and why:
+// - the copy is empty, so the whole build is cold;
+// - the copy's units of that crate came from another CARGO_HOME, whose path cargo's record of each
+//   crate's source names, so every crate compiles again;
+// - the copy has that crate at that version (or commit) only compiled in full and this build
+//   checks it (cargo check or clippy in a copy tests built), or the other way round;
+// - otherwise its features, flags or environment differ from what the copy's builds used.
+// A crate at a version or commit the copy has never built (a lock change) compiles normally. A
+// deliberate first fill or rebuild passes with --allow-cold "<reason>" (or CI_ALLOW_COLD).
+//
+// It imports only node's own modules, so a helper can carry it to another PC and run it there:
+// cache.mjs exec runs every local build through it, and the hub's remote-build ships it with each
+// build. CLI: node cold.mjs --dir <copy> [--allow-cold "<reason>"] (-- <command> [args...] |
+// --shell-env <VAR>); --shell-env runs the command line held in that environment variable through
+// the shell (cmd on Windows, sh elsewhere), exactly as written. Exits with the command's status, or
+// 3 when it was refused.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {spawn, spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+
+const subfolders = dir => fs.readdirSync(dir, {withFileTypes: true}).filter(e => e.isDirectory()).map(e => e.name);
+export const subfoldersOf = dir => { try { return subfolders(dir); } catch (error) { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return []; throw error; } };
+// Every unit folder in a copy, as units.mjs unitOf names them: under `<profile>/build/`, the
+// profile one folder deep (debug) or two with a target (x86_64-pc-windows-msvc/release).
+export function unitFolders(dir) {
+  const found = [];
+  const look = rel => {
+    const build = path.join(dir, ...rel.split('/'), 'build');
+    for (const pkg of subfoldersOf(build)) for (const unit of subfoldersOf(path.join(build, pkg))) if (/^[0-9a-f]{16}$/.test(unit)) found.push(`${rel}/build/${pkg}/${unit}`);
+  };
+  for (const top of subfoldersOf(dir)) {
+    look(top);
+    for (const sub of subfoldersOf(path.join(dir, top))) if (sub !== 'build') look(`${top}/${sub}`);
+  }
+  return found;
+}
+
+const samePath = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+const plain = line => line.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+// What makes two builds of a crate the same crate: its name and version from a registry, or its
+// name and commit (seven hex, as cargo's git checkouts are named) from git.
+const crateKey = (name, {version, commit}) => commit ? `${name} #${commit.slice(0, 7)}` : `${name} ${version}`;
+
+// A crate cargo says it builds, from its `Compiling` or `Checking` line: `Compiling serde
+// v1.0.200` (a registry's), `Compiling gotime v0.1.8 (https://…/gotime#61f7874c)` (git's), or a
+// path in parentheses (the workspace's own, or a crate patched in from a folder), which is own.
+// null for any other line.
+export function builtCrate(line) {
+  const match = plain(line).match(/^\s*(Compiling|Checking)\s+(\S+)\s+v(\S+)(?:\s+\((.*)\))?\s*$/);
+  if (!match) return null;
+  const [, verb, name, version, where = ''] = match;
+  if (/^(?:[A-Za-z]:[\\/]|\/|\\\\)/.test(where)) return {own: true, verb, name, version};
+  const commit = where.match(/#([0-9a-f]{7,})$/)?.[1] || null;
+  return {own: false, verb, name, version, source: where || 'the registry', key: crateKey(name, {version, commit})};
+}
+
+// The third-party crates a copy holds, read from the copy itself: each unit's dep-info file
+// (out/<crate>-<hash>.d) lists the crate's source files, whose path says where it came from:
+// <CARGO_HOME>/registry/src/<index>/<name>-<version>/… for a registry's crate, or
+// <CARGO_HOME>/git/checkouts/<repo>-<hash>/<commit>/… for git's (any other path is the run's own).
+// The unit's outputs say how it was built: compiled in full (a library, program or build script)
+// or only checked (metadata alone). A map of crate key to {kinds, homes}.
+export function heldCrates(dir) {
+  const held = new Map(), buffer = Buffer.alloc(4096);
+  const registry = /(?:^|[^\S\\])([^\s]+?)[\\/]registry[\\/]src[\\/][^\\/\s]+[\\/]([^\\/\s]+?)-(\d+\.\d+\.\d+[^\\/\s]*)[\\/]/;
+  const git = /(?:^|[^\S\\])([^\s]+?)[\\/]git[\\/]checkouts[\\/][^\\/\s]+[\\/]([0-9a-f]{7,})[\\/]/;
+  for (const unit of unitFolders(dir)) {
+    const out = path.join(dir, ...unit.split('/'), 'out');
+    let files;
+    try { files = fs.readdirSync(out); } catch { continue; }
+    const depInfo = files.find(file => file.endsWith('.d'));
+    if (!depInfo) continue; // a build script's run: its outputs, not a crate built
+    let text;
+    try {
+      const fd = fs.openSync(path.join(out, depInfo), 'r');
+      try { text = buffer.toString('utf8', 0, fs.readSync(fd, buffer, 0, buffer.length, 0)); } finally { fs.closeSync(fd); }
+    } catch { continue; }
+    const name = unit.split('/').at(-2);
+    const fromRegistry = text.match(registry), fromGit = fromRegistry ? null : text.match(git);
+    const found = fromRegistry ? {home: fromRegistry[1], key: crateKey(fromRegistry[2], {version: fromRegistry[3]})}
+      : fromGit ? {home: fromGit[1], key: crateKey(name, {commit: fromGit[2]})} : null;
+    if (!found) continue;
+    const full = files.some(file => /\.(rlib|dll|so|dylib|exe)$/.test(file) || file.startsWith('build_script_') || file.startsWith('build-script-'));
+    const entry = held.get(found.key) || {kinds: new Set(), homes: new Set()};
+    entry.kinds.add(full ? 'Compiling' : 'Checking');
+    entry.homes.add(found.home);
+    held.set(found.key, entry);
+  }
+  return held;
+}
+
+// Whether a line of the build's output shows it running cold: the crate and why, or null. claim:
+// the copy (dir), how many unit folders it holds (units), what it holds (heldCrates) and the
+// CARGO_HOME this build uses (home).
+export function coldCrate(line, claim) {
+  const crate = builtCrate(line);
+  if (!crate || crate.own) return null;
+  const what = `${crate.name} v${crate.version} (${crate.source})`;
+  if (!claim.units) return {crate: what, why: `the copy ${claim.dir} is empty, so the whole build is cold`};
+  const held = claim.held.get(crate.key);
+  if (!held) return null; // a version or commit the copy never built
+  if (![...held.homes].some(home => samePath(home, claim.home))) return {crate: what, why: `the copy built it from CARGO_HOME ${[...held.homes].join(', ')} and this build uses ${claim.home}, so every crate compiles again`};
+  if (!held.kinds.has(crate.verb)) return {crate: what, why: crate.verb === 'Checking'
+    ? `the copy holds it compiled in full, never only checked, so this check or clippy compiles every crate again as metadata`
+    : `the copy holds it only checked (cargo check or clippy), so this build compiles every crate again in full`};
+  return {crate: what, why: `the copy ${claim.dir} already built it, so this build's features, flags or environment differ from the copy's builds`};
+}
+
+// Ends a process and everything it started.
+function killTree(child) {
+  if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], {stdio: 'ignore'});
+  else try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+}
+
+// Runs the command, passing its output through, and kills it at the first cold crate unless
+// allowCold says why it may run cold. command: an argument list, or {shell: <command line>}.
+// Resolves with its exit status, 3 when killed.
+export function runWatched(command, {claim, allowCold = null, env = process.env, log = text => process.stderr.write(text)}) {
+  return new Promise((resolve, reject) => {
+    const detached = process.platform !== 'win32', stdio = ['inherit', 'inherit', 'pipe'];
+    const child = !Array.isArray(command)
+      ? process.platform === 'win32'
+        ? spawn(process.env.ComSpec || 'cmd.exe', [`/d /s /c "${command.shell}"`], {stdio, env, windowsVerbatimArguments: true})
+        : spawn('sh', ['-c', command.shell], {stdio, env, detached})
+      : spawn(command[0], command.slice(1), {stdio, env, detached});
+    let pending = '', killed = false;
+    const line = text => {
+      if (killed || allowCold) return;
+      const cold = coldCrate(text, claim);
+      if (!cold) return;
+      killed = true;
+      log(`\ncold.mjs: refused a cold build: ${cold.crate} compiled though ${cold.why}. Killed it. A deliberate first fill or rebuild passes with --allow-cold "<reason>".\n`);
+      killTree(child);
+    };
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', chunk => {
+      log(chunk);
+      const parts = (pending + chunk).split(/\r\n|\r|\n/);
+      pending = parts.pop();
+      parts.forEach(line);
+    });
+    child.on('error', reject);
+    child.on('close', status => { if (pending) line(pending); resolve(killed ? 3 : status ?? 1); });
+  });
+}
+
+// What a build in dir is checked against, and the line saying so.
+export function claimOf(dir, env = process.env) {
+  const units = unitFolders(dir).length;
+  return {dir, units, held: units ? heldCrates(dir) : new Map(), home: path.resolve(env.CARGO_HOME || path.join(os.homedir(), '.cargo'))};
+}
+export const claimText = claim => `cold.mjs: ${claim.dir} holds ${claim.units} unit folders, ${claim.held.size} third-party crates; a third-party crate it holds compiling again stops the build`;
+
+const usage = 'usage: cold.mjs --dir <copy> [--allow-cold "<reason>"] (-- <command> [args...] | --shell-env <VAR>)';
+export function coldArgs(args, env = process.env) {
+  let dir = null, allowCold = env.CI_ALLOW_COLD || null, shellEnv = null, i = 0;
+  for (; i < args.length && args[i] !== '--'; i += 2) {
+    if (args[i] === '--dir') dir = args[i + 1];
+    else if (args[i] === '--allow-cold') allowCold = args[i + 1];
+    else if (args[i] === '--shell-env') shellEnv = args[i + 1];
+    else throw new Error(usage);
+  }
+  if (!dir || (allowCold !== null && !String(allowCold || '').trim())) throw new Error(usage);
+  if (shellEnv) { if (i < args.length || !env[shellEnv]) throw new Error(usage); return {dir, allowCold, command: {shell: env[shellEnv]}}; }
+  if (args[i] !== '--' || args.length <= i + 1) throw new Error(usage);
+  return {dir, allowCold, command: args.slice(i + 1)};
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const {dir, allowCold, command} = coldArgs(process.argv.slice(2));
+  const claim = claimOf(dir);
+  console.error(claimText(claim));
+  if (allowCold) console.error(`cold.mjs: a cold build is allowed here: ${allowCold}`);
+  process.exitCode = await runWatched(command, {claim, allowCold});
+}

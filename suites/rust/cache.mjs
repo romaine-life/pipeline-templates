@@ -6,6 +6,8 @@ import {fileURLToPath} from 'node:url';
 import {cacheRoot, capture, childEnvironment, hash, kept} from '../lib.mjs';
 import {currentRepository} from '../config.mjs';
 import {summarize} from './units.mjs';
+import {claimOf, claimText, runWatched, subfoldersOf, unitFolders} from './cold.mjs';
+export {unitFolders};
 
 // Each run in a kept copy reports what its builds compiled (PIPT-117): cold builds went unseen,
 // found only when Nelson read run times by hand, at least five times from 2026-12-05 on (batch 20's
@@ -153,21 +155,7 @@ export function boundCopies(root, {now = Date.now(), space = () => driveSpace(ro
 // copy's runs are in `<copy>.uses.json`, newest first.
 const sweepRuns = 5, sweepFor = 7 * 24 * 3600 * 1000;
 const usesFile = dir => `${dir}.uses.json`;
-const subfoldersOf = dir => { try { return subfolders(dir); } catch (error) { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return []; throw error; } };
-// Every unit folder in a copy, as units.mjs unitOf names them: under `<profile>/build/`, the
-// profile one folder deep (debug) or two with a target (x86_64-pc-windows-msvc/release).
-export function unitFolders(dir) {
-  const found = [];
-  const look = rel => {
-    const build = path.join(dir, ...rel.split('/'), 'build');
-    for (const pkg of subfoldersOf(build)) for (const unit of subfoldersOf(path.join(build, pkg))) if (/^[0-9a-f]{16}$/.test(unit)) found.push(`${rel}/build/${pkg}/${unit}`);
-  };
-  for (const top of subfoldersOf(dir)) {
-    look(top);
-    for (const sub of subfoldersOf(path.join(dir, top))) if (sub !== 'build') look(`${top}/${sub}`);
-  }
-  return found;
-}
+// Every unit folder in a copy: cold.mjs unitFolders.
 export function sweepCopy(dir, {kind, started, used, now = Date.now(), log = console.log}) {
   if (!used.length) return; // the report has said no crate was built through the recorder
   let runs = [];
@@ -346,26 +334,34 @@ export function cargoCache(job, toolchain = capture('rustc', ['--version']).repl
 export const testCopy = (os = process.platform === 'win32' ? 'windows' : 'linux') => `check-test-${os}-${process.platform}`;
 
 // Any local build in the PC's one warm copy (PIPT-126): `node suites/rust/cache.mjs exec [--key
-// <copy>] -- <command> [args...]` claims the repository's copy (the PR test's unless --key names
-// another) as CI claims it, runs the command there with CARGO_TARGET_DIR (and the build folder) on
-// it, and exits with its status, the claim released. Where the PC is a Windows runner it is CI's
-// own copy (lib.mjs cacheRoot); on Linux the claim is flock's, as in a container. For a build an
-// agent runs by hand or through a helper (the hub's remote-build), which otherwise each kept a
-// folder of their own and started cold.
+// <copy>] [--allow-cold "<reason>"] -- <command> [args...]` claims the repository's copy (the PR
+// test's unless --key names another) as CI claims it, runs the command there with CARGO_TARGET_DIR
+// (and the build folder) on it, and exits with its status, the claim released. Where the PC is a
+// Windows runner it is CI's own copy (lib.mjs cacheRoot); on Linux the claim is flock's, as in a
+// container. For a build an agent runs by hand or through a helper (the hub's remote-build), which
+// otherwise each kept a folder of their own and started cold. A cold build is refused (cold.mjs,
+// PIPT-127): the moment it compiles a third-party crate the copy holds, it is killed (exit 3) and
+// the reason printed; --allow-cold lets a deliberate first fill through.
 export function execArgs(args) {
-  let key = null, i = 0;
-  if (args[i] === '--key') { key = args[i + 1]; i += 2; }
-  if (args[i] !== '--' || args.length <= i + 1 || (key !== null && !/^[\w.+-]+$/.test(key || ''))) throw new Error('usage: cache.mjs exec [--key <copy>] -- <command> [args...]');
-  return {key: key || testCopy(), command: args.slice(i + 1)};
+  let key = null, allowCold = null, i = 0;
+  for (;;) {
+    if (args[i] === '--key') { key = args[i + 1]; i += 2; }
+    else if (args[i] === '--allow-cold') { allowCold = args[i + 1]; i += 2; }
+    else break;
+  }
+  if (args[i] !== '--' || args.length <= i + 1 || (key !== null && !/^[\w.+-]+$/.test(key || '')) || (allowCold !== null && !String(allowCold || '').trim())) throw new Error(execUsage);
+  return {key: key || testCopy(), allowCold, command: args.slice(i + 1)};
 }
+const execUsage = 'usage: cache.mjs exec [--key <copy>] [--allow-cold "<reason>"] -- <command> [args...]';
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv[2] !== 'exec') throw new Error('usage: cache.mjs exec [--key <copy>] -- <command> [args...]');
-  const {key, command} = execArgs(process.argv.slice(3));
+  if (process.argv[2] !== 'exec') throw new Error(execUsage);
+  const {key, allowCold, command} = execArgs(process.argv.slice(3));
   cargoCache(`local-${process.platform}`, undefined, key);
-  console.error(`cache.mjs: building in ${process.env.CARGO_BUILD_BUILD_DIR || process.env.CARGO_TARGET_DIR}`);
+  const claim = claimOf(process.env.CARGO_BUILD_BUILD_DIR || process.env.CARGO_TARGET_DIR);
+  console.error(claimText(claim));
+  const allowed = allowCold || process.env.CI_ALLOW_COLD || null;
+  if (allowed) console.error(`cache.mjs: a cold build is allowed here: ${allowed}`);
   // The job's caps, as every suite command has them: outside CI each build tool keeps to 4 jobs
   // unless the environment says otherwise (lib.mjs childEnvironment; nelsonpc is a gaming PC).
-  const result = spawnSync(command[0], command.slice(1), {stdio: 'inherit', env: childEnvironment()});
-  if (result.error) throw result.error;
-  process.exitCode = result.status ?? 1;
+  process.exitCode = await runWatched(command, {claim, allowCold: allowed, env: childEnvironment()});
 }
