@@ -58,8 +58,6 @@ jobs:
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
-    # A launcher's world: its tree laid over the root's Cargo.lock, before anything reads it (PIPT-125).
-    - uses: ./_ci/actions/world-launcher
     # Only a pull request of a repository that takes part in sets (anvil-sets) reads its
     # companions (inputs.mjs inSets): check-build builds with them (MQ-31), and their heads are in
     # the build it attests. Every pull request reads whether its repository is in a world
@@ -164,8 +162,6 @@ jobs:
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
-    # A launcher's world: its tree laid over the root's Cargo.lock, before anything reads it (PIPT-125).
-    - uses: ./_ci/actions/world-launcher
     - uses: ./_ci/actions/release-version
       with:
         prefix: ${{ needs.scope.outputs.prefix }}
@@ -257,8 +253,6 @@ jobs:
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
-    # A launcher's world: its tree laid over the root's Cargo.lock, before anything reads it (PIPT-125).
-    - uses: ./_ci/actions/world-launcher
     - uses: ./_ci/actions/release-version
       with:
         prefix: ${{ needs.scope.outputs.prefix }}
@@ -357,8 +351,6 @@ jobs:
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
-    # A launcher's world: its tree laid over the root's Cargo.lock, before anything reads it (PIPT-125).
-    - uses: ./_ci/actions/world-launcher
     - uses: ./_ci/actions/home-cache
     - uses: ./_ci/actions/setup-go
       if: matrix.toolchain == 'go' || matrix.go
@@ -432,8 +424,6 @@ jobs:
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
-    # A launcher's world: its tree laid over the root's Cargo.lock, before anything reads it (PIPT-125).
-    - uses: ./_ci/actions/world-launcher
     - uses: ./_ci/actions/azure-cli
       if: needs.scope.outputs.joined-image == 'web' && !inputs.release-tag
     - uses: azure/login@v3
@@ -576,8 +566,6 @@ jobs:
         path: _ci
         persist-credentials: false
     - uses: ./_ci/actions/suite
-    # A launcher's world: its tree laid over the root's Cargo.lock, before anything reads it (PIPT-125).
-    - uses: ./_ci/actions/world-launcher
     # waits: each PC's at-update run, and a woken PC coming up (AHT-183).
     - run: node _ci/suites/release/deliver.mjs
       env:
@@ -618,8 +606,6 @@ jobs:
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
-    # A launcher's world: its tree laid over the root's Cargo.lock, before anything reads it (PIPT-125).
-    - uses: ./_ci/actions/world-launcher
     - id: forgejo-write
       uses: ./_ci/actions/forgejo-token
       with:
@@ -663,8 +649,6 @@ jobs:
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
-    # A launcher's world: its tree laid over the root's Cargo.lock, before anything reads it (PIPT-125).
-    - uses: ./_ci/actions/world-launcher
     - uses: ./_ci/actions/home-cache
     - uses: ./_ci/actions/setup-go
       if: matrix.toolchain == 'go' || matrix.go
@@ -735,8 +719,6 @@ jobs:
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
-    # A launcher's world: its tree laid over the root's Cargo.lock, before anything reads it (PIPT-125).
-    - uses: ./_ci/actions/world-launcher
     - run: node _ci/suites/services.mjs start
       if: (github.event.plan.outputs.has-services == 'true' || needs.scope.outputs.has-services == 'true') && (github.event.plan.outputs.joined-image || needs.scope.outputs.joined-image) != ''
     - uses: forgejo/download-artifact@v4
@@ -778,7 +760,6 @@ jobs:
   # at-update refuses fails here with its error, before a release ships it. The rules are the
   # at-app crate, built at its tag as manifest-check (release/manifest.mjs, ORD-44).
   check-manifest:
-    enable-openid-connect: true
     needs: scope
     if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.manifest == 'true' || needs.scope.outputs.manifest == 'true')
     runs-on: ubuntu-latest
@@ -796,8 +777,6 @@ jobs:
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
-    # A launcher's world: its tree laid over the root's Cargo.lock, before anything reads it (PIPT-125).
-    - uses: ./_ci/actions/world-launcher
     - uses: ./_ci/actions/home-cache
     - uses: ./_ci/actions/rust-toolchain
     - run: node _ci/suites/release/manifest.mjs
@@ -824,8 +803,6 @@ jobs:
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
-    # A launcher's world: its tree laid over the root's Cargo.lock, before anything reads it (PIPT-125).
-    - uses: ./_ci/actions/world-launcher
     - uses: ./_ci/actions/azure-cli
       if: needs.finalize.outputs.image == 'web'
     - uses: azure/login@v3

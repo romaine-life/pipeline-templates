@@ -245,9 +245,8 @@ test('the group workflow plans once, then runs each language on each platform wh
   for (const platform of ['linux', 'windows']) {
     // The Go jobs are go/group.yml's, renamed.
     const go = workflow.jobs[`go-${platform}`], before = old.jobs[`test-${platform}`];
-    // Less the steps only a world batch has: stopping it once it has failed (PIPT-124), and laying
-    // its launcher in (PIPT-125), which a Go group test alone doesn't.
-    const stopping = step => step.id === 'forgejo-stop' || step.run === 'node _ci/suites/stop-run.mjs' || step.uses === './_ci/actions/world-launcher';
+    // Less the steps that stop a failed world batch (PIPT-124), which a Go group test alone doesn't have.
+    const stopping = step => step.id === 'forgejo-stop' || step.run === 'node _ci/suites/stop-run.mjs';
     assert.deepEqual(go.steps.filter(step => !stopping(step)).map(step => step.run || step.uses), before.steps.map(step => step.run || step.uses));
     assert.equal(go.if, `needs.plan.outputs.go-${platform} == 'true'`);
     const rust = workflow.jobs[`rust-${platform}`], own = rustCi.jobs[`check-test-${platform}`];

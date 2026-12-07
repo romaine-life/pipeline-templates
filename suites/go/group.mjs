@@ -91,14 +91,7 @@ export const cargoNode = /^([A-Za-z0-9][-A-Za-z0-9._~/]*[A-Za-z0-9_~])#([A-Za-z0
 export function parseGroup(text) {
   let group;
   try { group = JSON.parse(text); } catch (error) { throw new Error(`group isn't JSON: ${error.message}`); }
-  fields(group, ['version', 'repo', 'sha', 'libraries', 'members', ...['images', 'release', 'launcher'].filter(key => group && typeof group === 'object' && key in group)], 'group');
-  // A world batch's launcher (PIPT-125): the repository holding the world's executable and all its
-  // build reads, at the commit the batch builds; the root holds only Cargo.lock (world-launcher.mjs).
-  if ('launcher' in group) {
-    fields(group.launcher, ['repo', 'sha'], 'group launcher');
-    if (typeof group.launcher.repo !== 'string' || !repoName.test(group.launcher.repo)) throw new Error(`group launcher repo ${JSON.stringify(group.launcher.repo)} isn't owner/name`);
-    if (typeof group.launcher.sha !== 'string' || !commit.test(group.launcher.sha)) throw new Error(`group launcher sha ${JSON.stringify(group.launcher.sha)} isn't a full commit id`);
-  }
+  fields(group, ['version', 'repo', 'sha', 'libraries', 'members', ...['images', 'release'].filter(key => group && typeof group === 'object' && key in group)], 'group');
   if (!versions.includes(group.version)) throw new Error(`group version ${JSON.stringify(group.version)}: this job reads versions ${versions.slice(0, -1).join(', ')} and ${versions.at(-1)}`);
   if (typeof group.repo !== 'string' || !repoName.test(group.repo)) throw new Error(`group repo ${JSON.stringify(group.repo)} isn't owner/name`);
   if (typeof group.sha !== 'string' || !commit.test(group.sha)) throw new Error(`group sha ${JSON.stringify(group.sha)} isn't a full commit id`);

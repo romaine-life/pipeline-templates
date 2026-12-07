@@ -25,19 +25,13 @@ export const worldRunner = 'world-build';
 // The runner a repository's Windows builds ask for: the world's for a world root, else any.
 export const windowsRunner = manifest => declaresWorld(manifest) ? worldRunner : 'windows-latest';
 
-// What a root Cargo.toml says of its world: true at a root that holds the world's lock, the
-// owner/name of that root at a launcher (PIPT-125, `world = "ix/ix"`), else null.
-function worldDeclared(text) {
-  if (!text) return null;
+// Whether a root Cargo.toml declares a world: `world = true`, the one way (ORD-91).
+export function declaresWorld(text) {
+  if (!text) return false;
   let manifest;
-  try { manifest = TOML.parse(text); } catch { return null; }
-  const world = manifest?.package?.metadata?.anvil?.world;
-  if (world === true) return true;
-  return typeof world === 'string' && /^[\w.-]+\/[\w.-]+$/.test(world) ? world : null;
+  try { manifest = TOML.parse(text); } catch { return false; }
+  return manifest?.package?.metadata?.anvil?.world === true;
 }
-
-// Whether a root Cargo.toml declares a world.
-export const declaresWorld = text => worldDeclared(text) !== null;
 
 // The repositories (owner/name, lowercased) a root's Cargo.lock takes a package from by git on
 // this Forgejo.
@@ -69,23 +63,15 @@ export async function worldOf(repo, {token, get = request, base = server(), log 
     roots.push(...data.filter(r => !r.archived && !r.mirror && owners.includes(r.owner?.login) && (r.topics || []).includes(cargoTopic)));
     if (data.length < 50) break;
   }
-  // A file on a repository's default branch: the one the search gave, or, for a root a launcher
-  // names (which keeps no Cargo.toml, so the search doesn't find it), the branch Forgejo serves
-  // when none is named.
-  const raw = (full, branch, file) => get(`${base}/api/v1/repos/${full}/raw/${file}${branch ? `?ref=${encodeURIComponent(branch)}` : ''}`, {token, allow404: true, text: true});
-  const manifests = await Promise.all(roots.map(r => raw(r.full_name, r.default_branch, 'Cargo.toml')));
+  const raw = (r, file) => get(`${base}/api/v1/repos/${r.full_name}/raw/${file}?ref=${encodeURIComponent(r.default_branch)}`, {token, allow404: true, text: true});
+  const manifests = await Promise.all(roots.map(r => raw(r, 'Cargo.toml')));
   const want = repo.toLowerCase();
   for (const [i, root] of roots.entries()) {
-    const declared = worldDeclared(manifests[i]);
-    if (declared === null) continue;
-    // A launcher's world is the root it names, which holds the lock; its own pull requests are
-    // checked in that world's batch, as the root's are.
-    const named = declared === true ? null : declared;
-    const world = named || root.full_name;
-    if (root.full_name.toLowerCase() === want || world.toLowerCase() === want) { log(`${repo} is ${world.toLowerCase() === want ? "its world's root" : `${world}'s launcher`}`); return world; }
-    const lock = named ? await raw(named, roots.find(r => r.full_name.toLowerCase() === named.toLowerCase())?.default_branch, 'Cargo.lock') : await raw(root.full_name, root.default_branch, 'Cargo.lock');
-    if (!lock) throw new Error(named ? `${root.full_name} names ${named} as its world, which keeps no Cargo.lock, the world's list` : `${root.full_name} declares a world but keeps no Cargo.lock, the world's list`);
-    if (lockRepositories(lock, base).includes(want)) { log(`${repo} is in ${world}'s world (its Cargo.lock takes it)`); return world; }
+    if (!declaresWorld(manifests[i])) continue;
+    if (root.full_name.toLowerCase() === want) { log(`${repo} is its world's root`); return root.full_name; }
+    const lock = await raw(root, 'Cargo.lock');
+    if (!lock) throw new Error(`${root.full_name} declares a world but keeps no Cargo.lock, the world's list`);
+    if (lockRepositories(lock, base).includes(want)) { log(`${repo} is in ${root.full_name}'s world (its Cargo.lock takes it)`); return root.full_name; }
   }
   log(`${repo} is in no world`);
   return '';
