@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "at-app"
 version = "0.1.3"
-source = "git+https://forgejo.romaine.life/ix/at-app?tag=v0.1.3#58faf9d72175659e6bc1eaca39947fae36d71b2c"
+source = "git+https://forgejo.romaine.life/ix/at-app?tag=v0.1.6#81d025c3b339783cdcd8a3b87f2808caad5e721c"
 dependencies = [
  "gojson",
  "gopath",
@@ -36,7 +36,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 [[package]]
 name = "gojson"
 version = "0.1.4"
-source = "git+https://forgejo.romaine.life/ix/gojson#bc7eea1aaa95edb0893f03ce49cffe12bd4a3b70"
+source = "git+https://forgejo.romaine.life/ix/gojson#a33f0ee88885033f262f58afb802794947237ffa"
 dependencies = [
  "base64",
  "gostrings",
@@ -47,7 +47,7 @@ dependencies = [
 [[package]]
 name = "gopath"
 version = "0.1.6"
-source = "git+https://forgejo.romaine.life/ix/gopath#7c25c34a51d189fc8a9e2be9980c415d293ee580"
+source = "git+https://forgejo.romaine.life/ix/gopath#adf59815feded052b31ac92103dd90f212ab4d29"
 dependencies = [
  "gostrings",
  "windows-sys",
@@ -56,7 +56,7 @@ dependencies = [
 [[package]]
 name = "gostrings"
 version = "0.1.0"
-source = "git+https://forgejo.romaine.life/ix/gostrings#324b93a86544bc82c9b32c5fd41f71042534157a"
+source = "git+https://forgejo.romaine.life/ix/gostrings#42c2b1adab4d016384f58701d4b113cba3d9148a"
 
 [[package]]
 name = "hashbrown"
