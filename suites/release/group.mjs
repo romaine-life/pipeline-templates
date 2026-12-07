@@ -15,7 +15,7 @@
 // group.mjs build <platform>   build each of those members' parts with the release suite's own
 //                              build.mjs, keeping each app's files as an artifact as it finishes
 //
-// The plan, served at https://merge-queue.home.romaine.life/prebuild/<id>.json to a Forgejo
+// The plan, served at https://anvil.home.romaine.life/prebuild/<id>.json to a Forgejo
 // token that reads the library's repository (as the module proxy is), version 1:
 //
 //   {"version":1,"id","repo","head","members":[{"repo","prebuild","topics","tag","parent","commit",

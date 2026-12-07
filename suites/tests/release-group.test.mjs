@@ -292,7 +292,7 @@ test("each part builds with the release build job's environment, as its app, thr
     for (const [name, value] of Object.entries({VERSION: 'v0.3.7', RELEASE_TOOLCHAIN: 'go', RELEASE_PART: 'go', RELEASE_TARGET: '', RELEASE_FEATURES: '', RELEASE_NO_DEFAULT: 'false',
       DEPENDENCY_TOKEN: 'read', PRIVATE_GO_TOKEN: 'read', PRIVATE_GIT_TOKEN: 'read', GITHUB_REPOSITORY: 'o/a', CI_REPOSITORY: 'o/a', GITHUB_SHA: sha(6), SOURCE_SHA: sha(6),
       GITHUB_SERVER_URL: 'https://forgejo.test', CI_TOPICS: JSON.stringify(plan.members[0].topics), GONOPROXY: 'anvil.invalid', GOMODCACHE: path.join(root, 'prebuild-gomodcache')})) assert.equal(first.env[name], value, name);
-    assert.equal(first.env.GOPROXY, `https://x:read@merge-queue.home.romaine.life/goproxy/p1|${pathToFileURL(path.join(root, 'shared', 'cache', 'download')).href}|https://artifacts.home.romaine.life/go/go|direct`);
+    assert.equal(first.env.GOPROXY, `https://x:read@anvil.home.romaine.life/goproxy/p1|${pathToFileURL(path.join(root, 'shared', 'cache', 'download')).href}|https://artifacts.home.romaine.life/go/go|direct`);
     assert.equal(seen[2].env.RELEASE_TARGET, 'windows-amd64-c-shared');
     // With no crate held at a predicted tag, Cargo's home and git's settings are the runner's.
     assert.equal(first.env.CARGO_HOME, undefined);
@@ -302,7 +302,7 @@ test("each part builds with the release build job's environment, as its app, thr
     for (const {env: buildEnv} of seen) for (const name of ['ACTIONS_RUNTIME_TOKEN', 'ACTIONS_RESULTS_URL', 'ACTIONS_RUNTIME_URL', 'ACTIONS_CACHE_URL']) assert.equal(buildEnv[name], undefined, name);
     assert.equal(env.ACTIONS_RUNTIME_TOKEN, 'runtime', 'the loop keeps its own');
     assert.match(logs.join('\n'), /::error::o\/b go: build\.mjs exited 1/);
-    assert.equal(goProxy({plan: 'p 1', token: 'a/b'}), 'https://x:a%2Fb@merge-queue.home.romaine.life/goproxy/p%201|https://artifacts.home.romaine.life/go/go|direct');
+    assert.equal(goProxy({plan: 'p 1', token: 'a/b'}), 'https://x:a%2Fb@anvil.home.romaine.life/goproxy/p%201|https://artifacts.home.romaine.life/go/go|direct');
   } finally { fs.rmSync(root, {recursive: true, force: true}); }
 });
 

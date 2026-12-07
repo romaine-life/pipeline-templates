@@ -428,7 +428,7 @@ inputs `pr` and `plan` (`{"id","digest"}`); a newer dispatch for the same pull r
 the older (`release/group.mjs`):
 
 - `plan`, on Linux, runs no repository's code. It reads the plan from
-  `https://merge-queue.home.romaine.life/prebuild/<id>.json` with the job's read token, checks its
+  `https://anvil.home.romaine.life/prebuild/<id>.json` with the job's read token, checks its
   SHA-256 against `digest`, and checks it is this repository's at this head. For each member anvil
   marks `prebuild`, it fetches the parent commit alone, writes the planned files over its tree
   (`hash-object`, `update-index`), makes the commit with the plan's message, author, committer and
@@ -446,7 +446,7 @@ the older (`release/group.mjs`):
   suite's own `build.mjs`, with the release build job's environment (`VERSION` the planned tag,
   `RELEASE_*`, the read token as every token, and `GITHUB_REPOSITORY`, `GITHUB_SHA`, `CI_TOPICS`
   and the rest given as the app's). Go reads `GOPROXY` =
-  `https://x:<token>@merge-queue.home.romaine.life/goproxy/<plan>|file://<runner's GOMODCACHE>/cache/download|<home proxy>|direct`
+  `https://x:<token>@anvil.home.romaine.life/goproxy/<plan>|file://<runner's GOMODCACHE>/cache/download|<home proxy>|direct`
   with `GONOPROXY=anvil.invalid` (so our modules go through the proxies rather than straight to
   git, `GOPRIVATE` still keeping them off the checksum database) and a module cache of the job's
   own, removed after, so a predicted version never enters the runner's shared one. Cargo takes a

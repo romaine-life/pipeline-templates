@@ -296,7 +296,7 @@ const runnerJob={'ubuntu-latest':'build-linux','windows-latest':'build-windows'}
 
 // anvil (merge-queue), which plans landings and serves each plan to a token that reads the
 // library's repository, as its module proxy does (release/group.mjs reads it the same way).
-export const anvil='https://merge-queue.home.romaine.life';
+export const anvil='https://anvil.home.romaine.life';
 export const anvilUser='merge-queue';
 // anvil's Forgejo user under either name while it is renamed from merge-queue (MQ-41).
 export const isAnvilUser=login=>login===anvilUser || login==='anvil';
