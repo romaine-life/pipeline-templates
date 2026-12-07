@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {boundCopies, cargoHomeFor, claimCopy, execArgs, execHome, execRecorded, freeFloor, homeUsable, lockPackages, memberClones, recordedHome, removeCopy, seedCopy, seedDonors, sweepCopy, targetDirectory, testCopy, unitFolders} from '../rust/cache.mjs';
+import {boundCopies, buildConfig, cargoHomeFor, cfgMatches, tomlEntries, claimCopy, execArgs, execHome, execRecorded, freeFloor, homeUsable, lockPackages, memberClones, recordedHome, removeCopy, seedCopy, seedDonors, sweepCopy, targetDirectory, testCopy, unitFolders} from '../rust/cache.mjs';
 import {cacheRoot} from '../lib.mjs';
 import {endStray, strayBuild} from './stray-build.mjs';
 const day = 24 * 3600 * 1000;
@@ -230,7 +230,10 @@ test('an empty copy is seeded from the best warm copy of its job', () => {
     fs.writeFileSync(path.join(root, 'ordos-launcher', tc, 'build-win32.crates'), 'Compiling serde 1.0.0\n');
     const dest = path.join(root, 'ix-launcher', tc, 'build-win32'), best = path.join(root, 'ordos-launcher', tc, 'build-win32');
     fs.mkdirSync(dest, {recursive: true});
-    const packages = new Set(['serde', 'itoa', 'tokio', 'launcher']), args = {root, toolchain: tc, copy: 'build-win32', home, packages};
+    // Every donor was built as this build is (the config check has its own test below).
+    const config = {rustflags: [], profiles: '{}', repository: null};
+    for (const repo of ['ordos-launcher', 'ix-ix', 'other']) fs.writeFileSync(path.join(root, repo, tc, 'build-win32.build-config'), JSON.stringify({...config, repository: null}));
+    const packages = new Set(['serde', 'itoa', 'tokio', 'launcher']), args = {root, toolchain: tc, copy: 'build-win32', home, packages, config};
     assert.deepEqual(seedDonors(root, {...args, dest}).map(d => d.donor), [best, path.join(root, 'ix-ix', tc, 'build-win32')], 'its job only, never another CARGO_HOME, most crates first');
     if (process.platform === 'win32') {
       // The best donor held by a live run is waited for, then passed over once the wait runs out.
@@ -247,11 +250,113 @@ test('an empty copy is seeded from the best warm copy of its job', () => {
     assert.deepEqual(unitFolders(dest).sort(), ['debug/build/itoa/aaaaaaaaaaaaaaaa', 'debug/build/serde/aaaaaaaaaaaaaaaa', 'debug/build/tokio/aaaaaaaaaaaaaaaa']);
     assert.equal(fs.statSync(path.join(dest, 'debug', 'build', 'itoa', 'aaaaaaaaaaaaaaaa', 'fingerprint')).mtimeMs, 1e12, 'timestamps kept');
     assert.equal(fs.readFileSync(dest + '.crates', 'utf8'), 'Compiling serde 1.0.0\n', "the donor's ledger comes too");
-    assert.match(said[0], /seeded from .*ordos-launcher.*: 3 units of 3 crates/);
+    assert.match(said.at(-1), /seeded from .*ordos-launcher.*: 3 units of 3 crates/);
     assert.equal(seedCopy(dest, {...args, log: () => {}}), null, 'a copy holding units is left alone');
     fs.writeFileSync(path.join(root, 'Cargo.lock'), '[[package]]\r\nname = "serde"\r\nversion = "1.0.0"\r\n\r\n[[package]]\nname = "itoa"\n');
     fs.mkdirSync(path.join(root, 'member'));
     assert.deepEqual([...lockPackages(path.join(root, 'member'))].sort(), ['itoa', 'serde']);
+  } finally { fs.rmSync(root, {recursive: true, force: true}); }
+});
+
+// A donor counts only when its units were built with the rustflags and profiles the new copy's
+// builds use (seed-donors, 2026-12-07): a new romaine-life repository's first copy on upstairspc
+// was seeded from ix-ix's, built with the world's rustflags, and every unit compiled again. Among
+// those that do, a copy of the same organization comes first; when none does, nothing is seeded.
+test("a copy built with other rustflags or profiles is no seed; the same organization's comes first", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-seed-config-')), tc = '1.100.0', home = path.join(root, 'home');
+  const world = ['--cfg', 'windows_slim_errors', '-C', 'target-feature=+crt-static'];
+  const unit = (repo, crate, rustflags) => {
+    const dir = path.join(root, repo, tc, 'check-test-windows-win32', 'debug', 'build', crate, 'aaaaaaaaaaaaaaaa', 'fingerprint');
+    fs.mkdirSync(dir, {recursive: true});
+    if (rustflags) fs.writeFileSync(path.join(dir, `lib-${crate}.json`), JSON.stringify({rustc: 1, features: '[]', target: 2, profile: 3, path: 4, deps: [], local: [], rustflags, config: 5, compile_kind: 0}));
+  };
+  const copyOf = repo => path.join(root, repo, tc, 'check-test-windows-win32');
+  const repoOf = dir => path.basename(path.dirname(path.dirname(dir)));
+  try {
+    // ix-ix holds the most crates, built with the world's flags, which only its fingerprints say;
+    // its host units (a --target build's build scripts) have none.
+    for (const crate of ['proc-macro2', 'quote', 'syn', 'serde', 'tokio']) unit('ix-ix', crate, world);
+    unit('ix-ix', 'serde_derive', []);
+    // ix-at-tmux's record says the world's flags too.
+    for (const crate of ['proc-macro2', 'quote', 'syn', 'serde']) unit('ix-at-tmux', crate, null);
+    fs.writeFileSync(`${copyOf('ix-at-tmux')}.build-config`, JSON.stringify({rustflags: world, profiles: '{}', repository: 'ix/at-tmux'}));
+    // Built with no flags: another organization's with three crates, romaine-life's own with two
+    // (by its fingerprints) and one (by its record), and one with other profile settings.
+    for (const crate of ['proc-macro2', 'quote', 'syn']) unit('someone-tool', crate, []);
+    for (const crate of ['proc-macro2', 'quote']) unit('romaine-life-pokemon-generator', crate, []);
+    unit('romaine-life-terminal-share', 'proc-macro2', null);
+    fs.writeFileSync(`${copyOf('romaine-life-terminal-share')}.build-config`, JSON.stringify({rustflags: [], profiles: '{}', repository: 'romaine-life/terminal-share'}));
+    for (const crate of ['proc-macro2', 'quote', 'syn', 'serde']) unit('romaine-life-home-hub', crate, null);
+    fs.writeFileSync(`${copyOf('romaine-life-home-hub')}.build-config`, JSON.stringify({rustflags: [], profiles: '{"manifest":{"release":{"lto":true}}}', repository: 'romaine-life/home-hub'}));
+    const dest = copyOf('romaine-life-avatars');
+    fs.mkdirSync(dest, {recursive: true});
+    const args = {root, toolchain: tc, copy: 'check-test-windows-win32', home, packages: new Set()};
+    const config = {rustflags: [], profiles: '{}', repository: 'romaine-life/avatars'}, passed = [];
+    assert.deepEqual(seedDonors(root, {...args, dest, config, passed}).map(d => repoOf(d.donor)),
+      ['romaine-life-pokemon-generator', 'romaine-life-terminal-share', 'someone-tool'], 'same flags and profiles only, its own organization first, then most crates');
+    assert.deepEqual(passed.map(p => repoOf(p.donor)).sort(), ['ix-at-tmux', 'ix-ix', 'romaine-life-home-hub']);
+    assert.match(passed.find(p => p.donor === copyOf('ix-ix')).why, /units were built with rustflags .*crt-static/);
+    assert.match(passed.find(p => p.donor === copyOf('romaine-life-home-hub')).why, /other profile settings/);
+    const said = [];
+    assert.equal(seedCopy(dest, {...args, config, log: text => said.push(text)}), copyOf('romaine-life-pokemon-generator'));
+    assert.match(said.join('\n'), /ix-ix.* passed over as a seed/);
+    // A world build's new copy takes the world's copies (flags in any order), never one built without them.
+    const worldDest = copyOf('ix-launcher');
+    fs.mkdirSync(worldDest, {recursive: true});
+    assert.deepEqual(seedDonors(root, {...args, dest: worldDest, config: {rustflags: [...world].reverse(), profiles: '{}', repository: 'ix/launcher'}}).map(d => repoOf(d.donor)),
+      ['ix-ix', 'ix-at-tmux']);
+    // None built as this one is: nothing is seeded, and the log says so.
+    const lone = copyOf('elsewhere-lone'), told = [];
+    fs.mkdirSync(lone, {recursive: true});
+    assert.equal(seedCopy(lone, {...args, config: {rustflags: ['-C', 'opt-level=1'], profiles: '{}', repository: 'elsewhere/lone'}, log: text => told.push(text)}), null);
+    assert.deepEqual(unitFolders(lone), []);
+    assert.match(told.at(-1), /not seeded: no copy of check-test-windows-win32 on this PC was built with this build's rustflags .*first fill/);
+    assert.equal(seedCopy(lone, {...args, config: null, log: () => {}}), null, "a build whose own config couldn't be read takes no seed");
+  } finally { fs.rmSync(root, {recursive: true, force: true}); }
+});
+
+// What a build will be built with, as cargo reads it: the configs from its folder up, then
+// CARGO_HOME's; a target table over build.rustflags; RUSTFLAGS over both; and the profiles.
+test("a build's rustflags and profiles are read as cargo reads them", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-build-config-')), home = path.join(root, 'home'), repo = path.join(root, 'repo'), member = path.join(repo, 'member');
+  try {
+    fs.mkdirSync(home); fs.mkdirSync(path.join(repo, '.cargo'), {recursive: true}); fs.mkdirSync(member);
+    const cfg = new Set(['windows', 'target_os="windows"', 'target_env="msvc"']), target = () => ({triple: 'x86_64-pc-windows-msvc', cfg: () => cfg});
+    assert.equal(cfgMatches('cfg(target_os = "windows")', cfg), true);
+    assert.equal(cfgMatches('cfg(all(windows, not(target_env = "gnu")))', cfg), true);
+    assert.equal(cfgMatches('cfg(any(unix, target_os = "linux"))', cfg), false);
+    fs.writeFileSync(path.join(home, 'config.toml'), '[build]\nrustflags = ["-C", "home-flag"]\n');
+    const none = buildConfig({cwd: member, env: {}, home, target, repository: 'romaine-life/avatars'});
+    assert.deepEqual(none.rustflags, ['-C', 'home-flag'], "CARGO_HOME's config is read too");
+    assert.equal(none.repository, 'romaine-life/avatars');
+    fs.writeFileSync(path.join(repo, '.cargo', 'config.toml'), `[target.'cfg(target_os = "windows")']\nrustflags = ["--cfg", "windows_slim_errors", "-C", "target-feature=+crt-static"]\n[target.'cfg(unix)']\nrustflags = ["-C", "unix-only"]\n[profile.dev]\ndebug = 0\n`);
+    fs.writeFileSync(path.join(repo, 'Cargo.toml'), '[workspace]\nmembers = ["member"]\n[profile.release]\nlto = true\n');
+    fs.writeFileSync(path.join(repo, 'Cargo.lock'), '');
+    fs.writeFileSync(path.join(member, 'Cargo.toml'), '[package]\nname = "member"\n');
+    const world = buildConfig({cwd: member, env: {CARGO_PROFILE_TEST_BUILD_OVERRIDE_DEBUG: 'true'}, home, target});
+    assert.deepEqual(world.rustflags, ['--cfg', 'windows_slim_errors', '-C', 'target-feature=+crt-static'], "a matching target table's flags, over build.rustflags");
+    assert.deepEqual(JSON.parse(world.profiles), {config: ['profile.dev.debug="0"'], env: {CARGO_PROFILE_TEST_BUILD_OVERRIDE_DEBUG: 'true'}, manifest: ['profile.release.lto="true"']}, "the workspace's manifest, beside its lock");
+    // The world's own config, comments in its array and all.
+    assert.deepEqual(tomlEntries(`# a comment
+[target.'cfg(target_os = "windows")']
+rustflags = [
+    "--cfg",
+    "windows_slim_errors", # 4 bytes
+    # the C runtime
+    "-C",
+    "target-feature=+crt-static",
+]
+[profile.release.package."*"]
+opt-level = 3
+debug = { level = 1, x = "a b" }
+[build]
+rustflags = '-C x'
+`),
+      [{path: ['target', 'cfg(target_os = "windows")', 'rustflags'], value: ['--cfg', 'windows_slim_errors', '-C', 'target-feature=+crt-static']},
+        {path: ['profile', 'release', 'package', '*', 'opt-level'], value: '3'}, {path: ['profile', 'release', 'package', '*', 'debug'], value: '{level=1,x="a b"}'},
+        {path: ['build', 'rustflags'], value: '-C x'}]);
+    assert.deepEqual(buildConfig({cwd: member, env: {RUSTFLAGS: '-C  opt-level=1 '}, home, target}).rustflags, ['-C', 'opt-level=1'], 'RUSTFLAGS over every config');
+    assert.deepEqual(buildConfig({cwd: member, env: {CARGO_ENCODED_RUSTFLAGS: '-C\x1fopt-level=2', RUSTFLAGS: '-x'}, home, target}).rustflags, ['-C', 'opt-level=2']);
   } finally { fs.rmSync(root, {recursive: true, force: true}); }
 });
 

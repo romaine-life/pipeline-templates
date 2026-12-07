@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {cacheRoot, capture, childEnvironment, currentRepository, hash, kept} from '../lib.mjs';
 import {builds, recordingFilter, summarize, withMessages} from './units.mjs';
-import {claimOf, claimText, exitWritten, outerCargoConfigs, outerConfigText, runWatched, subfoldersOf, unitFolders, watchCopy} from './cold.mjs';
+import {claimOf, claimText, exitWritten, outerCargoConfigs, outerConfigText, runWatched, subfoldersOf, unitFingerprints, unitFolders, watchCopy} from './cold.mjs';
 export {unitFolders};
 
 // Each run in a kept copy reports what its builds compiled (PIPT-117): cold builds went unseen,
@@ -263,12 +263,220 @@ export function lockPackages(dir = process.cwd()) {
 }
 const samePath = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 const unitCrate = unit => unit.split('/').at(-2);
+
+// What a copy's builds are built with beyond its CARGO_HOME (PIPT-126, seed-donors): the rustflags
+// cargo gives the build's units and the profile settings, as the build in cwd will read them. A
+// unit's fingerprint holds both, so a unit built under other flags or profiles compiles again: on
+// 2026-12-07 a new romaine-life repository's first copy on upstairspc was seeded from ix-ix's, built
+// with the world's rustflags (ix/ix's .cargo/config.toml: +crt-static, windows_slim_errors), every
+// unit compiled again and cold.mjs stopped the build at proc-macro2. Each run records it beside its
+// copy (`<copy>.build-config`), and seeding takes a donor only when its record, or for a copy no run
+// has recorded the rustflags in its units' fingerprints, match (seedDonors).
+//
+// Cargo's rustflags, as it picks them: CARGO_ENCODED_RUSTFLAGS, else RUSTFLAGS, else every
+// target.<triple> and matching target.'cfg(...)' table's rustflags (and CARGO_TARGET_<TRIPLE>_
+// RUSTFLAGS) across its configs, else build.rustflags (and CARGO_BUILD_RUSTFLAGS). The configs are
+// every .cargo/config.toml (or .cargo/config) from cwd up to the drive's root, then CARGO_HOME's.
+// The profiles are the workspace manifest's [profile] tables (the Cargo.toml beside its lock), the
+// configs' and any CARGO_PROFILE_* variable. Returns {rustflags, profiles, repository}; profiles is
+// canonical JSON, so two records compare as text.
+const canonical = value => JSON.stringify(value, (key, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
+const flagList = value => Array.isArray(value) ? value.map(String) : typeof value === 'string' ? value.split(/\s+/).filter(Boolean) : [];
+// The key = value entries of a TOML file, each as its full dotted path (table and key, quotes
+// taken off) and its value: a string, an array of strings, or any other value as its text with the
+// spaces outside strings taken out. Enough for the Cargo settings read here; cache.mjs imports no
+// package (the hub's remote-build carries it to PCs with no node_modules), so no TOML library.
+export function tomlEntries(text) {
+  const entries = [];
+  let table = [], i = 0;
+  const space = () => { for (;;) { while (i < text.length && /[ \t\r\n]/.test(text[i])) i++; if (text[i] !== '#') return; while (i < text.length && text[i] !== '\n') i++; } };
+  const string = () => {
+    const quote = text[i], triple = text.startsWith(quote.repeat(3), i);
+    const end = triple ? quote.repeat(3) : quote;
+    i += end.length;
+    let out = '';
+    while (i < text.length && !text.startsWith(end, i)) {
+      if (quote === '"' && text[i] === '\\') {
+        const c = text[i + 1];
+        if (c === 'u' || c === 'U') { const n = c === 'u' ? 4 : 8; out += String.fromCodePoint(parseInt(text.slice(i + 2, i + 2 + n), 16)); i += 2 + n; continue; }
+        out += {n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', '"': '"', '\\': '\\'}[c] ?? c; i += 2; continue;
+      }
+      out += text[i++];
+    }
+    i += end.length;
+    return triple ? out.replace(/^\r?\n/, '') : out;
+  };
+  const key = () => {
+    const parts = [];
+    for (;;) {
+      space();
+      if (text[i] === '"' || text[i] === "'") parts.push(string());
+      else { const m = /^[A-Za-z0-9_-]+/.exec(text.slice(i)); if (!m) throw new Error(`TOML: a key expected at ${i}`); parts.push(m[0]); i += m[0].length; }
+      space();
+      if (text[i] !== '.') return parts;
+      i++;
+    }
+  };
+  const value = () => {
+    space();
+    if (text[i] === '"' || text[i] === "'") return string();
+    if (text[i] === '[' || text[i] === '{') {
+      const close = text[i] === '[' ? ']' : '}', items = [];
+      let raw = text[i++], strings = close === ']';
+      for (;;) {
+        space();
+        if (text[i] === close) { i++; break; }
+        if (text[i] === ',') { i++; raw += ','; continue; }
+        if (close === '}') { raw += key().join('.'); space(); i++; raw += '='; space(); }
+        const quoted = text[i] === '"' || text[i] === "'", item = value();
+        items.push(item);
+        if (!quoted) strings = false;
+        raw += quoted || typeof item !== 'string' ? JSON.stringify(item) : item;
+        if (i >= text.length) throw new Error('TOML: an unclosed array or table');
+      }
+      return strings ? items : `${raw}${close}`;
+    }
+    const m = /^[^,\]}\r\n#]+/.exec(text.slice(i));
+    i += m ? m[0].length : 0;
+    return m ? m[0].trim() : '';
+  };
+  for (;;) {
+    space();
+    if (i >= text.length) return entries;
+    if (text[i] === '[') {
+      const array = text[i + 1] === '[';
+      i += array ? 2 : 1;
+      table = key();
+      i += array ? 2 : 1;
+      continue;
+    }
+    const name = key();
+    if (text[i] !== '=') throw new Error(`TOML: '=' expected after ${name.join('.')}`);
+    i++;
+    entries.push({path: [...table, ...name], value: value()});
+  }
+}
+const entryValue = (entries, ...want) => entries.filter(e => e.path.length === want.length && e.path.every((p, n) => p === want[n])).at(-1)?.value;
+// A cfg(...) expression against `rustc --print cfg`'s lines (`windows`, `target_os="windows"`).
+export function cfgMatches(expression, cfg) {
+  const inner = expression.trim().match(/^cfg\((.*)\)$/s);
+  if (!inner) return false;
+  const tokens = inner[1].match(/"(?:[^"\\]|\\.)*"|[A-Za-z_]\w*|[(),=]/g) || [];
+  let at = 0;
+  const next = () => tokens[at++];
+  const term = () => {
+    const name = next();
+    if (['all', 'any', 'not'].includes(name) && tokens[at] === '(') {
+      next();
+      const parts = [];
+      while (tokens[at] !== ')') { parts.push(term()); if (tokens[at] === ',') next(); if (at >= tokens.length) throw new Error(`unclosed cfg: ${expression}`); }
+      next();
+      return name === 'all' ? parts.every(Boolean) : name === 'any' ? parts.some(Boolean) : !parts[0];
+    }
+    if (tokens[at] === '=') { next(); return cfg.has(`${name}=${next()}`); }
+    return cfg.has(name);
+  };
+  return tokens.length ? term() : false;
+}
+const rustcTarget = target => {
+  const run = args => { const r = spawnSync('rustc', args, {encoding: 'utf8'}); if (r.status !== 0) throw new Error(`rustc ${args.join(' ')} failed`); return r.stdout; };
+  const triple = target || run(['-vV']).match(/^host: (\S+)/m)[1];
+  return {triple, cfg: () => new Set(run(['--print', 'cfg', '--target', triple]).split(/\r?\n/).filter(Boolean))};
+};
+export function cargoConfigFiles(cwd, home) {
+  const files = [];
+  for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
+    const cargo = path.join(dir, '.cargo');
+    if (!samePath(cargo, home)) for (const name of ['config.toml', 'config']) {
+      const file = path.join(cargo, name);
+      try { if (fs.statSync(file).isFile()) { files.push(file); break; } } catch { /* none here */ }
+    }
+    if (path.dirname(dir) === dir) break;
+  }
+  const own = path.join(home, 'config.toml');
+  if (fs.existsSync(own)) files.push(own);
+  return files.reverse(); // least precedence first, as cargo joins their arrays
+}
+export function buildConfig({cwd = process.cwd(), env = process.env, home = runnerHome(env), repository = null, target = rustcTarget} = {}) {
+  const configs = cargoConfigFiles(cwd, home).map(file => tomlEntries(fs.readFileSync(file, 'utf8')));
+  let rustflags;
+  if (env.CARGO_ENCODED_RUSTFLAGS !== undefined) rustflags = env.CARGO_ENCODED_RUSTFLAGS.split('\x1f').filter(Boolean);
+  else if (env.RUSTFLAGS !== undefined) rustflags = flagList(env.RUSTFLAGS);
+  else {
+    const built = env.CARGO_BUILD_TARGET || configs.map(c => entryValue(c, 'build', 'target')).filter(v => typeof v === 'string').at(-1) || null;
+    const tables = configs.flatMap(c => c.filter(e => e.path.length === 3 && e.path[0] === 'target' && e.path[2] === 'rustflags').map(e => [e.path[1], e.value]));
+    let host = null, cfg = null;
+    const machine = () => host || (host = target(built));
+    rustflags = [];
+    for (const [key, flags] of tables) {
+      const applies = key.startsWith('cfg(') ? cfgMatches(key, cfg || (cfg = machine().cfg())) : key === machine().triple;
+      if (applies) rustflags.push(...flagList(flags));
+    }
+    if (Object.keys(env).some(name => /^CARGO_TARGET_.+_RUSTFLAGS$/.test(name))) {
+      const variable = env[`CARGO_TARGET_${machine().triple.toUpperCase().replace(/[-.]/g, '_')}_RUSTFLAGS`];
+      if (variable !== undefined) rustflags.push(...flagList(variable));
+    }
+    if (!rustflags.length) rustflags = [...configs.flatMap(c => flagList(entryValue(c, 'build', 'rustflags'))), ...flagList(env.CARGO_BUILD_RUSTFLAGS)];
+  }
+  let manifest = null;
+  for (let dir = path.resolve(cwd), first = null; ; dir = path.dirname(dir)) {
+    const file = path.join(dir, 'Cargo.toml');
+    if (!first && fs.existsSync(file)) first = file;
+    if (fs.existsSync(path.join(dir, 'Cargo.lock'))) { manifest = fs.existsSync(file) ? file : first; break; }
+    if (path.dirname(dir) === dir) { manifest = first; break; }
+  }
+  // Each profile setting as `profile.<path>=<value>`, in file order.
+  const profileOf = entries => entries.filter(e => e.path[0] === 'profile').map(e => `${e.path.join('.')}=${JSON.stringify(e.value)}`);
+  const profiles = {
+    manifest: manifest ? profileOf(tomlEntries(fs.readFileSync(manifest, 'utf8'))) : [],
+    config: configs.flatMap(profileOf),
+    env: Object.fromEntries(Object.entries(env).filter(([name]) => name.startsWith('CARGO_PROFILE_'))),
+  };
+  return {rustflags, profiles: canonical(profiles), repository};
+}
+export const recordedConfig = dir => { try { return JSON.parse(fs.readFileSync(`${dir}.build-config`, 'utf8')); } catch { return null; } };
+const sameFlags = (a, b) => canonical([...a].sort()) === canonical([...b].sort());
+// The rustflags a copy no run has recorded was built with, from its units' fingerprints: every
+// distinct set, read from up to `sample` units spread across them, stopping at the first set that
+// isn't `want` or empty. Empty sets are a --target build's host units (build scripts, proc-macros),
+// which cargo gives no rustflags.
+function fingerprintFlags(donor, units, want, sample = 400) {
+  const flags = new Set(), step = Math.max(1, Math.floor(units.length / sample)), wanted = canonical([...want].sort());
+  for (let i = 0; i < units.length; i += step) {
+    for (const print of unitFingerprints(path.join(donor, ...units[i].split('/')))) {
+      const set = canonical(JSON.parse(print.rustflags).sort());
+      flags.add(set);
+      if (set !== '[]' && set !== wanted) return flags;
+    }
+  }
+  return flags;
+}
+// Why a donor's units weren't built as the new copy's will be, or null when they were.
+export function configMismatch(donor, units, config) {
+  if (!config) return "this build's own rustflags and profiles couldn't be read";
+  const recorded = recordedConfig(donor);
+  if (recorded) {
+    if (!sameFlags(recorded.rustflags || [], config.rustflags)) return `built with rustflags ${JSON.stringify(recorded.rustflags)}, this build ${JSON.stringify(config.rustflags)}`;
+    if (recorded.profiles !== config.profiles) return 'built with other profile settings';
+    return null;
+  }
+  const flags = fingerprintFlags(donor, units, config.rustflags), wanted = canonical([...config.rustflags].sort());
+  if (!flags.size) return 'no build config recorded and no fingerprint to read it from';
+  const other = [...flags].find(set => set !== '[]' && set !== wanted);
+  if (other) return `its units were built with rustflags ${other}, this build ${JSON.stringify(config.rustflags)}`;
+  if (wanted !== '[]' && !flags.has(wanted)) return `its units were built with no rustflags, this build ${JSON.stringify(config.rustflags)}`;
+  return null;
+}
 // The copies on this PC a new copy could start from, best first: the same job's copies (its key,
 // any `.N`) under the same toolchain in any repository, not built with another CARGO_HOME (the
-// `<copy>.cargo-home` a run records, when there is one), ranked by how many of the lock's crates
-// they hold units of, then by last use.
-export function seedDonors(root, {toolchain, copy, dest, home, packages}) {
+// `<copy>.cargo-home` a run records, when there is one) nor with other rustflags or profiles than
+// this build's (config, buildConfig: the copy's `.build-config` record, else its fingerprints),
+// ranked same organization first (the repository's owner), then by how many of the lock's crates
+// they hold units of, then by last use. Each copy passed over for its config is added to `passed`
+// ({donor, why}).
+export function seedDonors(root, {toolchain, copy, dest, home, packages, config, passed = []}) {
   const key = copy.replace(/\.\d+$/, ''), found = [];
+  const owner = config?.repository ? config.repository.split('/')[0] : null, folderOwner = owner && `${owner.replace(/[^\w.-]/g, '-')}-`;
   for (const repo of subfoldersOf(root)) {
     const dir = path.join(root, repo, toolchain);
     for (const name of subfoldersOf(dir)) {
@@ -278,10 +486,15 @@ export function seedDonors(root, {toolchain, copy, dest, home, packages}) {
       try { built = fs.readFileSync(`${donor}.cargo-home`, 'utf8').trim(); } catch { /* not recorded */ }
       if (built && !samePath(built, home)) continue;
       const units = unitFolders(donor).filter(unit => !packages.size || packages.has(unitCrate(unit)));
-      if (units.length) found.push({donor, units, crates: new Set(units.map(unitCrate)).size, used: lastUse(donor)});
+      if (!units.length) continue;
+      const why = configMismatch(donor, units, config);
+      if (why) { passed.push({donor, why}); continue; }
+      const recorded = recordedConfig(donor)?.repository;
+      const sameOrg = Boolean(owner) && (recorded ? recorded.split('/')[0] === owner : repo.startsWith(folderOwner));
+      found.push({donor, units, crates: new Set(units.map(unitCrate)).size, used: lastUse(donor), sameOrg});
     }
   }
-  return found.sort((a, b) => b.crates - a.crates || b.used - a.used);
+  return found.sort((a, b) => b.sameOrg - a.sameOrg || b.crates - a.crates || b.used - a.used);
 }
 // A copy that holds no units starts from the best warm copy on the PC rather than from cold
 // (seedDonors): a new repository, a renamed one (the world's move from ordos/ to ix/ left each ix-*
@@ -295,11 +508,17 @@ export function seedDonors(root, {toolchain, copy, dest, home, packages}) {
 // a copy once seeded is never seeded again, so settling for a weaker donor would keep it from the
 // best one for good (seen 2026-12-06: ix/launcher's first copy on nelsonpc took ordos-starship's 276
 // crates while ordos-ordos's, holding nearly all of them, was held). Any other donor that is busy,
-// or one that fails to copy, is passed over, the copy emptied again. Returns the donor, or null.
+// or one that fails to copy, is passed over, the copy emptied again. Only a copy built with this
+// build's rustflags and profiles (config, buildConfig) is a donor; when none is, nothing is seeded,
+// and the log says which were passed over and why: the copy's first build is then a first fill,
+// not a cold copy. Returns the donor, or null.
 const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-export function seedCopy(dest, {root, toolchain, copy, home, packages = lockPackages(), wait = 10 * 60 * 1000, log = console.log}) {
+export function seedCopy(dest, {root, toolchain, copy, home, config, packages = lockPackages(), wait = 10 * 60 * 1000, log = console.error}) {
   if (unitFolders(dest).length) return null;
-  for (const [i, {donor, units, crates}] of seedDonors(root, {toolchain, copy, dest, home, packages}).entries()) {
+  const passed = [], donors = seedDonors(root, {toolchain, copy, dest, home, packages, config, passed});
+  for (const {donor, why} of passed) log(`Cargo cache: ${donor} passed over as a seed: ${why}`);
+  if (!donors.length) log(`Cargo cache not seeded: no copy of ${copy.replace(/\.\d+$/, '')} on this PC ${passed.length ? `was built with this build's rustflags ${JSON.stringify(config?.rustflags ?? null)} and profiles` : 'holds units of its crates'}, so this build is ${path.basename(dest)}'s first fill`);
+  for (const [i, {donor, units, crates}] of donors.entries()) {
     const patience = i === 0 ? wait : 0, started = Date.now();
     try {
       if (process.platform === 'linux') {
@@ -361,7 +580,11 @@ export function cargoCache(job, toolchain = capture('rustc', ['--version']).repl
     if (samePath(home, path.join(cacheRoot(), 'cargo-home', 'plans'))) cargoHomeFor(); // its registry config, as the prebuild writes it
     delete process.env.CI_CARGO_HOME_BESIDE; // so nothing the command starts switches home again
   } else home = process.env.CI_CARGO_HOME_BESIDE === '1' ? cargoHomeFor() : runnerHome();
-  const seeded = seedCopy(shared, {root: kept('cargo-target'), toolchain, copy, home});
+  // What its builds are built with, which seeding matches donors against (seedDonors).
+  let config = null;
+  try { config = buildConfig({home, repository: currentRepository()}); }
+  catch (error) { console.error(`Cargo cache: this build's rustflags and profiles couldn't be read (${error.message}), so no copy seeds it and none is recorded`); }
+  const seeded = seedCopy(shared, {root: kept('cargo-target'), toolchain, copy, home, config});
   const existed = seeded !== null || fs.existsSync(`${shared}.used`); // a run used this copy before, or a warm one seeded it
   fs.writeFileSync(`${shared}.used`, ''); // its time is the copy's last use
   // CI's builds in a copy a run used before are judged as they compile (cold.mjs judgeUnit,
@@ -395,6 +618,9 @@ export function cargoCache(job, toolchain = capture('rustc', ['--version']).repl
   // The CARGO_HOME the copy's builds use, which seeding reads to pass over a donor built from
   // another (seedDonors): its crates' recorded sources name that home, so they'd all compile again.
   fs.writeFileSync(`${shared}.cargo-home`, home);
+  // And its rustflags and profiles, read the same way: a copy whose builds use others is no donor.
+  if (config) fs.writeFileSync(`${shared}.build-config`, JSON.stringify(config));
+  else fs.rmSync(`${shared}.build-config`, {force: true});
   // In CI the binaries and their dependency lists come out into this job's own temporary folder;
   // the compiled crates stay in the kept copy (Cargo's build-dir).
   if (process.env.RUNNER_TEMP) {
