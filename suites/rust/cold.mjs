@@ -62,27 +62,51 @@ export function builtCrate(line) {
   return {own: false, verb, name, version, source: where || 'the registry', key: crateKey(name, {version, commit})};
 }
 
+// A unit cargo was building when its build stopped (killed, or out of disk). Before cargo compiles a
+// unit it empties the unit's fingerprint (fingerprint/<kind>-<target>, the hash of what it was built
+// from) and writes it again only once the unit is done, so an empty one marks a unit left
+// half-written; cargo builds it again whatever its folder holds, which is not cold. On 2026-12-07 a
+// build cold.mjs killed on upstairspc left prompt-links with only its .rmeta and an empty
+// fingerprint in ix/ix's build-win32 copy; read as "only checked", it refused every later build
+// there until CI's next run rebuilt the unit. A unit with no fingerprint folder is judged by its
+// outputs alone, as before.
+export function unfinishedUnit(unit) {
+  let names;
+  try { names = fs.readdirSync(path.join(unit, 'fingerprint')); } catch { return false; }
+  return names.some(name => !/^(?:dep|output)-|\.json$|^invoked\.timestamp$/.test(name) && fs.statSync(path.join(unit, 'fingerprint', name)).size === 0);
+}
+
+// The environment variables a unit's crate read as it compiled (env! and option_env!), as rustc
+// records them in its dep-info: `# env-dep:NAME=value`, or `# env-dep:NAME` when unset. Cargo builds
+// the crate again whenever one's value changes, which is not cold either: prompt-links records
+// VERSION, which a release build sets, and a local build without it, at 2026-12-06 23:45 and
+// 2026-12-07 05:23 on upstairspc, was refused as "features, flags or environment differ". Those cargo
+// sets for each crate itself (CARGO_*, OUT_DIR) are left out: no caller's environment sets them.
+const envDeps = text => [...text.matchAll(/^# env-dep:([^=\r\n]+)(?:=([^\r\n]*))?\r?$/gm)]
+  .filter(([, name]) => !/^(?:CARGO_|OUT_DIR$)/.test(name)).map(([, name, value]) => [name, value ?? null]);
+// A value as rustc writes it in dep-info.
+const depValue = value => value == null ? null : value.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/\r/g, '\\r');
+
 // The third-party crates a copy holds, read from the copy itself: each unit's dep-info file
 // (out/<crate>-<hash>.d) lists the crate's source files, whose path says where it came from:
 // <CARGO_HOME>/registry/src/<index>/<name>-<version>/… for a registry's crate, or
 // <CARGO_HOME>/git/checkouts/<repo>-<hash>/<commit>/… for git's (any other path is the run's own).
 // The unit's outputs say how it was built: compiled in full (a library, program or build script)
-// or only checked (metadata alone). A map of crate key to {kinds, homes}.
+// or only checked (metadata alone). A map of crate key to {kinds, homes, envs}: envs, each
+// environment variable its units read (envDeps) to the values they were built with.
 export function heldCrates(dir) {
-  const held = new Map(), buffer = Buffer.alloc(4096);
+  const held = new Map();
   const registry = /(?:^|[^\S\\])([^\s]+?)[\\/]registry[\\/]src[\\/][^\\/\s]+[\\/]([^\\/\s]+?)-(\d+\.\d+\.\d+[^\\/\s]*)[\\/]/;
   const git = /(?:^|[^\S\\])([^\s]+?)[\\/]git[\\/]checkouts[\\/][^\\/\s]+[\\/]([0-9a-f]{7,})[\\/]/;
   for (const unit of unitFolders(dir)) {
-    const out = path.join(dir, ...unit.split('/'), 'out');
+    const folder = path.join(dir, ...unit.split('/')), out = path.join(folder, 'out');
     let files;
     try { files = fs.readdirSync(out); } catch { continue; }
     const depInfo = files.find(file => file.endsWith('.d'));
     if (!depInfo) continue; // a build script's run: its outputs, not a crate built
+    if (unfinishedUnit(folder)) continue;
     let text;
-    try {
-      const fd = fs.openSync(path.join(out, depInfo), 'r');
-      try { text = buffer.toString('utf8', 0, fs.readSync(fd, buffer, 0, buffer.length, 0)); } finally { fs.closeSync(fd); }
-    } catch { continue; }
+    try { text = fs.readFileSync(path.join(out, depInfo), 'utf8'); } catch { continue; }
     const name = unit.split('/').at(-2);
     const fromRegistry = text.match(registry), fromGit = fromRegistry ? null : text.match(git);
     const found = fromRegistry ? {home: fromRegistry[1], key: crateKey(fromRegistry[2], {version: fromRegistry[3]})}
@@ -93,9 +117,10 @@ export function heldCrates(dir) {
     const full = files.some(file => /\.(rlib|dll|so|dylib|exe)$/.test(file) || /^build[-_]script[-_]build(-[0-9a-f]{16})?$/.test(file));
     const checked = !full && files.some(file => file.endsWith('.rmeta'));
     if (!full && !checked) continue;
-    const entry = held.get(found.key) || {kinds: new Set(), homes: new Set()};
+    const entry = held.get(found.key) || {kinds: new Set(), homes: new Set(), envs: new Map()};
     entry.kinds.add(full ? 'Compiling' : 'Checking');
     entry.homes.add(found.home);
+    for (const [variable, value] of envDeps(text)) entry.envs.set(variable, (entry.envs.get(variable) || new Set()).add(value));
     held.set(found.key, entry);
   }
   return held;
@@ -103,8 +128,8 @@ export function heldCrates(dir) {
 
 // Whether a line of the build's output shows it running cold: the crate and why, or null. claim:
 // the copy (dir), how many unit folders it holds (units), what it holds (heldCrates) and the
-// CARGO_HOME this build uses (home).
-export function coldCrate(line, claim) {
+// CARGO_HOME this build uses (home); env, the build's environment.
+export function coldCrate(line, claim, env = process.env) {
   const crate = builtCrate(line);
   if (!crate || crate.own) return null;
   const what = `${crate.name} v${crate.version} (${crate.source})`;
@@ -115,6 +140,9 @@ export function coldCrate(line, claim) {
   if (!held.kinds.has(crate.verb)) return {crate: what, why: crate.verb === 'Checking'
     ? `the copy holds it compiled in full, never only checked, so this check or clippy compiles every crate again as metadata`
     : `the copy holds it only checked (cargo check or clippy), so this build compiles every crate again in full`};
+  // An environment variable the crate reads at another value than the copy built it with: cargo
+  // builds it again, and only the crates that read it.
+  if ([...(held.envs || [])].some(([variable, values]) => [...values].some(value => value !== depValue(env[variable])))) return null;
   return {crate: what, why: `the copy ${claim.dir} already built it, so this build's features, flags or environment differ from the copy's builds`};
 }
 
@@ -144,10 +172,13 @@ export function outerCargoConfigs(cwd = process.cwd(), env = process.env, top = 
 }
 export const outerConfigText = (files, cwd = process.cwd()) => `cold.mjs: refused before building: this build in ${cwd} would read ${files.join(', ')}, above its checkout, besides the checkout's own Cargo config. Cargo joins the rustflags of every config it reads, so every crate would build with other flags than CI's and compile again in the copy. Build in a worktree outside any folder with a .cargo config (git worktree add into %TEMP%\\claude\\<branch>), as CI's checkout is.`;
 
-// Ends a process and everything it started.
+// Ends a process and everything it started. On Windows taskkill finds the tree by parent process,
+// so a process started as it runs, or one whose parent had already ended, is missed; the command
+// itself is ended either way.
 function killTree(child) {
   if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], {stdio: 'ignore'});
-  else try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+  else try { process.kill(-child.pid, 'SIGKILL'); } catch { /* the group is gone */ }
+  try { child.kill('SIGKILL'); } catch { /* already gone */ }
 }
 
 // Runs the command, passing its output through, and kills it at the first cold crate unless
@@ -156,7 +187,12 @@ function killTree(child) {
 // Cargo config above its checkout (outerCargoConfigs), which --allow-cold doesn't pass: those
 // units are never CI's. stdout, when given ({write, end}), is handed the command's stdout instead of
 // the terminal: cache.mjs exec reads cargo's messages through it to record the units a build used.
-export function runWatched(command, {claim, allowCold = null, env = process.env, cwd = process.cwd(), stdout = null, log = text => process.stderr.write(text)}) {
+// It resolves once the command has ended and its output is read, or grace (2 seconds) after the
+// command ended when a process it started still holds the output open: on 2026-12-07 at 05:24 a
+// killed build's linker (sign-build, which rustc had just started and taskkill missed) kept
+// cache.mjs exec waiting on the pipe for 40 minutes, holding ix/ix's build-win32 copy, so CI's next
+// run took an overflow copy.
+export function runWatched(command, {claim, allowCold = null, env = process.env, cwd = process.cwd(), stdout = null, grace = 2000, log = text => process.stderr.write(text)}) {
   return new Promise((resolve, reject) => {
     const outer = outerCargoConfigs(cwd, env);
     if (outer.length) { log(`${outerConfigText(outer, cwd)}\n`); resolve(3); return; }
@@ -169,7 +205,7 @@ export function runWatched(command, {claim, allowCold = null, env = process.env,
     let pending = '', killed = false;
     const line = text => {
       if (killed || allowCold) return;
-      const cold = coldCrate(text, claim);
+      const cold = coldCrate(text, claim, env);
       if (!cold) return;
       killed = true;
       log(`\ncold.mjs: refused a cold build: ${cold.crate} compiled though ${cold.why}. Killed it. A deliberate first fill or rebuild passes with --allow-cold "<reason>".\n`);
@@ -183,10 +219,32 @@ export function runWatched(command, {claim, allowCold = null, env = process.env,
       parts.forEach(line);
     });
     if (stdout) { child.stdout.setEncoding('utf8'); child.stdout.on('data', chunk => stdout.write(chunk)); }
+    let done = false, timer = null;
+    const finish = status => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (pending) line(pending);
+      stdout?.end();
+      resolve(killed ? 3 : status ?? 1);
+    };
     child.on('error', reject);
-    child.on('close', status => { if (pending) line(pending); stdout?.end(); resolve(killed ? 3 : status ?? 1); });
+    child.on('exit', status => {
+      timer = setTimeout(() => {
+        log(`\ncold.mjs: the command ended, but a process it started still holds its output open; not waiting for it\n`);
+        child.stdout?.destroy();
+        child.stderr.destroy();
+        finish(status);
+      }, grace);
+    });
+    child.on('close', finish);
   });
 }
+
+// Exits with status once what this process wrote has been handed on, not when nothing is left
+// running: a process the command started that outlives it (runWatched) must not keep this one,
+// or the copy cache.mjs exec claimed, alive.
+export const exitWritten = status => process.stdout.write('', () => process.stderr.write('', () => process.exit(status)));
 
 // What a build in dir is checked against, and the line saying so.
 export function claimOf(dir, env = process.env) {
@@ -215,5 +273,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const claim = claimOf(dir);
   console.error(claimText(claim));
   if (allowCold) console.error(`cold.mjs: a cold build is allowed here: ${allowCold}`);
-  process.exitCode = await runWatched(command, {claim, allowCold});
+  exitWritten(await runWatched(command, {claim, allowCold}));
 }

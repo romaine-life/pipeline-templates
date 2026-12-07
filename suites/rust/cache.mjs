@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {cacheRoot, capture, childEnvironment, currentRepository, hash, kept} from '../lib.mjs';
 import {builds, recordingFilter, summarize, withMessages} from './units.mjs';
-import {claimOf, claimText, outerCargoConfigs, outerConfigText, runWatched, subfoldersOf, unitFolders} from './cold.mjs';
+import {claimOf, claimText, exitWritten, outerCargoConfigs, outerConfigText, runWatched, subfoldersOf, unitFolders} from './cold.mjs';
 export {unitFolders};
 
 // Each run in a kept copy reports what its builds compiled (PIPT-117): cold builds went unseen,
@@ -447,5 +447,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   // The job's caps, as every suite command has them: outside CI each build tool keeps to 4 jobs
   // unless the environment says otherwise (lib.mjs childEnvironment; nelsonpc is a gaming PC).
   const env = childEnvironment(), recorded = execRecorded(command, env);
-  process.exitCode = await runWatched(recorded.command, {claim, allowCold: allowed, env, stdout: recorded.stdout});
+  // It exits once the build has ended, its report and sweep run and the copy released (exitWritten),
+  // even while a process the build started lives on.
+  exitWritten(await runWatched(recorded.command, {claim, allowCold: allowed, env, stdout: recorded.stdout}));
 }

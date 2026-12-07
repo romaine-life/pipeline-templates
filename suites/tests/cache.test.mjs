@@ -7,6 +7,7 @@ import {spawn, spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {boundCopies, cargoHomeFor, claimCopy, execArgs, execHome, execRecorded, freeFloor, homeUsable, lockPackages, recordedHome, seedCopy, seedDonors, sweepCopy, targetDirectory, testCopy, unitFolders} from '../rust/cache.mjs';
 import {cacheRoot} from '../lib.mjs';
+import {endStray, strayBuild} from './stray-build.mjs';
 const day = 24 * 3600 * 1000;
 const makeCopy = (root, repo, copy, usedAt) => {
   const dir = path.join(root, repo, '1.100.0', copy);
@@ -447,4 +448,25 @@ test("exec runs a cargo build with cargo's messages going to the run's record; a
   assert.deepEqual(execRecorded([exe, 'build'], env).command, [exe, 'build', '--message-format=json-render-diagnostics']);
   for (const command of [['cargo', 'metadata'], ['node', 'x.mjs'], {shell: 'cargo test'}]) assert.deepEqual(execRecorded(command, env), {command, stdout: null});
   assert.deepEqual(execRecorded(['cargo', 'test'], {}), {command: ['cargo', 'test'], stdout: null}, 'outside a claimed copy nothing is recorded');
+});
+
+// 2026-12-07 05:24, upstairspc: a build cold.mjs killed left its linker running, holding exec's
+// pipe, and exec sat on ix/ix's build-win32 copy for 40 minutes until something ended it.
+test('exec exits with the refusal and releases its copy the moment a build is killed, whatever it left running', {skip: !rustc && 'no rustc here'}, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-exec-stray-'));
+  const {command, pid} = strayBuild(root);
+  try {
+    const env = {...process.env, CI_CACHE_ROOT: path.join(root, 'cache'), GITHUB_REPOSITORY: 'ordos/ordos', CI_CARGO_LOCKED: '1'};
+    for (const name of ['CI_CARGO_COPY', 'CI_REPOSITORY', 'RUNNER_TEMP', 'GITHUB_JOB', 'CI_ALLOW_COLD']) delete env[name];
+    const cache = path.join(import.meta.dirname, '../rust/cache.mjs'), started = Date.now();
+    const exec = spawn(process.execPath, [cache, 'exec', '--', ...command], {cwd: root, env, stdio: ['ignore', 'ignore', 'pipe']});
+    let said = '';
+    exec.stderr.setEncoding('utf8').on('data', chunk => { said += chunk; });
+    const status = await new Promise(resolve => exec.on('exit', resolve));
+    assert.equal(status, 3, said);
+    assert.ok(Date.now() - started < 30000, `exited in ${Date.now() - started} ms, not when the stray did`);
+    assert.match(said, /refused a cold build: serde/);
+    const claims = fs.readdirSync(path.join(root, 'cache', 'cargo-target'), {recursive: true}).filter(file => file.endsWith('.claim'));
+    assert.deepEqual(claims, [], 'the copy is released');
+  } finally { endStray(pid); fs.rmSync(root, {recursive: true, force: true, maxRetries: 5}); }
 });
