@@ -34,14 +34,17 @@ test("what a copy holds is read from its units' dep-info: registry or git, versi
     {pkg: 'windows-sys', hash: '0000000000000001', sources: [String.raw`D:\other\.cargo\registry\src\index-1\windows-sys-0.59.0\src\lib.rs`], files: ['libwindows_sys-0000000000000001.rmeta']},
     {pkg: 'gotime', hash: '08016bd65bb3dfcf', sources: [String.raw`${home}\git\checkouts\gotime-3f2a1b0c9d8e7f6a\61f7874\src\lib.rs`], files: ['libgotime-08016bd65bb3dfcf.rlib']},
     {pkg: 'ix', hash: '0000000000000002', sources: [String.raw`D:\agents\ci\work\x\src\lib.rs`], files: ['libix-0000000000000002.rlib']},
+    // An interrupted build's unit: dep-info and an object file, no program.
+    {pkg: 'proc-macro2', hash: '2dcd84af9fbf61c9', sources: [String.raw`${home}\registry\src\index-1\proc-macro2-1.0.107\build.rs`], files: ['build_script_build.build_script_build.cfe50175170fe86a-cgu.0.rcgu.o']},
+    {pkg: 'quote', hash: '0000000000000003', sources: [String.raw`${home}\registry\src\index-1\quote-1.0.47\build.rs`], files: ['build_script_build-0000000000000003.exe']},
   ]);
   try {
     const held = heldCrates(dir);
-    assert.deepEqual([...held.keys()].sort(), ['gotime #61f7874', 'serde 1.0.229', 'windows-sys 0.59.0']);
+    assert.deepEqual([...held.keys()].sort(), ['gotime #61f7874', 'quote 1.0.47', 'serde 1.0.229', 'windows-sys 0.59.0'], 'an unfinished unit is not held');
     assert.deepEqual([...held.get('serde 1.0.229').kinds], ['Compiling']);
     assert.deepEqual([...held.get('serde 1.0.229').homes], [home]);
     assert.deepEqual([...held.get('windows-sys 0.59.0').kinds], ['Checking']);
-    assert.equal(claimOf(dir, {CARGO_HOME: home}).units, 4);
+    assert.equal(claimOf(dir, {CARGO_HOME: home}).units, 6);
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 });
 

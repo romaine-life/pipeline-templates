@@ -336,5 +336,34 @@ test("a local build runs in the repository's PR test copy, claimed, and exits wi
     assert.equal(run.status, 7, run.stderr);
     assert.match(run.stdout, new RegExp(`${testCopy().replace(/[.+-]/g, '\$&')}$`));
     assert.ok(run.stdout.startsWith(path.join(root, 'cache', 'cargo-target', 'ordos-ordos')), run.stdout);
+    // The copy records the CARGO_HOME its builds use, which seeding reads (seedDonors).
+    assert.ok(fs.readFileSync(`${run.stdout}.cargo-home`, 'utf8').endsWith('.cargo'), 'its CARGO_HOME recorded');
+    // A command line through the shell, as the hub's remote-build hands one over.
+    const line = `"${process.execPath}" -e "process.exit(5)"`;
+    assert.equal(spawnSync(process.execPath, [cache, 'exec', '--shell-env', 'BUILD_LINE'], {cwd: root, env: {...env, BUILD_LINE: line}}).status, 5);
   } finally { fs.rmSync(root, {recursive: true, force: true}); }
+});
+
+test('exec takes a command line from an environment variable, run through the shell as written', () => {
+  assert.deepEqual(execArgs(['--shell-env', 'CMD'], {CMD: 'cargo test & echo "x"'}), {key: testCopy(), allowCold: null, command: {shell: 'cargo test & echo "x"'}});
+  assert.throws(() => execArgs(['--shell-env', 'CMD'], {}), /usage/);
+  assert.throws(() => execArgs(['--shell-env', 'CMD', '--', 'cargo'], {CMD: 'x'}), /usage/);
+});
+
+// The hub's remote-build carries rust/cache.mjs and the files it imports to a build PC, with no
+// node_modules there: so they import only node's own modules and each other (PIPT-127).
+test('rust/cache.mjs and everything it imports need no package', () => {
+  const seen = new Set(), todo = [path.join(import.meta.dirname, '../rust/cache.mjs')];
+  while (todo.length) {
+    const file = todo.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const [, spec] of fs.readFileSync(file, 'utf8').matchAll(/^(?:import|export)\s[^'"]*?from\s+['"]([^'"]+)['"]/gm)) {
+      if (spec.startsWith('node:')) continue;
+      assert.ok(spec.startsWith('.'), `${path.basename(file)} imports the package ${spec}`);
+      todo.push(path.resolve(path.dirname(file), spec));
+    }
+  }
+  assert.deepEqual([...seen].map(file => path.relative(path.join(import.meta.dirname, '../..'), file).split(path.sep).join('/')).sort(),
+    ['actions/waiting-fetch.js', 'suites/lib.mjs', 'suites/rust/cache.mjs', 'suites/rust/cold.mjs', 'suites/rust/units.mjs']);
 });

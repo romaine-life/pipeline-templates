@@ -39,6 +39,13 @@ export function run(command, args = [], options = {}) {
   return options.encoding ? result.stdout.trim() : undefined;
 }
 export const capture = (command, args, options = {}) => run(command, args, {stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', ...options});
+// The repository a check runs for: CI's, else the origin remote's owner/name.
+export function currentRepository() {
+  if (process.env.CI_REPOSITORY) return process.env.CI_REPOSITORY;
+  if (process.env.GITHUB_REPOSITORY) return process.env.GITHUB_REPOSITORY;
+  const url = capture('git', ['remote', 'get-url', 'origin']).replace(/\.git$/, '');
+  return url.split(/[/:]/).slice(-2).join('/');
+}
 export const tracked = () => capture('git', ['ls-files', '-z']).split('\0').filter(Boolean);
 export const readJSON = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 export function output(name, value) {

@@ -86,7 +86,11 @@ export function heldCrates(dir) {
     const found = fromRegistry ? {home: fromRegistry[1], key: crateKey(fromRegistry[2], {version: fromRegistry[3]})}
       : fromGit ? {home: fromGit[1], key: crateKey(name, {commit: fromGit[2]})} : null;
     if (!found) continue;
-    const full = files.some(file => /\.(rlib|dll|so|dylib|exe)$/.test(file) || file.startsWith('build_script_') || file.startsWith('build-script-'));
+    // Only a finished unit is held: an interrupted build (killed, or out of disk) leaves dep-info
+    // and object files but no library or program, and cargo rightly builds it again.
+    const full = files.some(file => /\.(rlib|dll|so|dylib|exe)$/.test(file) || /^build[-_]script[-_]build(-[0-9a-f]{16})?$/.test(file));
+    const checked = !full && files.some(file => file.endsWith('.rmeta'));
+    if (!full && !checked) continue;
     const entry = held.get(found.key) || {kinds: new Set(), homes: new Set()};
     entry.kinds.add(full ? 'Compiling' : 'Checking');
     entry.homes.add(found.home);

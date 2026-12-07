@@ -3,8 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {cacheRoot, capture, childEnvironment, hash, kept} from '../lib.mjs';
-import {currentRepository} from '../config.mjs';
+import {cacheRoot, capture, childEnvironment, currentRepository, hash, kept} from '../lib.mjs';
 import {summarize} from './units.mjs';
 import {claimOf, claimText, runWatched, subfoldersOf, unitFolders} from './cold.mjs';
 export {unitFolders};
@@ -123,7 +122,7 @@ export function removeCopy({repo, dir, copy}) {
     } catch (error) { console.log(`Cargo cache not removed: ${dir} (${error.code})`); return false; }
     finally { release(file); }
   }
-  for (const file of [`${dir}.used`, `${dir}.uses.run`, usesFile(dir)]) fs.rmSync(file, {force: true});
+  for (const file of [`${dir}.used`, `${dir}.uses.run`, usesFile(dir), `${dir}.cargo-home`]) fs.rmSync(file, {force: true});
   fs.rmSync(path.join(cacheRoot(), 'cargo-home', hash(`${repo}/${copy}`).slice(0, 12)), {recursive: true, force: true});
   for (const parent of [path.dirname(dir), path.dirname(path.dirname(dir))]) {
     try { fs.rmdirSync(parent); } catch { break; } // only once it is empty
@@ -321,6 +320,9 @@ export function cargoCache(job, toolchain = capture('rustc', ['--version']).repl
     try { if (summary) sweepCopy(shared, {kind: job, started, used: summary.units}); } catch (error) { console.log(`Cargo sweep failed: ${error.message}`); }
   });
   if (process.env.CI_CARGO_HOME_BESIDE === '1') process.env.CARGO_HOME = home;
+  // The CARGO_HOME the copy's builds use, which seeding reads to pass over a donor built from
+  // another (seedDonors): its crates' recorded sources name that home, so they'd all compile again.
+  fs.writeFileSync(`${shared}.cargo-home`, home);
   // In CI the binaries and their dependency lists come out into this job's own temporary folder;
   // the compiled crates stay in the kept copy (Cargo's build-dir).
   if (process.env.RUNNER_TEMP) {
@@ -342,17 +344,25 @@ export const testCopy = (os = process.platform === 'win32' ? 'windows' : 'linux'
 // otherwise each kept a folder of their own and started cold. A cold build is refused (cold.mjs,
 // PIPT-127): the moment it compiles a third-party crate the copy holds, it is killed (exit 3) and
 // the reason printed; --allow-cold lets a deliberate first fill through.
-export function execArgs(args) {
-  let key = null, allowCold = null, i = 0;
+// --shell-env <VAR> runs the command line held in that environment variable through the shell
+// (cmd on Windows), exactly as written: how the hub's remote-build hands over its command.
+export function execArgs(args, env = process.env) {
+  let key = null, allowCold = null, shellEnv = null, i = 0;
   for (;;) {
     if (args[i] === '--key') { key = args[i + 1]; i += 2; }
     else if (args[i] === '--allow-cold') { allowCold = args[i + 1]; i += 2; }
+    else if (args[i] === '--shell-env') { shellEnv = args[i + 1]; i += 2; }
     else break;
   }
-  if (args[i] !== '--' || args.length <= i + 1 || (key !== null && !/^[\w.+-]+$/.test(key || '')) || (allowCold !== null && !String(allowCold || '').trim())) throw new Error(execUsage);
+  if ((key !== null && !/^[\w.+-]+$/.test(key || '')) || (allowCold !== null && !String(allowCold || '').trim())) throw new Error(execUsage);
+  if (shellEnv) {
+    if (i < args.length || !env[shellEnv]) throw new Error(execUsage);
+    return {key: key || testCopy(), allowCold, command: {shell: env[shellEnv]}};
+  }
+  if (args[i] !== '--' || args.length <= i + 1) throw new Error(execUsage);
   return {key: key || testCopy(), allowCold, command: args.slice(i + 1)};
 }
-const execUsage = 'usage: cache.mjs exec [--key <copy>] [--allow-cold "<reason>"] -- <command> [args...]';
+const execUsage = 'usage: cache.mjs exec [--key <copy>] [--allow-cold "<reason>"] (-- <command> [args...] | --shell-env <VAR>)';
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv[2] !== 'exec') throw new Error(execUsage);
   const {key, allowCold, command} = execArgs(process.argv.slice(3));

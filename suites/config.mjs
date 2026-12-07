@@ -1,4 +1,3 @@
-import {capture} from './lib.mjs';
 import {applierTopic, currentTopics, isSettingTopic, providerType, resolve, validTopic} from './topics.mjs';
 import {layout} from './layout.mjs';
 
@@ -10,12 +9,10 @@ import {layout} from './layout.mjs';
 const fields = ['suites', 'topics'];
 export const suiteNames = ['default', 'go', 'rust', 'cmake', 'dotnet', 'python', 'release', 'cluster-service', 'web-app', 'tofu', 'docs', 'powershell', 'android'];
 
-export function currentRepository() {
-  if (process.env.CI_REPOSITORY) return process.env.CI_REPOSITORY;
-  if (process.env.GITHUB_REPOSITORY) return process.env.GITHUB_REPOSITORY;
-  const url = capture('git', ['remote', 'get-url', 'origin']).replace(/\.git$/, '');
-  return url.split(/[/:]/).slice(-2).join('/');
-}
+// The repository a check runs for, from lib.mjs, which needs no package, so a build helper can
+// carry rust/cache.mjs to another PC with only its own files (remote-build, PIPT-127).
+import {currentRepository} from './lib.mjs';
+export {currentRepository};
 
 // A repository's suites are its ci- topics, default aside: it always runs.
 export const suitesOf = topics => [...new Set(topics.filter(topic => topic.startsWith('ci-')).map(topic => topic.slice(3)))]
