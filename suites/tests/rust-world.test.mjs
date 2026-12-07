@@ -9,6 +9,7 @@ import YAML from 'yaml';
 import {suites} from '../lib.mjs';
 import {parseGroup} from '../go/group.mjs';
 import {planOutputs} from '../default/group.mjs';
+import {runnerConfig} from '../rust/side-by-side.mjs';
 import {dependents, isWorldBatch, lockDependents, lockPackages, parseWorld, planWorld, prepareWorld, rootChanged, servicesOf, testAll, testFailures, testWorld, worldLockFile, worldOutputs} from '../rust/world.mjs';
 import {test as groupTest} from '../rust/group.mjs';
 
@@ -265,7 +266,7 @@ test('the world members are tested as one workspace, built once, each keeping it
     const patch = path.resolve(root, '_group', 'world-patch.toml');
     assert.deepEqual(calls, [
       ['_group', `fetch --config ${patch}`],
-      ['_group', `test --locked --no-fail-fast --config ${patch} -p world-pin -p goos -p music-core -p music-cli`],
+      ['_group', `test --locked --no-fail-fast --config ${patch} --config ${runnerConfig()} -p world-pin -p goos -p music-core -p music-cli`],
     ]);
     // Every member placed on Windows is in the workspace, tested or not; logline is placed on Linux alone.
     assert.match(seen.manifest, /members = \[\n  "ordos\/goos",\n  "ordos\/kb",\n  "ordos\/music-core\/cli",\n  "ordos\/music-core\/core",\n  "world-pin",\n  "world-pin\/stand-ins\/3",\n\]/);
@@ -313,7 +314,7 @@ test("a changed member placed off the platform stays out of its pin, and of its 
     try { outcome = await testWorld(group, world, 'linux', {root, clones, run, workspaceOf: cloned => workspaces[path.basename(cloned)]}); }
     finally { for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]; Object.assign(process.env, saved); }
     const patch = path.resolve(root, '_group', 'world-patch.toml');
-    assert.deepEqual(calls, [`fetch --config ${patch}`, `test --locked --no-fail-fast --config ${patch} -p world-pin -p kb`]);
+    assert.deepEqual(calls, [`fetch --config ${patch}`, `test --locked --no-fail-fast --config ${patch} --config ${runnerConfig()} -p world-pin -p kb`]);
     assert.match(seen.manifest, /members = \[\n  "ordos\/goos",\n  "ordos\/kb",\n  "ordos\/logline",\n  "world-pin",\n\]/);
     assert.match(seen.pin, /package = "kb"/);
     assert.match(seen.pin, /package = "logline"/);

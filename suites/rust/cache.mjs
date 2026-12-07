@@ -138,7 +138,7 @@ export function removeCopy({repo, dir, copy}) {
     } catch (error) { console.log(`Cargo cache not removed: ${dir} (${error.code})`); return false; }
     finally { release(file); }
   }
-  for (const file of [`${dir}.used`, `${dir}.uses.run`, usesFile(dir), `${dir}.cargo-home`]) fs.rmSync(file, {force: true});
+  for (const file of [`${dir}.used`, `${dir}.uses.run`, usesFile(dir), `${dir}.cargo-home`, `${dir}.test-seconds.json`]) fs.rmSync(file, {force: true});
   fs.rmSync(path.join(cacheRoot(), 'cargo-home', hash(`${repo}/${copy}`).slice(0, 12)), {recursive: true, force: true});
   for (const parent of [path.dirname(dir), path.dirname(path.dirname(dir))]) {
     try { fs.rmdirSync(parent); } catch { break; } // only once it is empty

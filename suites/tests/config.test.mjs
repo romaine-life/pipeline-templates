@@ -194,12 +194,11 @@ test("the Rust tests' tools are the convention's, as the topics select them", ()
   assert.deepEqual(resolve({suites: ['rust']}, ['test-tool-hexdump', 'test-tool-bash']).rust.testTools, ['hexdump', 'bash']);
   assert.ok(isSettingTopic('test-tool-bash') && validTopic('test-tool-hexdump'));
   for (const tool of Object.values(testToolDefs)) {
-    assert.ok(tool.apt || tool.deb, 'each tool is apt packages or a prebuilt package');
-    if (tool.deb) {
-      assert.match(tool.deb, /^debian\/ubuntu\/pool\/[\w./+-]+\.deb$/);
-      assert.match(tool.sha256, /^[0-9a-f]{64}$/);
-      assert.match(tool.env, /^[A-Z_]+$/);
-      assert.ok(tool.version && tool.program);
-    }
+    // Each a prebuilt package, kept in the tool cache: apt never runs (PIPT-137).
+    assert.ok(tool.deb && !tool.apt, 'each tool is a prebuilt package');
+    assert.match(tool.deb, /^debian\/ubuntu\/pool\/[\w./+-]+\.deb$/);
+    assert.match(tool.sha256, /^[0-9a-f]{64}$/);
+    assert.ok(tool.path === true || /^[A-Z_]+$/.test(tool.env), 'its program pointed at by a variable or on PATH');
+    assert.ok(tool.version && tool.program);
   }
 });

@@ -34,6 +34,7 @@ import {cloneRepositories, libraries, kindOf, workspaceDir} from '../go/group.mj
 import {checkout, defaultClones, gba, patchFile} from './patch.mjs';
 import {rustEnvironment} from './environment.mjs';
 import {testToolEnvironment} from './tools.mjs';
+import {testPrograms} from './side-by-side.mjs';
 import {testDebuginfo} from './cache.mjs';
 import {cargoRecorded} from './units.mjs';
 import {makeWorkspace, pinName} from './world-workspace.mjs';
@@ -499,7 +500,7 @@ async function testTogether(group, members, {root, clones, run, workspaceOf, bas
     console.log(`== world members: ${members.length} tested as one workspace of ${workspaces.reduce((n, workspace) => n + workspace.packages.length, 0)} packages in ${dir}${pin ? `, its features pinned to all ${repos.size - unpinned.size} members (${pinName})` : ''}`);
     const all = {...envOf(members), ...hostDebuginfo};
     if (await run(['fetch', '--config', patch], {cwd: dir, env: all}) !== 0) throw new Error("cargo fetch failed in the members' workspace");
-    return await testAll(members, packagesOf, {dir, patch, run, env: all, pin, specs});
+    return await testAll(members, packagesOf, {dir, patch, run, env: all, pin, specs, programs: testPrograms({env: all, dir})});
   } catch (error) {
     console.log(`::warning title=World members tested one by one::${error.message}; each member's own workspace is tested instead`);
     return null;
@@ -535,15 +536,24 @@ export function testFailures(text) {
 // too (world-workspace.mjs pinFiles), so the runs resolve the same features whichever members are
 // left.
 // specs (repo -> what -p names, in packagesOf's order) defaults to the names.
-export async function testAll(members, packagesOf, {dir, patch, run, env, pin = false, specs = packagesOf}) {
+// programs (side-by-side.mjs testPrograms) runs the test programs side by side, cargo handing each
+// over rather than running it; a failed one fails its package's member as a failed target does.
+// Without it cargo runs them one after another.
+export async function testAll(members, packagesOf, {dir, patch, run, env, pin = false, specs = packagesOf, programs = null}) {
   const outcome = {}, memberOf = new Map(members.flatMap(member => packagesOf.get(member.repo).map(name => [name, member.repo])));
   let left = [...members];
   const began = Date.now();
   while (left.length) {
     let said = '';
-    const status = await run(['test', '--locked', '--no-fail-fast', '--config', patch, ...(pin ? ['-p', pinName] : []), ...left.flatMap(member => specs.get(member.repo).flatMap(spec => ['-p', spec]))],
-      {cwd: dir, env, stderr: text => { said += text; }});
+    programs?.begin();
+    const status = await run(['test', '--locked', '--no-fail-fast', '--config', patch, ...(programs?.args || []), ...(pin ? ['-p', pinName] : []), ...left.flatMap(member => specs.get(member.repo).flatMap(spec => ['-p', spec]))],
+      {cwd: dir, env: programs ? {...env, ...programs.env} : env, stderr: text => { said += text; }});
+    const ran = programs ? await programs.finish() : [];
     const {compiled, targets} = testFailures(said);
+    for (const program of ran.filter(program => program.status !== 0)) {
+      if (!targets.has(program.pkg)) targets.set(program.pkg, new Set());
+      targets.get(program.pkg).add(program.name);
+    }
     const unbuilt = new Set([...compiled].map(pkg => memberOf.get(pkg)).filter(Boolean));
     if (status !== 0 && compiled.size) {
       // A crate that isn't a member's (a changed member's library the workspace patches in) fails
