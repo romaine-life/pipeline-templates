@@ -11,7 +11,10 @@
 // virtual root's manifest is set aside), and what its packages take from it (`version.workspace =
 // true`, `serde.workspace = true`, `lints.workspace = true`) is written into each package's
 // manifest, as `cargo package` does, so no two members' workspace settings meet. The clones are
-// the job's own, so nothing else reads them after.
+// kept from run to run (members.mjs, PIPT-135), so every file is put back at the run's end, and a
+// rewritten manifest keeps its time: cargo reruns a build script that names no rerun-if-changed
+// whenever any file of its package is newer than its last run, a manifest included, so a manifest
+// written new each run would rebuild its package every run.
 import fs from 'node:fs';
 import path from 'node:path';
 import TOML from '@iarna/toml';
@@ -135,12 +138,22 @@ export function workspaceManifest(dir, packageDirs) {
 // the root's Cargo config. A package is its manifest's path, or {manifest, lib} where lib says
 // whether it has a library (by default it has). With pin, the workspace also gets world-pin
 // (pinFiles) over all of them. Returns restore(), which puts every manifest back and removes dir's
-// files.
+// files, each manifest with the time it had. A manifest rewritten takes the newer of its own time and
+// its workspace root's (whose shared settings it took in), so it is as new as what it was made from.
 export function makeWorkspace(dir, repositories, {lock, config = null, pin = false}) {
   const saved = new Map();
-  const keep = file => { if (!saved.has(file)) saved.set(file, fs.existsSync(file) ? fs.readFileSync(file) : null); };
+  const keep = file => {
+    if (saved.has(file)) return;
+    const stat = fs.statSync(file, {throwIfNoEntry: false});
+    saved.set(file, stat ? {text: fs.readFileSync(file), atime: stat.atime, mtime: stat.mtime} : null);
+  };
+  const timeOf = file => saved.get(file)?.mtime ?? fs.statSync(file).mtime;
   const restore = () => {
-    for (const [file, text] of saved) { if (text === null) fs.rmSync(file, {force: true}); else fs.writeFileSync(file, text); }
+    for (const [file, was] of saved) {
+      if (was === null) { fs.rmSync(file, {force: true}); continue; }
+      fs.writeFileSync(file, was.text);
+      fs.utimesSync(file, was.atime, was.mtime);
+    }
     for (const [file] of saved) fs.rmSync(`${file}.member-workspace`, {force: true});
   };
   try {
@@ -153,7 +166,9 @@ export function makeWorkspace(dir, repositories, {lock, config = null, pin = fal
         const manifest = path.resolve(file) === path.resolve(rootFile) ? rootManifest : TOML.parse(fs.readFileSync(file, 'utf8'));
         keep(file);
         const inlined = inlineManifest(manifest, shared, path.dirname(file), `${repo} ${slash(path.relative(root, file))}`);
+        const time = new Date(Math.max(timeOf(file), timeOf(rootFile)));
         fs.writeFileSync(file, TOML.stringify(inlined));
+        fs.utimesSync(file, time, time);
         packageDirs.push(path.dirname(file));
         if (inlined.package?.name) pinned.push({name: inlined.package.name, dir: path.dirname(file), manifest: inlined, lib: typeof entry === 'string' || entry.lib !== false});
       }

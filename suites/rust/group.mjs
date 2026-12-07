@@ -25,6 +25,7 @@ import {rustBuildsGo} from '../layout.mjs';
 import {childEnvironment, output} from '../lib.mjs';
 import {cargoCache} from './cache.mjs';
 import {cargoRecorded} from './units.mjs';
+import {keepClones} from './members.mjs';
 import {startServices} from '../services.mjs';
 import {cloneRepositories, fetchAccess, fetches, kindOf, libraries, parseGroup, platforms, renderWork, resultLine, workspaceDir} from '../go/group.mjs';
 import {parseGoMod} from '../go/modules.mjs';
@@ -121,16 +122,18 @@ export function goWork(workspace, goMod, taken) {
 const manifestOf = dir => { const file = path.join(dir, 'Cargo.toml'); return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null; };
 const readIn = dir => file => { const full = path.join(dir, file); return fs.existsSync(full) ? fs.readFileSync(full, 'utf8') : null; };
 
-export async function prepare(group, plan, platform, {root = '.', clones = defaultClones(), url, env} = {}) {
+// fetch is how the repositories are fetched: a fresh clone (the prepare step), or the copy's kept
+// clones moved to these commits (the test step, members.mjs keepClones).
+export async function prepare(group, plan, platform, {root = '.', clones = defaultClones(), url, env, fetch = cloneRepositories} = {}) {
   const repos = fetches(group, plan, platform, 'cargo');
-  await cloneRepositories(repos, {root: clones, url, env});
+  await fetch(repos, {root: clones, url, env});
   // The Go-building workspaces' Go modules, cloned beside the rest.
   const goBuilding = workspaces(group, plan, platform, root, clones).filter(workspace => !gba(workspace.dir) && rustBuildsGo(manifestOf(workspace.dir), readIn(workspace.dir)));
   const goTakes = new Map();
   for (const workspace of goBuilding) goTakes.set(workspace.patch, goTaken(fs.readFileSync(path.join(workspace.dir, 'go.mod'), 'utf8'), goModules(group, root, clones)));
   const cloned = new Set([group.repo, ...repos.map(entry => entry.repo)]), more = new Map();
   for (const taken of goTakes.values()) for (const module of taken) if (!cloned.has(module.repo) && !more.has(module.repo)) more.set(module.repo, module.sha);
-  if (more.size) await cloneRepositories([...more].map(([repo, sha]) => ({repo, sha})), {root: clones, url, env});
+  if (more.size) await fetch([...more].map(([repo, sha]) => ({repo, sha})), {root: clones, url, env});
   const nodes = rustNodes(group, plan, platform, root, clones);
   fs.mkdirSync(path.join(root, workspaceDir), {recursive: true});
   const written = [];
@@ -302,9 +305,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     // compiled 2,430 crates in 26 minutes on Windows, 2,348 of them third-party or ours at pinned
     // commits. A run overlapping another (a batch and a pull request) takes the next copy. On Linux
     // this runs the command again under flock and exits with it, so it comes first.
-    cargoCache(`group-${platform}`, undefined, `check-test-${platform}-${process.platform}`);
-    const members = await test(group, plan, platform);
-    const tested = world ? await testWorld(group, world, platform) : {};
+    const {members: clones} = cargoCache(`group-${platform}`, undefined, `check-test-${platform}-${process.platform}`);
+    // The members are built from the copy's kept clones (rust/members.mjs, PIPT-135), moved to this
+    // run's commits, and every patch and go.work prepared again to name them; the prepare step's
+    // clones in the job's temp folder are left. The test step's read token fetches.
+    const access = fetchAccess({...process.env, TOKEN: process.env.TOKEN || process.env.PRIVATE_GIT_TOKEN});
+    await keepClones(clones, async fetch => {
+      await prepare(group, plan, platform, {...access, clones, fetch});
+      if (world) await prepareWorld(group, world, platform, {...access, clones, fetch});
+    });
+    const members = await test(group, plan, platform, {clones});
+    const tested = world ? await testWorld(group, world, platform, {clones}) : {};
     if ([...Object.values(members), ...Object.values(tested)].some(member => member.result === 'fail')) process.exitCode = 1;
   } else throw new Error('group.mjs prepare <platform> | services | test <platform>');
 }

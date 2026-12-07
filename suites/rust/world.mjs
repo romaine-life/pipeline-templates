@@ -199,15 +199,17 @@ const patchOf = (member, root) => path.resolve(root, workspaceDir, `world-patch-
 
 // Clone the members tested on platform that the batch didn't change (the changed ones are the
 // group's libraries, cloned by rust/group.mjs prepare at their batch commits), and keep the lock.
-export async function prepareWorld(group, world, platform, {root = '.', clones = defaultClones(), url, env} = {}) {
+// fetch is how: a fresh clone (the prepare step), or the copy's kept clones moved to these commits
+// (the test step, members.mjs keepClones).
+export async function prepareWorld(group, world, platform, {root = '.', clones = defaultClones(), url, env, fetch = cloneRepositories} = {}) {
   fs.mkdirSync(path.join(root, workspaceDir), {recursive: true});
   fs.copyFileSync(path.join(root, 'Cargo.lock'), worldLockFile(root));
   const repos = world.members.filter(member => member[platform] && !member.changed).map(({repo, sha}) => ({repo, sha}));
   const pinned = (world.pinned || []).filter(member => member[platform]).map(({repo, sha}) => ({repo, sha}));
-  if (repos.length) await cloneRepositories(repos, {root: clones, url, env});
+  if (repos.length) await fetch(repos, {root: clones, url, env});
   // A member the batch doesn't test that can't be fetched only leaves the pin (testWorld takes the
   // clones that hold a Cargo.toml), said here.
-  if (pinned.length) await cloneRepositories(pinned, {root: clones, url, env, limit: 8}).catch(error => console.log(`::warning title=World pin incomplete::${error.message}`));
+  if (pinned.length) await fetch(pinned, {root: clones, url, env, limit: 8}).catch(error => console.log(`::warning title=World pin incomplete::${error.message}`));
   console.log(`${platform}: ${world.members.filter(member => member[platform]).length} world members to test (${repos.length} cloned at the world's commits), and ${pinned.length} more whose features the build takes in`);
 }
 
@@ -321,8 +323,11 @@ async function testTogether(group, members, {root, clones, run, workspaceOf, bas
     return await testAll(members, packagesOf, {dir, patch, run, env: all, pin});
   } catch (error) {
     console.log(`::warning title=World members tested one by one::${error.message}; each member's own workspace is tested instead`);
-    restore?.();
     return null;
+  } finally {
+    // The clones are kept for the next run (members.mjs): each manifest goes back as it was, with
+    // its time, so the next checkout finds it unchanged.
+    restore?.();
   }
 }
 

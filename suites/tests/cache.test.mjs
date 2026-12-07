@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {boundCopies, cargoHomeFor, claimCopy, execArgs, execHome, execRecorded, freeFloor, homeUsable, lockPackages, recordedHome, seedCopy, seedDonors, sweepCopy, targetDirectory, testCopy, unitFolders} from '../rust/cache.mjs';
+import {boundCopies, cargoHomeFor, claimCopy, execArgs, execHome, execRecorded, freeFloor, homeUsable, lockPackages, memberClones, recordedHome, removeCopy, seedCopy, seedDonors, sweepCopy, targetDirectory, testCopy, unitFolders} from '../rust/cache.mjs';
 import {cacheRoot} from '../lib.mjs';
 import {endStray, strayBuild} from './stray-build.mjs';
 const day = 24 * 3600 * 1000;
@@ -469,4 +469,49 @@ test('exec exits with the refusal and releases its copy the moment a build is ki
     const claims = fs.readdirSync(path.join(root, 'cache', 'cargo-target'), {recursive: true}).filter(file => file.endsWith('.claim'));
     assert.deepEqual(claims, [], 'the copy is released');
   } finally { endStray(pid); fs.rmSync(root, {recursive: true, force: true, maxRetries: 5}); }
+});
+
+// PIPT-135: a copy's member clones are its own, one folder per copy, and go when the copy goes.
+test("each copy has its own member clones, which go with the copy and with its toolchain", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-members-')), saved = process.env.CI_CACHE_ROOT;
+  process.env.CI_CACHE_ROOT = path.join(tmp, 'cache');
+  try {
+    const first = memberClones('ix-ix', '1.100.0', 'check-test-windows-win32'), second = memberClones('ix-ix', '1.100.0', 'check-test-windows-win32.2');
+    assert.notEqual(first, second, 'an overflow copy has its own');
+    assert.notEqual(memberClones('ix-ix', '1.101.0', 'check-test-windows-win32'), first);
+    assert.equal(memberClones('ix-ix', '1.100.0', 'check-test-windows-win32.removing'), first, 'a copy being removed names the same clones');
+    assert.ok(first.length - path.join(tmp, 'cache').length <= 'cargo-members'.length + 14, 'a short path: a deep member file must stay under 260 characters');
+    const root = path.join(tmp, 'cache', 'cargo-target');
+    for (const copy of ['check-test-windows-win32', 'check-test-windows-win32.2']) {
+      fs.mkdirSync(path.join(root, 'ix-ix', '1.100.0', copy), {recursive: true});
+      fs.mkdirSync(path.join(memberClones('ix-ix', '1.100.0', copy), '_group', 'ix', 'roles'), {recursive: true});
+    }
+    assert.ok(removeCopy({repo: 'ix-ix', dir: path.join(root, 'ix-ix', '1.100.0', 'check-test-windows-win32.2'), copy: 'check-test-windows-win32.2'}));
+    assert.equal(fs.existsSync(second), false);
+    assert.ok(fs.existsSync(first), "another copy's clones stay");
+    targetDirectory(path.join(root, 'ix-ix'), '1.101.0', 'check-test-windows-win32');
+    assert.equal(fs.existsSync(first), false, "an old toolchain's copies' clones go with it");
+  } finally {
+    if (saved === undefined) delete process.env.CI_CACHE_ROOT; else process.env.CI_CACHE_ROOT = saved;
+    fs.rmSync(tmp, {recursive: true, force: true});
+  }
+});
+test("the copy a run holds names its member clones", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-members-held-'));
+  try {
+    const script = path.join(root, 'job.mjs');
+    fs.writeFileSync(script, `import {cargoCache} from ${JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '../rust/cache.mjs')).href)};
+process.stdout.write(JSON.stringify(cargoCache('group-windows', '1.100.0', 'check-test-windows-win32')) + '\\n');
+`);
+    const env = {...process.env, CI_CACHE_ROOT: path.join(root, 'cache'), RUNNER_TEMP: path.join(root, 'temp'), GITHUB_JOB: 'rust-windows', GITHUB_REPOSITORY: 'ix/ix', CI_ALLOW_COLD: 'test'};
+    for (const name of ['CI_CARGO_LOCKED', 'CI_CARGO_COPY', 'CI_REPOSITORY']) delete env[name];
+    const run = spawnSync(process.execPath, [script], {cwd: root, env, encoding: 'utf8'});
+    assert.equal(run.status, 0, run.stderr);
+    const held = JSON.parse(run.stdout.split('\n')[0]);
+    assert.equal(held.dir, path.join(root, 'cache', 'cargo-target', 'ix-ix', '1.100.0', held.copy));
+    const saved = process.env.CI_CACHE_ROOT;
+    process.env.CI_CACHE_ROOT = path.join(root, 'cache');
+    try { assert.equal(held.members, memberClones('ix-ix', '1.100.0', held.copy)); }
+    finally { if (saved === undefined) delete process.env.CI_CACHE_ROOT; else process.env.CI_CACHE_ROOT = saved; }
+  } finally { fs.rmSync(root, {recursive: true, force: true}); }
 });

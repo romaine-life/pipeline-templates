@@ -32,6 +32,18 @@ export function reportBuild(r, {env = process.env, log = console.log, quiet = co
   if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, `${unexpected ? '**Cold where warm was expected.** ' : ''}${text}\n\n`);
 }
 
+// A copy's member clones (rust/members.mjs, PIPT-135): the group test's clones of the repositories
+// it builds as path packages, kept beside the copy so their folders and file times hold from run to
+// run, and used only while a run holds the copy. They sit at a short path, not inside the copy: a
+// member's deepest file (ix/atuin's test fixtures) is 179 characters below its clone, which under a
+// copy's folder passes Windows' 260-character limit. Named by the copy's repository, toolchain and
+// name (a `.removing` copy's are its own), and removed with the copy (removeCopy, targetDirectory).
+const bare = name => name.replace(/\.removing$/, '');
+export const memberClones = (repo, toolchain, copy) => path.join(cacheRoot(), 'cargo-members', hash(`${repo}/${bare(toolchain)}/${bare(copy)}`).slice(0, 12));
+// What a folder's removal takes along, removed by the same command so that a run claiming the copy
+// next never finds its clones half gone: `node -e removeAll <dir>...`.
+const removeAll = 'for (const dir of process.argv.slice(1)) require("node:fs").rmSync(dir, {recursive:true,force:true})';
+
 export function targetDirectory(root, toolchain, job) {
   if (![toolchain, job].every(v => /^[\w.+-]+$/.test(v))) throw new Error('invalid Cargo cache key');
   const dir = path.join(root, toolchain, job);
@@ -40,10 +52,11 @@ export function targetDirectory(root, toolchain, job) {
     if (!entry.isDirectory() || entry.name === toolchain) continue;
     const old = path.resolve(root, entry.name);
     if (path.dirname(old) !== path.resolve(root)) throw new Error('Cargo cleanup escaped its repository');
+    // The old toolchain's copies' member clones go with it.
+    const clones = subfolders(old).map(copy => memberClones(path.basename(root), entry.name, copy));
     try {
       if (process.platform === 'linux') {
-        const result = spawnSync('flock', ['-n', '-x', `${old}.lock`, process.execPath, '-e',
-          'require("node:fs").rmSync(process.argv[1], {recursive:true,force:true})', old], {stdio:'inherit'});
+        const result = spawnSync('flock', ['-n', '-x', `${old}.lock`, process.execPath, '-e', removeAll, old, ...clones], {stdio:'inherit'});
         if (result.error) throw result.error;
         if (result.status !== 0) console.log(`Cargo cache still in use: ${entry.name}`);
         continue;
@@ -51,6 +64,7 @@ export function targetDirectory(root, toolchain, job) {
       const removing = old.endsWith('.removing') ? old : `${old}.removing`;
       if (old !== removing) fs.renameSync(old, removing);
       fs.rmSync(removing, {recursive: true});
+      for (const folder of clones) fs.rmSync(folder, {recursive: true, force: true});
     } catch (error) { console.log(`Cargo cache still in use: ${entry.name} (${error.code})`); }
   }
   return dir;
@@ -105,11 +119,12 @@ const lastUse = dir => { try { return fs.statSync(`${dir}.used`).mtimeMs; } catc
 const subfolders = dir => fs.readdirSync(dir, {withFileTypes: true}).filter(e => e.isDirectory()).map(e => e.name);
 export const driveSpace = dir => { const s = fs.statfsSync(dir); return s.bavail * s.bsize; };
 export function removeCopy({repo, dir, copy}) {
+  const clones = memberClones(repo, path.basename(path.dirname(dir)), copy);
   if (process.platform === 'linux') {
     // The lock file goes too, while still held, so its emptied folders can go; a run arriving
-    // later makes a new one.
+    // later makes a new one. The copy's member clones go under the same lock.
     const result = spawnSync('flock', ['-n', '-x', `${dir}.lock`, process.execPath, '-e',
-      'const fs = require("node:fs"); fs.rmSync(process.argv[1], {recursive:true,force:true}); fs.rmSync(`${process.argv[1]}.lock`, {force:true})', dir], {stdio: 'inherit'});
+      `${removeAll}; require("node:fs").rmSync(\`\${process.argv[1]}.lock\`, {force:true})`, dir, clones], {stdio: 'inherit'});
     if (result.error) throw result.error;
     if (result.status !== 0) return false;
   } else {
@@ -119,6 +134,7 @@ export function removeCopy({repo, dir, copy}) {
       const removing = dir.endsWith('.removing') ? dir : `${dir}.removing`;
       if (removing !== dir) fs.renameSync(dir, removing);
       fs.rmSync(removing, {recursive: true});
+      fs.rmSync(clones, {recursive: true, force: true});
     } catch (error) { console.log(`Cargo cache not removed: ${dir} (${error.code})`); return false; }
     finally { release(file); }
   }
@@ -391,6 +407,8 @@ export function cargoCache(job, toolchain = capture('rustc', ['--version']).repl
     process.env.CARGO_BUILD_BUILD_DIR = shared;
     process.env.CARGO_TARGET_DIR = localOutputs(repo, toolchain, copy);
   } else process.env.CARGO_TARGET_DIR = shared;
+  // The copy held, and the folder its member clones are kept in while it is (memberClones).
+  return {copy, dir: shared, members: memberClones(repo, toolchain, copy)};
 }
 
 // Where a local build (exec) puts its binaries: kept per copy, but under cargo-local-out, not
