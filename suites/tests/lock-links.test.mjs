@@ -78,7 +78,11 @@ test('a split whose requirements can\'t be read is warned of, not refused', asyn
   const said = [];
   const result = await requireLinks(batch16('0.54.0'), {index: index({}), manifests: async () => [], host, log: line => said.push(line)});
   assert.equal(result.unread.length, 1);
-  assert.ok(said.some(line => line.startsWith('::warning title=World lock link unread::wgpu-hal')));
+  assert.ok(said.some(line => line.startsWith('::warning title=World lock link unread::wgpu-hal') && line.includes('no manifest names it')));
+  // crates.io unreachable: warned of with its error, the batch goes on.
+  const down = await requireLinks(batch16('0.54.0'), {index: async () => { throw new Error('GET index.crates.io: HTTP 503'); }, manifests: async () => [], host, log: line => said.push(line)});
+  assert.equal(down.lowered.length, 0);
+  assert.ok(said.some(line => line.includes('HTTP 503')));
 });
 
 test("Cargo requirements and the sparse index's layout", () => {

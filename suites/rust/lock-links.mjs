@@ -1,7 +1,7 @@
 // The world's lock links (PIPT-130, ORD-45; kb world-lock-lowered-link-refused): a
 // world batch refuses a Cargo.lock in which a package and one of its dependencies are linked to
-// two versions of a third crate when either one's own requirement accepts the other's version, read
-// from the lock in the batch's plan, before anything compiles.
+// two versions of a third crate when one side's own requirement accepts the other side's higher
+// version, read from the lock in the batch's plan, before anything compiles.
 //
 // Why: the world's lock holds many crates in more than one version (windows in six), legitimately:
 // a package needing windows 0.58 and another needing 0.62 each get theirs, as a fresh resolution
@@ -146,14 +146,19 @@ export const forgejoManifests = (token, base = server()) => {
   };
 };
 
-// A package's requirements on a crate (a list of Cargo requirements, possibly empty), or null when
-// they can't be read.
-// A package with no source is the root's own, read from the checkout (local: its Cargo.toml files).
+// A package's requirements on a crate: {reqs} (a list of Cargo requirements, possibly empty), or
+// {why} when they can't be read. A package with no source is the root's own, read from the
+// checkout (local: its Cargo.toml files). A failed read (crates.io or Forgejo unreachable) is
+// unread, not a failure of the batch: it is no defect of the lock's.
 async function requirements(pkg, crate, {index, manifests, local}) {
-  if (registry(pkg.source)) return registryRequirements(index, pkg, crate);
-  if (pkg.repo && pkg.commit) return manifestRequirements(await manifests(pkg.repo, pkg.commit), pkg, crate);
-  if (!pkg.source) return manifestRequirements(local, pkg, crate);
-  return null;
+  try {
+    const reqs = registry(pkg.source) ? await registryRequirements(index, pkg, crate)
+      : pkg.repo && pkg.commit ? manifestRequirements(await manifests(pkg.repo, pkg.commit), pkg, crate)
+      : !pkg.source ? manifestRequirements(local, pkg, crate) : null;
+    return reqs === null ? {why: `${pkg.name} ${pkg.version}: no manifest names it`} : {reqs};
+  } catch (error) {
+    return {why: `${pkg.name} ${pkg.version}: ${error.message}`};
+  }
 }
 
 // A side's requirements that hold it lower than they need to: each one accepting its linked
@@ -172,12 +177,11 @@ export async function checkLinks(lock, {index = crateIndex(), manifests, local =
   const all = splits(lockPackages(lock, host));
   const lowered = [], unread = [];
   await Promise.all(all.map(async split => {
-    const [packageReqs, dependencyReqs] = await Promise.all([requirements(split.package, split.crate, {index, manifests, local}), requirements(split.dependency, split.crate, {index, manifests, local})]);
-    if (dependencyReqs === null && packageReqs === null) { unread.push(split); return; }
-    const dependencyAccepts = loweredBy(dependencyReqs, split.dependencyVersion, split.packageVersion);
-    const packageAccepts = loweredBy(packageReqs, split.packageVersion, split.dependencyVersion);
+    const sides = await Promise.all([requirements(split.package, split.crate, {index, manifests, local}), requirements(split.dependency, split.crate, {index, manifests, local})]);
+    const packageAccepts = loweredBy(sides[0].reqs, split.packageVersion, split.dependencyVersion);
+    const dependencyAccepts = loweredBy(sides[1].reqs, split.dependencyVersion, split.packageVersion);
     if (dependencyAccepts.length || packageAccepts.length) lowered.push({...split, dependencyAccepts, packageAccepts});
-    else if (dependencyReqs === null || packageReqs === null) unread.push(split);
+    else if (sides.some(side => side.why)) unread.push({...split, why: sides.filter(side => side.why).map(side => side.why)});
   }));
   const order = (a, b) => key(a).localeCompare(key(b));
   return {splits: all.length, lowered: lowered.sort(order), unread: unread.sort(order)};
@@ -198,7 +202,7 @@ export function describeLowered(split) {
 export async function requireLinks(lock, {index, manifests, local, host, log = console.log}) {
   const result = await checkLinks(lock, {index, manifests, local, host});
   log(`world lock links: ${result.splits} splits (a package and its dependency on two versions of a crate), ${result.lowered.length} held apart by a link lower than its requirement allows`);
-  for (const split of result.unread) log(`::warning title=World lock link unread::${key(split)}: neither side's requirement could be read`);
+  for (const split of result.unread) log(`::warning title=World lock link unread::${key(split)}: requirement unread (${split.why.join('; ')})`);
   if (result.lowered.length) {
     for (const split of result.lowered) log(`::error title=World lock split::${describeLowered(split)}`);
     throw new Error(`the world's Cargo.lock links ${result.lowered.length} package(s) and their dependencies to two versions of a crate that one version would serve; types passed between them won't match (E0277, batch 16's gpu-allocator on windows 0.54 beside wgpu-hal on 0.62). Link each as said above.`);
