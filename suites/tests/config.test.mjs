@@ -181,11 +181,11 @@ test('Suite upkeep reads only what each repository carries: a gone CI_SUITES_REF
   assert.ok(calls.some(call => call.startsWith('POST romaine-life/pinned/actions/workflows/release%2Fdependencies.yml/')), 'the first pin is taken');
 });
 
-test("upkeep and take-ups act on the ordos organization's repositories as on romaine-life's and nelsong6's (ORD-23)", async () => {
+test("upkeep and take-ups act on the ix organization's repositories as on romaine-life's and nelsong6's, and no longer on ordos's (ORD-23, ORD-78)", async () => {
   const repo = (owner, name, more = {}) => ({full_name: `${owner}/${name}`, owner: {login: owner}, ...more});
-  const data = [repo('romaine-life', 'kb'), repo('nelsong6', 'tuner'), repo('ordos', 'sessions'), repo('someone', 'else'), repo('ordos', 'old', {archived: true})];
+  const data = [repo('romaine-life', 'kb'), repo('nelsong6', 'tuner'), repo('ix', 'sessions'), repo('ordos', 'gone'), repo('someone', 'else'), repo('ix', 'old', {archived: true})];
   const found = await ownedRepositories({token: 't', base: 'https://forgejo.example', get: async () => ({data})});
-  assert.deepEqual(found.map(r => r.full_name), ['romaine-life/kb', 'nelsong6/tuner', 'ordos/sessions']);
+  assert.deepEqual(found.map(r => r.full_name), ['romaine-life/kb', 'nelsong6/tuner', 'ix/sessions']);
 });
 
 // A test-tool- topic sets that tool up before the Rust tests on Linux (rust/tools.mjs, ORD-45).

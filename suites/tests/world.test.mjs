@@ -74,60 +74,60 @@ function fake(repos, files) {
 const repo = (full, topics = ['anvil-cargo'], extra = {}) => ({full_name: full, owner: {login: full.split('/')[0]}, default_branch: 'main', topics, ...extra});
 
 test('a member is found through the root, read as anvil reads it', async () => {
-  const {get} = fake([repo('ix/tuner'), repo('ordos/ordos'), repo('romaine-life/tool')],
-    {'ordos/ordos@main/Cargo.toml': rootToml, 'ordos/ordos@main/Cargo.lock': lock, 'romaine-life/tool@main/Cargo.toml': plainToml, 'ix/tuner@main/Cargo.toml': plainToml});
+  const {get} = fake([repo('ix/tuner'), repo('ix/ix'), repo('romaine-life/tool')],
+    {'ix/ix@main/Cargo.toml': rootToml, 'ix/ix@main/Cargo.lock': lock, 'romaine-life/tool@main/Cargo.toml': plainToml, 'ix/tuner@main/Cargo.toml': plainToml});
   const log = () => {};
-  assert.equal(await worldOf('ix/tuner', {token: 'read', get, base, log}), 'ordos/ordos');
-  assert.equal(await worldOf('ix/music-core', {token: 'read', get, base, log}), 'ordos/ordos');
+  assert.equal(await worldOf('ix/tuner', {token: 'read', get, base, log}), 'ix/ix');
+  assert.equal(await worldOf('ix/music-core', {token: 'read', get, base, log}), 'ix/ix');
   // The root names itself: its pull requests are checked in its world's batch too (PIPT-120).
-  assert.equal(await worldOf('ordos/ordos', {token: 'read', get, base, log}), 'ordos/ordos');
+  assert.equal(await worldOf('ix/ix', {token: 'read', get, base, log}), 'ix/ix');
   assert.equal(await worldOf('romaine-life/tool', {token: 'read', get, base, log}), '');
 });
 
 test('only a live repository of ours carrying anvil-cargo can be a root', async () => {
-  const files = {'ordos/ordos@main/Cargo.toml': rootToml, 'ordos/ordos@main/Cargo.lock': lock};
-  for (const root of [repo('ordos/ordos', ['ci-rust']), repo('ordos/ordos', ['anvil-cargo'], {archived: true}), repo('ordos/ordos', ['anvil-cargo'], {mirror: true}), {...repo('ordos/ordos'), owner: {login: 'stranger'}}]) {
+  const files = {'ix/ix@main/Cargo.toml': rootToml, 'ix/ix@main/Cargo.lock': lock};
+  for (const root of [repo('ix/ix', ['ci-rust']), repo('ix/ix', ['anvil-cargo'], {archived: true}), repo('ix/ix', ['anvil-cargo'], {mirror: true}), {...repo('ix/ix'), owner: {login: 'stranger'}}]) {
     const {get} = fake([root], files);
-    assert.equal(await worldOf('ordos/tuner', {token: 'read', get, base, log: () => {}}), '');
+    assert.equal(await worldOf('ix/tuner', {token: 'read', get, base, log: () => {}}), '');
   }
 });
 
 test('a root that keeps no Cargo.lock fails the scope rather than testing as though outside', async () => {
-  const {get} = fake([repo('ordos/ordos')], {'ordos/ordos@main/Cargo.toml': rootToml});
-  await assert.rejects(worldOf('ordos/tuner', {token: 'read', get, base, log: () => {}}), /keeps no Cargo.lock/);
+  const {get} = fake([repo('ix/ix')], {'ix/ix@main/Cargo.toml': rootToml});
+  await assert.rejects(worldOf('ix/tuner', {token: 'read', get, base, log: () => {}}), /keeps no Cargo.lock/);
 });
 
 test("a world member's rust suite builds and tests nothing of its own; outside a world it is unchanged", async () => {
-  const scope = async (cfg, world) => (await suiteScope('rust', {cfg, files: ['Cargo.toml', 'src/lib.rs'], base: 'HEAD', repository: 'ordos/tuner', world, passed: () => false})).outputs;
+  const scope = async (cfg, world) => (await suiteScope('rust', {cfg, files: ['Cargo.toml', 'src/lib.rs'], base: 'HEAD', repository: 'ix/tuner', world, passed: () => false})).outputs;
   const jobs = outputs => [outputs.world, outputs['test-linux'], outputs['test-windows'], outputs['service-test'], outputs.format];
-  const both = config('ordos/tuner', ['ci-rust', 'rust-test-linux', 'rust-test-windows'], {files: [], read: () => null});
+  const both = config('ix/tuner', ['ci-rust', 'rust-test-linux', 'rust-test-windows'], {files: [], read: () => null});
   assert.deepEqual(jobs(await scope(both, '')), ['', 'true', 'true', 'false', 'true']);
-  assert.deepEqual(jobs(await scope(both, 'ordos/ordos')), ['ordos/ordos', 'false', 'false', 'false', 'true']);
-  const services = config('ordos/kb', ['ci-rust', 'service-postgres'], {files: [], read: () => null});
+  assert.deepEqual(jobs(await scope(both, 'ix/ix')), ['ix/ix', 'false', 'false', 'false', 'true']);
+  const services = config('ix/kb', ['ci-rust', 'service-postgres'], {files: [], read: () => null});
   assert.deepEqual(jobs(await scope(services, '')), ['', 'false', 'false', 'true', 'true']);
-  assert.deepEqual(jobs(await scope(services, 'ordos/ordos')), ['ordos/ordos', 'false', 'false', 'false', 'true']);
+  assert.deepEqual(jobs(await scope(services, 'ix/ix')), ['ix/ix', 'false', 'false', 'false', 'true']);
 });
 
 test("a world member's pull request builds no release of its own; its merge's release still builds", async () => {
-  const auth = config('ordos/auth', ['ci-release', 'ci-rust', 'release-rust', 'rust-build-windows-amd64'], {files: [], read: () => null});
-  const scope = async (world, event) => (await suiteScope('release', {cfg: auth, files: ['Cargo.toml', 'src/main.rs'], base: 'HEAD', repository: 'ordos/auth', event, world, passed: () => false})).outputs;
+  const auth = config('ix/auth', ['ci-release', 'ci-rust', 'release-rust', 'rust-build-windows-amd64'], {files: [], read: () => null});
+  const scope = async (world, event) => (await suiteScope('release', {cfg: auth, files: ['Cargo.toml', 'src/main.rs'], base: 'HEAD', repository: 'ix/auth', event, world, passed: () => false})).outputs;
   const outside = await scope('', 'pull_request');
   assert.equal(outside.build, 'true');
-  const inside = await scope('ordos/ordos', 'pull_request');
-  assert.deepEqual([inside.world, inside.build, inside.package], ['ordos/ordos', 'false', 'false']);
+  const inside = await scope('ix/ix', 'pull_request');
+  assert.deepEqual([inside.world, inside.build, inside.package], ['ix/ix', 'false', 'false']);
   // A push (the batch's landing) releases as before, world or not.
-  assert.equal((await scope('ordos/ordos', 'push')).build, outside.build);
+  assert.equal((await scope('ix/ix', 'push')).build, outside.build);
 });
 
 test("a world member's pull request builds no image of its own; its merge's release still builds it", async () => {
-  const tuimail = config('ordos/tuimail', ['ci-cluster-service', 'ci-release', 'ci-rust', 'cluster-image', 'release-module'], {files: [], read: () => null});
-  const scope = async (world, event) => (await suiteScope('cluster-service', {cfg: tuimail, files: ['Dockerfile', 'k8s/deployment.yaml', 'ci/smoke/run.sh'], base: 'HEAD', repository: 'ordos/tuimail', event, world, passed: () => false})).outputs;
+  const tuimail = config('ix/tuimail', ['ci-cluster-service', 'ci-release', 'ci-rust', 'cluster-image', 'release-module'], {files: [], read: () => null});
+  const scope = async (world, event) => (await suiteScope('cluster-service', {cfg: tuimail, files: ['Dockerfile', 'k8s/deployment.yaml', 'ci/smoke/run.sh'], base: 'HEAD', repository: 'ix/tuimail', event, world, passed: () => false})).outputs;
   const outside = await scope('', 'pull_request');
   assert.deepEqual([outside.image, outside.manifests], ['true', 'true']);
-  const inside = await scope('ordos/ordos', 'pull_request');
+  const inside = await scope('ix/ix', 'pull_request');
   // check-manifests builds nothing, so it still runs.
-  assert.deepEqual([inside.world, inside.image, inside.smoke, inside.manifests], ['ordos/ordos', 'false', 'false', 'true']);
-  assert.equal((await scope('ordos/ordos', 'push')).image, outside.image);
+  assert.deepEqual([inside.world, inside.image, inside.smoke, inside.manifests], ['ix/ix', 'false', 'false', 'true']);
+  assert.equal((await scope('ix/ix', 'push')).image, outside.image);
 });
 
 test("the cluster-service suite's scope job reads world membership with a read token on a pull request", () => {
