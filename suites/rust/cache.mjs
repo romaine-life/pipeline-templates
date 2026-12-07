@@ -373,8 +373,18 @@ export function cargoCache(job, toolchain = capture('rustc', ['--version']).repl
   if (process.env.RUNNER_TEMP) {
     process.env.CARGO_BUILD_BUILD_DIR = shared;
     process.env.CARGO_TARGET_DIR = path.join(process.env.RUNNER_TEMP, 'cargo-target');
+  } else if (exec) {
+    // A local build's too, into a folder of its own outside the copies (localOutputs): its outputs
+    // in the copy were read as CI's. A build at 2026-12-06 23:47 left ordos.exe, its data and its
+    // crash helper in ix/ix's release copy, which every world release then published (ORD-97).
+    process.env.CARGO_BUILD_BUILD_DIR = shared;
+    process.env.CARGO_TARGET_DIR = localOutputs(repo, toolchain, copy);
   } else process.env.CARGO_TARGET_DIR = shared;
 }
+
+// Where a local build (exec) puts its binaries: kept per copy, but under cargo-local-out, not
+// cargo-target, whose every folder is a copy to claim, seed from or remove (boundCopies).
+export const localOutputs = (repo, toolchain, copy) => kept(`cargo-local-out/${repo}/${toolchain}/${copy}`);
 
 // The pull request's test job's copy (rust/ci.yml check-test-windows and check-test-linux): what
 // the PR test and the group test name in every run, and a local build's copy unless it names its own.
@@ -382,8 +392,9 @@ export const testCopy = (os = process.platform === 'win32' ? 'windows' : 'linux'
 
 // Any local build in the PC's one warm copy (PIPT-126): `node suites/rust/cache.mjs exec [--key
 // <copy>] [--allow-cold "<reason>"] -- <command> [args...]` claims the repository's copy (the PR
-// test's unless --key names another) as CI claims it, runs the command there with CARGO_TARGET_DIR
-// (and the build folder) on it, and exits with its status, the claim released. Where the PC is a
+// test's unless --key names another) as CI claims it, runs the command with Cargo's build-dir on it
+// and its outputs in a folder of its own (localOutputs), and exits with its status, the claim
+// released. Where the PC is a
 // Windows runner it is CI's own copy (lib.mjs cacheRoot); on Linux the claim is flock's, as in a
 // container. For a build an agent runs by hand or through a helper (the hub's remote-build), which
 // otherwise each kept a folder of their own and started cold. A cold build is refused (cold.mjs,

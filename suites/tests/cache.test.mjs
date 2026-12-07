@@ -332,19 +332,24 @@ test("a local build runs in the repository's PR test copy, claimed, and exits wi
     const env = {...process.env, CI_CACHE_ROOT: path.join(root, 'cache'), GITHUB_REPOSITORY: 'ordos/ordos', CI_CARGO_LOCKED: '1'};
     for (const name of ['CI_CARGO_COPY', 'CI_REPOSITORY', 'RUNNER_TEMP', 'GITHUB_JOB']) delete env[name];
     const cache = path.join(import.meta.dirname, '../rust/cache.mjs');
-    const script = 'process.stdout.write(process.env.CARGO_TARGET_DIR); process.exit(7)';
+    const script = 'process.stdout.write(JSON.stringify([process.env.CARGO_BUILD_BUILD_DIR, process.env.CARGO_TARGET_DIR])); process.exit(7)';
     const run = spawnSync(process.execPath, [cache, 'exec', '--', process.execPath, '-e', script], {cwd: root, env, encoding: 'utf8'});
     assert.equal(run.status, 7, run.stderr);
-    assert.match(run.stdout, new RegExp(`${testCopy().replace(/[.+-]/g, '\$&')}$`));
-    assert.ok(run.stdout.startsWith(path.join(root, 'cache', 'cargo-target', 'ordos-ordos')), run.stdout);
+    const [buildDir, targetDir] = JSON.parse(run.stdout);
+    // The compiled crates in the copy, Cargo's build-dir, as CI's builds keep them ...
+    assert.match(buildDir, new RegExp(`${testCopy().replace(/[.+-]/g, '\$&')}$`));
+    assert.ok(buildDir.startsWith(path.join(root, 'cache', 'cargo-target', 'ordos-ordos')), buildDir);
+    // ... and its binaries outside every copy, so nothing reads them as CI's (ORD-97).
+    assert.ok(targetDir.startsWith(path.join(root, 'cache', 'cargo-local-out', 'ordos-ordos')), targetDir);
+    assert.match(targetDir, new RegExp(`${testCopy().replace(/[.+-]/g, '\$&')}$`));
     // The copy records the CARGO_HOME its builds use, which seeding reads (seedDonors).
-    assert.ok(fs.readFileSync(`${run.stdout}.cargo-home`, 'utf8').endsWith('.cargo'), 'its CARGO_HOME recorded');
+    assert.ok(fs.readFileSync(`${buildDir}.cargo-home`, 'utf8').endsWith('.cargo'), 'its CARGO_HOME recorded');
     // A command line through the shell, as the hub's remote-build hands one over.
     const line = `"${process.execPath}" -e "process.exit(5)"`;
     assert.equal(spawnSync(process.execPath, [cache, 'exec', '--shell-env', 'BUILD_LINE'], {cwd: root, env: {...env, BUILD_LINE: line}}).status, 5);
     // The copy's recorded home is the one its builds use, whatever the caller's environment says
     // (the prebuild's home, another CARGO_HOME), and it stays recorded.
-    const copy = run.stdout, ci = path.join(root, 'ci-home'), other = path.join(root, 'other-home');
+    const copy = buildDir, ci = path.join(root, 'ci-home'), other = path.join(root, 'other-home');
     fs.mkdirSync(ci); fs.mkdirSync(other);
     fs.writeFileSync(`${copy}.cargo-home`, ci);
     const seen = 'process.stdout.write(JSON.stringify([process.env.CARGO_HOME, process.env.CI_CARGO_HOME_BESIDE ?? null]))';
