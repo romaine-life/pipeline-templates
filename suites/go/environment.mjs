@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import {capture} from '../lib.mjs';
 // Our Go modules' prefixes. A module is named for where it lives, forgejo.romaine.life/<owner>/
-// (AGT-85), its owner romaine-life or the ordos organization (ORD-23); github.com/romaine-life/ is
+// (AGT-85), its owner romaine-life or the ordos organization (ORD-23), renamed ix (ORD-78, whose
+// redirects keep the ordos names fetching); github.com/romaine-life/ is
 // the older name, after the GitHub push mirrors, which the modules named before it keep. All come
 // from Forgejo.
-export const moduleOwners = ['romaine-life', 'ordos'];
+export const moduleOwners = ['romaine-life', 'ordos', 'ix'];
 export const prefixes = [...moduleOwners.map(owner => `forgejo.romaine.life/${owner}/`), 'github.com/romaine-life/'];
 export const ours = path => prefixes.some(prefix => path.startsWith(prefix));
 // Our Go modules come from Forgejo through git, never through a Go

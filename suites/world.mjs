@@ -14,7 +14,7 @@ import {request} from './lib.mjs';
 import TOML from '@iarna/toml';
 
 export const cargoTopic = 'anvil-cargo';
-const owners = ['romaine-life', 'nelsong6', 'ordos'];
+const owners = ['romaine-life', 'nelsong6', 'ordos', 'ix'];
 export const server = (env = process.env) => (env.GITHUB_SERVER_URL || 'https://forgejo.romaine.life').replace(/\/$/, '');
 
 // The runner label of the machine that builds the world on Windows (PIPT-123, nelsong6/forgejo-runner

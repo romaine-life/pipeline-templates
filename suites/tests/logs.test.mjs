@@ -92,6 +92,14 @@ test('an exemption covers its paths, or its whole repository, and nothing else',
   assert.deepEqual(scan(tree, {repository: 'romaine-life/other', list}), []);
 });
 
+test('an exemption named under ix covers its repository still running as ordos, before its transfer (ORD-78)', () => {
+  const tree = {'main.go': 'package main\n\nimport "log"\n'};
+  const list = [{repo: 'ix/probe', reason: 'r'}];
+  assert.deepEqual(scan(tree, {repository: 'ordos/probe', list}), []);
+  assert.deepEqual(scan(tree, {repository: 'ix/probe', list}), []);
+  assert.deepEqual(scan(tree, {repository: 'romaine-life/probe', list}), ['main.go:3']);
+});
+
 test('every exemption says why', () => {
   for (const e of exemptions()) {
     assert.match(e.repo, /^[\w.-]+\/[\w.-]+$/, JSON.stringify(e));

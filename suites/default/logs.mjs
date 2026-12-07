@@ -16,8 +16,11 @@ export const exemptions = (file = exemptionsFile) => readJSON(file).exemptions;
 
 // Tests can't write a shipped log; nor can what's vendored, or the suites' own checkout.
 const skipped = [...unshipped, '**/node_modules/**', 'vendor/**', '_ci/**'];
+// The ordos organization is ix now (ORD-78): an entry names its repository there, and a run
+// still under the old owner, before its transfer, is the same repository.
+const repoKey = name => name.toLowerCase().replace(/^ordos\//, 'ix/');
 export function exempt(file, repository, list) {
-  return list.some(e => e.repo.toLowerCase() === repository.toLowerCase() && (!e.paths || e.paths.some(p => matches(file, p))));
+  return list.some(e => repoKey(e.repo) === repoKey(repository) && (!e.paths || e.paths.some(p => matches(file, p))));
 }
 
 const docs = 'see docs/app-logs.md in romaine-life/log-ship';
@@ -26,8 +29,8 @@ const lineOf = (text, index) => text.slice(0, index).split('\n').length;
 const uncommented = (text, marker) => text.split('\n').map(line => marker.test(line) ? '' : line).join('\n');
 // A file that writes through logline (a backend handing the log crate's records to it, a
 // run log of logline.Format lines appended in one write) is a bridge to it, not around it.
-// logline moved into the ordos organization (ORD-23): its old spelling holds until every user has taken the new one.
-const usesLogline = {go: /"(?:github\.com\/romaine-life|forgejo\.romaine\.life\/ordos)\/logline"/, rust: /\blogline::/, js: /['"]@(?:romaine-life|ordos)\/logline['"]/};
+// logline moved into the ordos organization (ORD-23), then ix (ORD-78): each old spelling holds until every user has taken the new one.
+const usesLogline = {go: /"(?:github\.com\/romaine-life|forgejo\.romaine\.life\/(?:ordos|ix))\/logline"/, rust: /\blogline::/, js: /['"]@(?:romaine-life|ordos|ix)\/logline['"]/};
 const logFile = /["'`][^"'`\n]*\.log(?:\.old)?["'`]/;
 
 function goFindings(file, text) {

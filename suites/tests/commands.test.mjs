@@ -172,7 +172,7 @@ test("an image that requires our Go modules gets them from Forgejo, signed in th
   const {result,trace} = probe('cluster-service/image.mjs',['check'],{...tracked,VERSION:'',PRIVATE_GO_TOKEN:'t0k'},cfg,{'go.mod':goMod});
   assert.equal(result.status,0,result.stderr);
   const build = trace.find(t=>t.command==='docker' && t.args[0]==='build');
-  for (const arg of ['GOPRIVATE=forgejo.romaine.life/romaine-life/*,forgejo.romaine.life/ordos/*,github.com/romaine-life/*','GONOSUMDB=forgejo.romaine.life/romaine-life/*,forgejo.romaine.life/ordos/*,github.com/romaine-life/*','id=go-private-git,env=GO_PRIVATE_GIT']) assert.ok(build.args.includes(arg),arg);
+  for (const arg of ['GOPRIVATE=forgejo.romaine.life/romaine-life/*,forgejo.romaine.life/ordos/*,forgejo.romaine.life/ix/*,github.com/romaine-life/*','GONOSUMDB=forgejo.romaine.life/romaine-life/*,forgejo.romaine.life/ordos/*,forgejo.romaine.life/ix/*,github.com/romaine-life/*','id=go-private-git,env=GO_PRIVATE_GIT']) assert.ok(build.args.includes(arg),arg);
   const header = Buffer.from('x-access-token:t0k').toString('base64');
   assert.equal(build.args.some(arg=>arg.includes('t0k') || arg.includes(header)),false,'the token is no build argument');
   assert.match(build.goPrivateGit,/\[url "https:\/\/forgejo\.romaine\.life\/romaine-life\/"\]\n\tinsteadOf = "https:\/\/github\.com\/romaine-life\/"/);
