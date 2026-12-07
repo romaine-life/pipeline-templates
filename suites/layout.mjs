@@ -196,8 +196,7 @@ export function rustBuildsGo(text, read = readFile) {
 export const rustPublishesPdb = text => rustFlag(text, 'pdb');
 // Whether a Rust build makes files with programs beyond cargo: the same table's `make = true`.
 // ordos's build.rs runs the makes its components declare (music-core's model through uv and
-// pwsh; browser-test's Linux file through cargo-zigbuild), so the jobs that build it set up uv
-// and put zig and cargo-zigbuild on PATH (rust/environment.mjs makeTools), on Windows as on Linux.
+// pwsh), so the jobs that build it set up uv.
 export const rustMakes = text => rustFlag(text, 'make');
 // Whether a Rust build holds other repositories' components and hands each its own stamp when
 // it runs: the same table's `stamp-at-run = true`. ordos builds every component into one

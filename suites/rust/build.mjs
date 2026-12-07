@@ -53,13 +53,11 @@ let build='build',buildTarget=target;
 async function setup() {
   // A build that runs Go (ordos) reaches our Go modules first; the Cargo sign-in is added after it.
   if (go) Object.assign(process.env, goBuildEnvironment(fs.readFileSync('go.mod', 'utf8')));
-  // A build that makes files with zig and cargo-zigbuild (ordos) has them on PATH.
-  if (rustMakes(manifest)) await makeTools();
   rustEnvironment();
   if(part?.glibc) {
     // cargo-zigbuild with zig as C toolchain and linker: it links another architecture, and holds
     // the binary to the declared glibc (target.2.35), which a build on the runner's own glibc can't.
-    if(!rustMakes(manifest))await makeTools();
+    await makeTools();
     build='zigbuild';buildTarget=`${target}.${part.glibc}`;
   }
   if(target==='aarch64-pc-windows-msvc' && !process.env.CC_aarch64_pc_windows_msvc) {

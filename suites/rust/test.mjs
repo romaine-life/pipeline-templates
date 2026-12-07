@@ -4,9 +4,9 @@ import {cargoCompanions} from './companions.mjs';
 import {patchIntoConfig} from './group.mjs';
 import {cargoCache, testCopy} from './cache.mjs';
 import fs from 'node:fs';
-import {goBuildEnvironment, makeTools, rustEnvironment} from './environment.mjs';
+import {goBuildEnvironment, rustEnvironment} from './environment.mjs';
 import {gbaFolders} from './gba.mjs';
-import {rustBuildsGo, rustMakes} from '../layout.mjs';
+import {rustBuildsGo} from '../layout.mjs';
 import {config} from '../config.mjs';
 import {testToolEnvironment} from './tools.mjs';
 import {testDownloadEnvironment} from './downloads.mjs';
@@ -16,8 +16,6 @@ const start = Date.now();
 // A build that runs Go (ordos) reaches our Go modules first; the Cargo sign-in is added after it.
 const manifest = fs.existsSync('Cargo.toml') ? fs.readFileSync('Cargo.toml', 'utf8') : null;
 if (rustBuildsGo(manifest)) Object.assign(process.env, goBuildEnvironment(fs.readFileSync('go.mod', 'utf8')));
-// A build that makes files with zig and cargo-zigbuild (ordos, layout.mjs rustMakes) has them on PATH.
-if (rustMakes(manifest)) await makeTools();
 rustEnvironment();
 // The copy is the pull request's test job's in every run, a check on a PC included, so a local
 // check builds in CI's warm copy where the PC is a runner (PIPT-126).
