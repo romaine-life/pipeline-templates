@@ -15,6 +15,7 @@
 // rewritten manifest keeps its time: cargo reruns a build script that names no rerun-if-changed
 // whenever any file of its package is newer than its last run, a manifest included, so a manifest
 // written new each run would rebuild its package every run.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import TOML from '@iarna/toml';
@@ -126,6 +127,30 @@ export function pinFiles(packages) {
   return [[path.join(pinName, 'Cargo.toml'), TOML.stringify(pin)], [path.join(pinName, 'lib.rs'), ''], ...files];
 }
 
+// The times makeWorkspace's restore puts back, kept in a file beside the workspace as it goes: a run
+// cancelled before its end (a batch's other platform failing stops it, stop-run.mjs) never restores,
+// and the next run's checkout then writes each changed manifest new. That run reads the file before
+// its clones move (members.mjs keepClones) and gives each manifest whose content is again what it
+// was its time back (restoreTimes). Each entry is {file, mtime (ms), hash (sha256 of its bytes)}.
+export const timesFile = dir => path.join(dir, '.member-workspace-times.json');
+export const contentHash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+export function readTimes(dir) {
+  try { const entries = JSON.parse(fs.readFileSync(timesFile(dir), 'utf8')); return Array.isArray(entries) ? entries : []; }
+  catch { return []; }
+}
+// Each file whose bytes are again those recorded gets its recorded time; returns how many did.
+export function restoreTimes(entries) {
+  let restored = 0;
+  for (const {file, mtime, hash} of entries) {
+    try {
+      if (contentHash(fs.readFileSync(file)) !== hash || fs.statSync(file).mtimeMs === mtime) continue;
+      fs.utimesSync(file, mtime / 1000, mtime / 1000);
+      restored++;
+    } catch { /* gone, or changed: the checkout's time stands */ }
+  }
+  return restored;
+}
+
 // The generated workspace's manifest: its members as paths from its folder.
 export function workspaceManifest(dir, packageDirs) {
   const members = [...new Set(packageDirs.map(pkg => slash(path.relative(dir, pkg))))].sort();
@@ -146,6 +171,11 @@ export function makeWorkspace(dir, repositories, {lock, config = null, pin = fal
     if (saved.has(file)) return;
     const stat = fs.statSync(file, {throwIfNoEntry: false});
     saved.set(file, stat ? {text: fs.readFileSync(file), atime: stat.atime, mtime: stat.mtime} : null);
+    if (!stat) return;
+    // Recorded before the file changes, for a run that never reaches restore (timesFile).
+    const times = [...saved].filter(([, was]) => was).map(([name, was]) => ({file: name, mtime: was.mtime.getTime(), hash: contentHash(was.text)}));
+    fs.mkdirSync(dir, {recursive: true});
+    fs.writeFileSync(timesFile(dir), JSON.stringify(times));
   };
   const timeOf = file => saved.get(file)?.mtime ?? fs.statSync(file).mtime;
   const restore = () => {
@@ -155,6 +185,7 @@ export function makeWorkspace(dir, repositories, {lock, config = null, pin = fal
       fs.utimesSync(file, was.atime, was.mtime);
     }
     for (const [file] of saved) fs.rmSync(`${file}.member-workspace`, {force: true});
+    fs.rmSync(timesFile(dir), {force: true});
   };
   try {
     const packageDirs = [], pinned = [];

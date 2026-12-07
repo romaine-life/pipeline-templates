@@ -120,3 +120,27 @@ test("the members' workspace keeps each manifest's time, and puts each back with
     assert.equal(fs.existsSync(path.join(dir, 'Cargo.toml')), false);
   } finally { fs.rmSync(tmp, {recursive: true, force: true}); }
 });
+
+// A batch whose other platform failed is cancelled before it puts the manifests back; the next run
+// gives each manifest it rewrote, unchanged since, its time back.
+test("manifests a cancelled run left rewritten get their times back after the next checkout", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rust-members-cancel-'));
+  try {
+    const up = upstream(tmp), root = path.join(tmp, 'kept');
+    const sha = up.commit('ix/music', {'Cargo.toml': '[workspace]\nmembers = ["core"]\n\n[workspace.package]\nversion = "1.0.0"\n', 'core/Cargo.toml': '[package]\nname = "core"\nversion.workspace = true\n', 'core/src/lib.rs': ''});
+    const fetchAll = fetch => fetch([{repo: 'ix/music', sha}], {root, url: up.url});
+    await quiet(() => keepClones(root, fetchAll));
+    const repo = cloneDir(root, 'ix/music'), core = path.join(repo, 'core', 'Cargo.toml'), top = path.join(repo, 'Cargo.toml');
+    for (const file of [core, top]) fs.utimesSync(file, old, old);
+    makeWorkspace(path.join(root, '_group'), [{repo: 'ix/music', root: repo, packages: [core]}], {lock: 'version = 4\n'}); // never restored
+    assert.equal(fs.existsSync(top), false);
+    const logs = [];
+    const log = console.log; console.log = line => logs.push(line);
+    try { await keepClones(root, fetchAll); } finally { console.log = log; }
+    assert.match(text(core), /version\.workspace = true/, 'the checkout put the manifest back');
+    assert.equal(mtime(core), old.getTime());
+    assert.equal(mtime(top), old.getTime());
+    assert.match(logs.at(-1), /2 of 2 manifests a cancelled run left given their times back/);
+    assert.equal(fs.existsSync(path.join(root, '_group', '.member-workspace-times.json')), false);
+  } finally { fs.rmSync(tmp, {recursive: true, force: true}); }
+});

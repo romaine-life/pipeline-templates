@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {cloneRepositories, workspaceDir} from '../go/group.mjs';
+import {readTimes, restoreTimes} from './world-workspace.mjs';
 
 // A git command's stdout; rejects with its stderr. safe.directory: the folder outlives the job, and
 // a runner account change shouldn't make git refuse it.
@@ -112,13 +113,17 @@ export function pruneClones(root, wanted) {
 }
 
 // Runs prepareAll(fetch) with a fetch that keeps root's clones (syncRepositories), then prunes every
-// repository it didn't fetch. Returns the repositories it fetched.
+// repository it didn't fetch. A run cancelled before it put the members' manifests back left their
+// times recorded (world-workspace.mjs timesFile): read first, since the prune removes the file, and
+// given back after the checkout to each manifest it left as it was. Returns the repositories it
+// fetched.
 export async function keepClones(root, prepareAll) {
-  const wanted = new Set();
+  const wanted = new Set(), times = readTimes(path.join(root, workspaceDir));
   const fetch = (repos, options) => { for (const {repo} of repos) wanted.add(repo); return syncRepositories(repos, {...options, root}); };
   const started = Date.now();
   await prepareAll(fetch);
   const removed = pruneClones(root, wanted);
-  console.log(`member clones kept in ${root}: ${wanted.size} repositories (${((Date.now() - started) / 1000).toFixed(0)}s)${removed.length ? `; removed ${removed.join(', ')}` : ''}`);
+  const restored = times.length ? restoreTimes(times) : 0;
+  console.log(`member clones kept in ${root}: ${wanted.size} repositories (${((Date.now() - started) / 1000).toFixed(0)}s)${removed.length ? `; removed ${removed.join(', ')}` : ''}${times.length ? `; ${restored} of ${times.length} manifests a cancelled run left given their times back` : ''}`);
   return wanted;
 }
