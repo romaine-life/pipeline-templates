@@ -568,9 +568,14 @@ jobs:
     - uses: ./_ci/actions/suite
     # waits: each PC's at-update run, and a woken PC coming up (AHT-183).
     - run: node _ci/suites/release/deliver.mjs
+      id: deliver
       env:
         TOKEN: ${{ secrets.GITHUB_TOKEN }}
         VERSION: ${{ needs.finalize.outputs.tag }}
+    # Each PC's delivery: when it started and ended, its result, and the roles its move moved
+    # (deliver.mjs deliveryRecord, ORD-126), which `pull-request change` reads.
+    outputs:
+      delivery: ${{ steps.deliver.outputs.delivery }}
   # A job of its own, after the PCs have the release: a cleanup that fails shows as this
   # run's failure without holding back the PCs' update or reading as theirs.
   deliver-prune:

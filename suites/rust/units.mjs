@@ -17,6 +17,7 @@ import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {childEnvironment} from '../lib.mjs';
 import {judgeUnit, killTree, watchedCopy} from './cold.mjs';
+import {cargoTimeline, measureFile, measuredEnv, note} from './measure.mjs';
 
 const building = new Set(['build', 'check', 'clippy', 'test', 'bench', 'doc', 'run', 'rustc', 'rustdoc', 'zigbuild']);
 export const messageFormat = '--message-format=json-render-diagnostics';
@@ -72,8 +73,14 @@ export const buildFolder = (env = process.env) => path.resolve(env.CARGO_BUILD_B
 
 // The filter writing to the run's record (CI_CARGO_USES) and passing other lines to write; each
 // batch of record lines is also handed to recorded (coldGuard).
+// A measured step (measure.mjs) is handed the same lines, for what its build compiled against what
+// the batch changed.
 export const recordingFilter = (env = process.env, write = text => process.stdout.write(text), recorded = null) =>
-  messageFilter({out: write, buildDir: buildFolder(env), record: lines => { fs.appendFileSync(env.CI_CARGO_USES, lines.map(line => `${line}\n`).join('')); recorded?.(lines); }});
+  messageFilter({out: write, buildDir: buildFolder(env), record: lines => {
+    fs.appendFileSync(env.CI_CARGO_USES, lines.map(line => `${line}\n`).join(''));
+    if (measureFile(env)) note({kind: 'units', buildDir: buildFolder(env), lines}, env);
+    recorded?.(lines);
+  }});
 
 // CI's cold check (cold.mjs judgeUnit, PIPT-134) on the build child is running: each third-party
 // unit cargo compiled is judged against the claimed copy's baseline, and at a cold one the build's
@@ -121,15 +128,22 @@ export function summarize(text) {
 // Runs cargo in cwd with env, its stdout read through the recording filter when it builds in a kept
 // copy; resolves with its exit status.
 // stderr, when given, is also handed each chunk of cargo's stderr, which still reaches the log.
+// In a measured step (measure.mjs, CI_MEASURE) cargo's stderr is read too, its progress bar drawn
+// and dropped, so the run's phases, units and test executables are timed; its other lines reach
+// the log as before.
 export function cargoRecorded(args, {cwd, env = process.env, stderr} = {}) {
-  const tracked = builds(args, env);
+  const tracked = builds(args, env), measured = Boolean(measureFile(env));
   return new Promise((resolve, reject) => {
-    const child = spawn('cargo', tracked ? withMessages(args) : args, {cwd, env, stdio: ['inherit', tracked ? 'pipe' : 'inherit', stderr ? 'pipe' : 'inherit']});
+    const child = spawn('cargo', tracked ? withMessages(args) : args, {cwd, env: measuredEnv(env), stdio: ['inherit', tracked ? 'pipe' : 'inherit', stderr || measured ? 'pipe' : 'inherit']});
     const filter = tracked ? recordingFilter(env, undefined, coldGuard(child, env)) : null;
+    const timeline = measured ? cargoTimeline(args, {env}) : null;
     if (filter) { child.stdout.setEncoding('utf8'); child.stdout.on('data', chunk => filter.write(chunk)); }
-    if (stderr) { child.stderr.setEncoding('utf8'); child.stderr.on('data', chunk => { process.stderr.write(chunk); stderr(chunk); }); }
+    if (stderr || measured) {
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', chunk => { if (timeline) timeline.write(chunk); else process.stderr.write(chunk); stderr?.(chunk); });
+    }
     child.on('error', reject);
-    child.on('close', status => { filter?.end(); resolve(status); });
+    child.on('close', status => { filter?.end(); timeline?.finish(status); resolve(status); });
   });
 }
 

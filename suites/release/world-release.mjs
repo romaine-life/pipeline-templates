@@ -36,6 +36,7 @@ import {fetchAccess, libraries, kindOf, parseGroup} from '../go/group.mjs';
 import {addGitConfig} from '../rust/environment.mjs';
 import {checkoutSources, cargoRoutes, memberRelease, oneLine, sourceRepo, spawnWith} from './group.mjs';
 import {prebuiltName, worldReleaseMarker} from './prior-build.mjs';
+import {reportMeasure, startMeasure, timed} from '../rust/measure.mjs';
 // The release's lookup of this build, which lives with the release's other lookups.
 export {findWorldRelease} from './prior-build.mjs';
 
@@ -148,9 +149,19 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const group = parseGroup(process.env.GROUP ?? '');
   if (command === 'build') {
     if (!group.release) throw new Error('the group names no release to build');
-    const access = fetchAccess();
-    const routes = await holdAll(group, {scratch: process.env.RUNNER_TEMP || path.resolve('_group'), url: access.url, env: access.env});
-    await runBuild(buildEnvironment(process.env, routes, group.members.find(member => member.repo === group.release.repo)?.topics));
-    output('artifact', artifactName(group.release.repo, process.env.RELEASE_PART));
+    // The build is measured (rust/measure.mjs, ORD-126): its phases and crates, the machine, and
+    // what it compiled against what the batch changed (the plan's world output, WORLD).
+    const {parseWorld, worldCost} = await import('../rust/world.mjs');
+    let world = null;
+    try { world = parseWorld(process.env.WORLD); } catch (error) { console.log(`The build isn't measured: ${error.message}`); }
+    const measuring = world ? startMeasure('release') : null;
+    try {
+      const access = fetchAccess();
+      const routes = await timed('fetch', 'batch commits', () => holdAll(group, {scratch: process.env.RUNNER_TEMP || path.resolve('_group'), url: access.url, env: access.env}));
+      await runBuild(buildEnvironment(process.env, routes, group.members.find(member => member.repo === group.release.repo)?.topics));
+      output('artifact', artifactName(group.release.repo, process.env.RELEASE_PART));
+    } finally {
+      if (measuring) await reportMeasure({job: 'release', ...measuring, cost: units => worldCost(group, world, units)});
+    }
   } else throw new Error('world-release.mjs build');
 }

@@ -12,6 +12,7 @@ import {spawn} from 'node:child_process';
 import {childEnvironment} from '../lib.mjs';
 import {elapsed} from '../progress.mjs';
 import {builds, coldGuard, recordingFilter, withMessages} from './units.mjs';
+import {cargoTimeline, measureFile} from './measure.mjs';
 
 const bar = /^\s*Building \[[^\]]*\]\s+(\d+)\/(\d+)(?::\s*(.*?))?\s*$/;
 // Colour and erase-line sequences, should cargo send any.
@@ -63,12 +64,15 @@ export function runCargo(args, {command = 'cargo', every = 60_000, env = {}, log
     const child = spawn(command, tracked ? withMessages(args) : args, {stdio: ['inherit', tracked ? 'pipe' : 'inherit', 'pipe'], env: childEnv});
     const messages = tracked ? recordingFilter(childEnv, undefined, coldGuard(child, childEnv)) : null;
     if (messages) { child.stdout.setEncoding('utf8'); child.stdout.on('data', chunk => messages.write(chunk)); }
+    // A measured step (measure.mjs) times the run's units off the same bar.
+    const timeline = measureFile(childEnv) ? cargoTimeline(args, {out: () => {}, env: childEnv}) : null;
     const progress = cargoProgress({out: text => process.stderr.write(text)});
     let tenth = 0, last = Date.now();
     const say = () => { log(progress.status()); last = Date.now(); };
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', chunk => {
       progress.write(chunk);
+      timeline?.write(chunk);
       const reached = progress.total ? Math.floor(progress.done * 10 / progress.total) : 0;
       if (reached > tenth && reached < 10) { tenth = reached; say(); }
     });
@@ -78,6 +82,7 @@ export function runCargo(args, {command = 'cargo', every = 60_000, env = {}, log
       clearInterval(timer);
       messages?.end();
       progress.end();
+      timeline?.finish(status);
       say();
       if (status !== 0) reject(new Error(`${command} exited ${status}`));
       else resolve();

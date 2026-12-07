@@ -36,6 +36,7 @@ import {rustEnvironment} from './environment.mjs';
 import {testToolEnvironment} from './tools.mjs';
 import {cargoRecorded} from './units.mjs';
 import {makeWorkspace, pinName} from './world-workspace.mjs';
+import {costAgainstChange, lockGraph} from './measure.mjs';
 import {spawnSync} from 'node:child_process';
 
 // Whether a group is a world batch: anvil's build of a root that declares a world, with the root
@@ -203,6 +204,82 @@ export const forgejoDefaultHead = (token, base = server()) => async repo => {
   return branch?.commit?.id;
 };
 
+// What the batch changed, for its cost report (rust/measure.mjs, ORD-126). The plan records each
+// changed member's commit before the batch (from: the one the lock main holds under the batch
+// commit names; null for a member new to the world). The world output reaches each job as one
+// environment variable, which Windows caps at 32,767 characters, so the files go no further than
+// the plan's log: each job reads them again for its report (touchedFiles).
+export function previousCommits(world, baseLock, base = server()) {
+  const before = new Map();
+  for (const pkg of baseLock ? lockPackages(baseLock, base) : []) if (pkg.repo && pkg.commit && !before.has(pkg.repo)) before.set(pkg.repo, pkg.commit);
+  for (const member of world.members.filter(member => member.changed)) member.from = before.get(member.repo.toLowerCase()) ?? null;
+  return world;
+}
+
+// The files that differ between each changed member's from and its batch commit (files, the first
+// `limit` sorted, with filesTotal), read as two whole trees so a file changed and changed back
+// counts as untouched. A member whose trees can't be read is left without files, and the cost
+// report says nothing of it. treeOf(repo, sha): Map(path -> blob id). Returns the changed members,
+// each a copy with its files.
+export async function touchedFiles(world, {treeOf, limit = 2000, log = console.log}) {
+  return mapLimit(world.members.filter(member => member.changed), 4, async ({...member}) => {
+    const from = member.from ?? null;
+    try {
+      let files;
+      if (from === member.sha) files = [];
+      else {
+        const [old, now] = await Promise.all([from ? treeOf(member.repo, from) : new Map(), treeOf(member.repo, member.sha)]);
+        files = [...new Set([...old.keys(), ...now.keys()])].filter(file => old.get(file) !== now.get(file)).sort();
+      }
+      member.filesTotal = files.length;
+      member.files = files.slice(0, limit);
+    } catch (error) { log(`${member.repo}: the files its commits touched can't be read (${error.message}), so the cost report leaves it out`); }
+    return member;
+  });
+}
+
+// The packages from outside our repositories whose version or source the batch's lock moved
+// against main's: a batch that moves one compiles it, as it should.
+export function lockMoved(baseLock, lock, base = server()) {
+  const key = pkg => `${pkg.name} ${pkg.version} ${pkg.source}`;
+  const had = new Set((baseLock ? lockPackages(baseLock, base) : []).filter(pkg => !pkg.repo).map(key));
+  return [...new Set(lockPackages(lock, base).filter(pkg => !pkg.repo && pkg.source && !had.has(key(pkg))).map(pkg => pkg.name))].sort();
+}
+
+// A repository's whole tree at a commit, its files by path -> blob id, read from Forgejo a page at
+// a time with a read token.
+export const forgejoTreeFiles = (token, base = server()) => async (repo, sha) => {
+  // Forgejo says truncated on every page of a tree longer than one, the last too: total_count
+  // (every entry, folders included) says when it's whole.
+  const files = new Map();
+  let seen = 0;
+  for (let page = 1; page < 100; page++) {
+    const result = await request(`${base}/api/v1/repos/${repo}/git/trees/${encodeURIComponent(sha)}?recursive=true&per_page=1000&page=${page}`, {token});
+    if (!Array.isArray(result?.tree)) throw new Error(`${repo} ${sha}: Forgejo returned no tree`);
+    for (const entry of result.tree) if (entry.type === 'blob') files.set(entry.path, entry.sha);
+    seen += result.tree.length;
+    if (!result.truncated || !result.tree.length || seen >= (result.total_count ?? 0)) return files;
+  }
+  throw new Error(`${repo} ${sha}: its tree runs past 100 pages`);
+};
+
+// What a world batch job compiled against what the batch changed (rust/measure.mjs
+// costAgainstChange): the plan's changed members with their touched files, the member clones the
+// job built from (none for the release build, which reads our crates from cargo's git checkouts),
+// and a dependency graph from the world's lock and every clone's own, which holds the members'
+// dev-dependencies.
+export async function worldCost(group, world, units, clones = defaultClones(), {root = '.', base = server(), treeOf = forgejoTreeFiles(process.env.TOKEN || process.env.PRIVATE_GIT_TOKEN, base)} = {}) {
+  const changed = await touchedFiles(world, {treeOf});
+  const dirs = [...world.members, ...(world.pinned || [])].map(member => [member.repo, checkout(group, member.repo, root, clones)]).filter(([, dir]) => fs.existsSync(dir));
+  const kept = worldLockFile(root), lock = fs.readFileSync(fs.existsSync(kept) ? kept : path.join(root, 'Cargo.lock'), 'utf8');
+  const lists = [lockPackages(lock, base)];
+  for (const [, dir] of dirs) {
+    const own = path.join(dir, 'Cargo.lock');
+    try { if (fs.existsSync(own)) lists.push(lockPackages(fs.readFileSync(own, 'utf8'), base)); } catch { /* a lock cargo can't read names nothing */ }
+  }
+  return costAgainstChange(units, {changed, clones: dirs, graph: lockGraph(lists), moved: world.moved || []});
+}
+
 // The plan's world output, as the jobs read it back: '' (no world batch) is none.
 export function parseWorld(text) {
   if (!text) return null;
@@ -219,7 +296,9 @@ export function describeWorld(world) {
   for (const member of world.members) {
     const where = member.skip || [member.linux && `linux${Object.keys(member.services).length ? ` with ${Object.keys(member.services).join(', ')}` : ''}`, member.windows && 'windows'].filter(Boolean).join(' and ');
     console.log(`  ${member.repo} at ${member.sha.slice(0, 12)}${member.changed ? ' (changed)' : ''}: ${where}`);
+    if (member.changed && member.from !== undefined) console.log(`    ${member.from ? `since ${member.from.slice(0, 12)}` : 'new to the world'}`);
   }
+  if (world.moved?.length) console.log(`  the lock moves ${world.moved.length} outside crates: ${world.moved.join(', ')}`);
 }
 
 // The plan's outputs a world batch adds to: a platform's Rust job runs when a member is tested

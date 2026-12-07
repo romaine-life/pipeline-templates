@@ -254,9 +254,12 @@ jobs:
         TOKEN: ${{ steps.forgejo-stop.outputs.token }}
     needs: plan
     if: needs.plan.outputs.rust-linux == 'true'
-    # What its Rust build compiled, and warm or cold (rust/cache.mjs reportBuild, PIPT-117).
+    # What its Rust build compiled, and warm or cold (rust/cache.mjs reportBuild, PIPT-117); and
+    # where its time went and what it compiled against what the batch changed (rust/measure.mjs,
+    # ORD-126), which `pull-request change` reads.
     outputs:
       cargo-build: ${{ steps.cargo.outputs.cargo-build }}
+      batch-cost: ${{ steps.cargo.outputs.batch-cost }}
   rust-windows:
     enable-openid-connect: true
     # A world batch's Windows builds run where the root's kept build folders stay warm (world.mjs worldRunner, PIPT-123).
@@ -319,9 +322,12 @@ jobs:
     defaults:
       run:
         shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
-    # What its Rust build compiled, and warm or cold (rust/cache.mjs reportBuild, PIPT-117).
+    # What its Rust build compiled, and warm or cold (rust/cache.mjs reportBuild, PIPT-117); and
+    # where its time went and what it compiled against what the batch changed (rust/measure.mjs,
+    # ORD-126), which `pull-request change` reads.
     outputs:
       cargo-build: ${{ steps.cargo.outputs.cargo-build }}
+      batch-cost: ${{ steps.cargo.outputs.batch-cost }}
   # A world batch's root's release, built once here at the commit and tag the batch lands, beside
   # the tests, one part a job, as the release's own build job builds it (release/ci.yml build):
   # the root's release publishes these files rather than building again (release/world-release.mjs,
@@ -385,6 +391,8 @@ jobs:
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
         RELEASE_FEATURES: ${{ matrix.features }}
         RELEASE_NO_DEFAULT: ${{ matrix.noDefault }}
+        # What the batch changed, for the build's cost report (rust/measure.mjs, ORD-126).
+        WORLD: ${{ needs.plan.outputs.world }}
     - uses: forgejo/upload-artifact@v4
       with:
         name: ${{ steps.build.outputs.artifact }}
@@ -405,6 +413,7 @@ jobs:
         TOKEN: ${{ steps.forgejo-stop.outputs.token }}
     outputs:
       cargo-build: ${{ steps.build.outputs.cargo-build }}
+      batch-cost: ${{ steps.build.outputs.batch-cost }}
   # A world batch's members' cluster images, each built once here at the commit the batch lands,
   # with the root's Cargo.lock (this checkout's) in place of its own, self-tested and kept for the
   # member's release to publish (cluster-service/world-image.mjs, PIPT-110).

@@ -82,9 +82,40 @@ export const takesOne = output => /forced command takes "release <owner\/repo> <
 export function deliverRelease({repository, tag, ...rest}) {
   return deliverReleases({releases: [{repository, tag}], ...rest});
 }
+// What each PC's delivery did, for `pull-request change` (ORD-126): when it was asked and when it
+// answered, its result, and from at-update's lines the hand-off's move: the roles it moved, kept
+// and failed (at-update's "Started program ordos install (...; its move: moved 2 roles (a, b),
+// kept 53)"), or the hand-off left pending. observe(pc, line) for each line a PC prints;
+// settle(pc, result) once its delivery ends; record() the whole, written as a DELIVERY_V1 line and
+// the step's `delivery` output.
+const moveLine = /its move: moved (\d+) roles?(?: \(([^)]*)\))?, kept (\d+)(?:, failed (\d+) \(([^)]*)\))?/;
+const listed = text => text ? text.split(', ').filter(Boolean) : [];
+export function deliveryRecord(now = Date.now) {
+  const pcs = new Map();
+  const of = name => { if (!pcs.has(name)) pcs.set(name, {pc: name, start: now(), end: null, result: null, handoffs: []}); return pcs.get(name); };
+  return {
+    begin: name => { of(name); },
+    observe(name, line) {
+      if (name.includes(' ')) return; // the treadmill's wake, sent through the NAS
+      const pc = of(name), move = line.match(moveLine);
+      if (move) pc.handoffs.push({at: now(), program: line.match(/^Started program (.+?) \(/)?.[1] ?? '', moved: listed(move[2]), movedCount: Number(move[1]), kept: Number(move[3]), failed: listed(move[5])});
+      else if (/^Started program /.test(line)) pc.handoffs.push({at: now(), program: line.match(/^Started program (.+?) \(/)?.[1] ?? ''});
+      else if (/^pending: .*hand-off/.test(line)) pc.handoffs.push({at: now(), pending: line.replace(/^pending: /, '').slice(0, 300)});
+    },
+    settle(name, result) { const pc = of(name); pc.end = now(); pc.result = result; },
+    record: () => [...pcs.values()],
+  };
+}
+export function writeDelivery(record, {env = process.env, log = console.log} = {}) {
+  const json = JSON.stringify({v: 1, pcs: record});
+  log(`DELIVERY_V1 ${json}`);
+  if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `delivery=${json}
+`);
+}
+
 // Every PC's delivery of releases, all in one request to each PC: a landing's batch (MQ-11).
 export async function deliverReleases({releases, server, env = process.env, pcs = machines,
-  spawn = spawnProcess, fetch = waitingFetch, pause = sleep, log = console.log, temp = os.tmpdir()}) {
+  spawn = spawnProcess, fetch = waitingFetch, pause = sleep, log = console.log, temp = os.tmpdir(), record = deliveryRecord()}) {
   // at-update refuses any other request (task/queue.go validRelease); refusing it here says
   // so once rather than on every PC.
   if (!releases?.length) throw new Error('no release to deliver');
@@ -167,13 +198,13 @@ export async function deliverReleases({releases, server, env = process.env, pcs 
         output += text;
         const lines = (partial + text).split(/\r?\n/);
         partial = lines.pop();
-        for (const line of lines) if (line.trim()) log(`${name}: ${line}`);
+        for (const line of lines) if (line.trim()) { log(`${name}: ${line}`); record.observe(name, line.trim()); }
       };
       child.stdout.on('data', print);
       child.stderr.on('data', print);
       child.on('error', reject);
       child.on('close', code => {
-        if (partial.trim()) log(`${name}: ${partial}`);
+        if (partial.trim()) { log(`${name}: ${partial}`); record.observe(name, partial.trim()); }
         if (code === 0) return resolve();
         const error = new Error(`${name}: SSH exit ${code}`);
         // ssh's own word is its last line: no connection at all, or a session the network
@@ -216,7 +247,7 @@ export async function deliverReleases({releases, server, env = process.env, pcs 
         if (!error.unreachable && !error.dropped) throw error;
         if (error.unreachable && away.includes(pc.name)) {
           log(`${pc.name}: checked out and not reachable, so it takes the release at its next at-update run`);
-          return;
+          return 'away';
         }
         if (after && tries === retries) throw new Error(`${pc.name}: still not reachable ${retries * retryGap / 60000} minutes after ${after}`);
         if (error.dropped) {
@@ -237,7 +268,7 @@ export async function deliverReleases({releases, server, env = process.env, pcs 
   }
   const response = await fetch(`${main}/checked-out.json`, {timeout: 30000});
   if (!response.ok) throw new Error(`checked-out PCs: HTTP ${response.status}`);
-  const away = await response.json();
+  const away = await response.json(), awayList = away;
   for (const name of away) if (!pcs.some(pc => pc.name === name)) throw new Error(`checked-out.json names ${name}, which isn't a home PC`);
   // The PCs' and the NAS's public host keys are pipeline-templates' file, read from main like
   // the checked-out list: a host whose key isn't in it is refused.
@@ -251,11 +282,16 @@ export async function deliverReleases({releases, server, env = process.env, pcs 
   try {
     hosts = path.join(work, 'known_hosts');
     fs.writeFileSync(hosts, keys, {mode: 0o600});
-    const results = await Promise.allSettled(pcs.map(pc => deliver(pc, away)));
+    const results = await Promise.allSettled(pcs.map(async pc => {
+      record.begin(pc.name);
+      try { const away = await deliver(pc, awayList); record.settle(pc.name, away === 'away' ? 'away' : 'ok'); }
+      catch (error) { record.settle(pc.name, `failed: ${error.message}`.slice(0, 300)); throw error; }
+    }));
     // A failure every PC shares (a refused certificate) is said once.
     return [...new Set(results.filter(result => result.status === 'rejected').map(result => result.reason.message))];
   } finally {
     fs.rmSync(work, {recursive: true, force: true});
+    try { writeDelivery(record.record(), {env, log}); } catch (error) { log(`Delivery record not written: ${error.message}`); }
   }
 }
 

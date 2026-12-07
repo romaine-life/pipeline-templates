@@ -26,6 +26,7 @@ import {childEnvironment, output} from '../lib.mjs';
 import {cargoCache} from './cache.mjs';
 import {cargoRecorded} from './units.mjs';
 import {keepClones} from './members.mjs';
+import {reportMeasure, span, startMeasure, timed} from './measure.mjs';
 import {startServices} from '../services.mjs';
 import {cloneRepositories, fetchAccess, fetches, kindOf, libraries, parseGroup, platforms, renderWork, resultLine, workspaceDir} from '../go/group.mjs';
 import {parseGoMod} from '../go/modules.mjs';
@@ -205,7 +206,9 @@ export function results(plan, platform, selected, failed) {
 
 function cargoRun(args, {cwd, env, capture = false}) {
   console.log(`$ cargo ${args.join(' ')}`);
+  const start = Date.now();
   const result = spawnSync('cargo', args, {cwd, env, encoding: capture ? 'utf8' : undefined, maxBuffer: 1 << 30, stdio: capture ? ['ignore', 'pipe', 'inherit'] : 'inherit'});
+  span(args[0] === 'fetch' ? 'fetch' : 'other', `cargo ${args[0]}`, start);
   if (result.error) throw result.error;
   return result;
 }
@@ -294,7 +297,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const group = parseGroup(process.env.GROUP ?? '');
   const plan = planRust(group);
   // A world batch's members, tested after the root (rust/world.mjs, PIPT-108): the plan's world output.
-  const {parseWorld, prepareWorld, servicesOf, testWorld} = await import('./world.mjs');
+  const {parseWorld, prepareWorld, servicesOf, testWorld, worldCost} = await import('./world.mjs');
   const world = parseWorld(process.env.WORLD);
   if (command === 'prepare') {
     const access = fetchAccess();
@@ -314,16 +317,24 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     // commits. A run overlapping another (a batch and a pull request) takes the next copy. On Linux
     // this runs the command again under flock and exits with it, so it comes first.
     const {members: clones} = cargoCache(`group-${platform}`, undefined, `check-test-${platform}-${process.platform}`);
-    // The members are built from the copy's kept clones (rust/members.mjs, PIPT-135), moved to this
-    // run's commits, and every patch and go.work prepared again to name them; the prepare step's
-    // clones in the job's temp folder are left. The test step's read token fetches.
-    const access = fetchAccess({...process.env, TOKEN: process.env.TOKEN || process.env.PRIVATE_GIT_TOKEN});
-    await keepClones(clones, async fetch => {
-      await prepare(group, plan, platform, {...access, clones, fetch});
-      if (world) await prepareWorld(group, world, platform, {...access, clones, fetch});
-    });
-    const members = await test(group, plan, platform, {clones, world});
-    const tested = world ? await testWorld(group, world, platform, {clones}) : {};
-    if ([...Object.values(members), ...Object.values(tested)].some(member => member.result === 'fail')) process.exitCode = 1;
+    // A world batch's test is measured (rust/measure.mjs, ORD-126): its phases, crates, test
+    // executables and the machine, and what it compiled against what the batch changed. It starts
+    // here, after the copy is claimed: on Linux the lines above ran this command again under flock.
+    const measuring = world ? startMeasure(`rust-${platform}`) : null;
+    try {
+      // The members are built from the copy's kept clones (rust/members.mjs, PIPT-135), moved to this
+      // run's commits, and every patch and go.work prepared again to name them; the prepare step's
+      // clones in the job's temp folder are left. The test step's read token fetches.
+      const access = fetchAccess({...process.env, TOKEN: process.env.TOKEN || process.env.PRIVATE_GIT_TOKEN});
+      await timed('fetch', 'member clones', () => keepClones(clones, async fetch => {
+        await prepare(group, plan, platform, {...access, clones, fetch});
+        if (world) await prepareWorld(group, world, platform, {...access, clones, fetch});
+      }));
+      const members = await test(group, plan, platform, {clones, world});
+      const tested = world ? await testWorld(group, world, platform, {clones}) : {};
+      if ([...Object.values(members), ...Object.values(tested)].some(member => member.result === 'fail')) process.exitCode = 1;
+    } finally {
+      if (measuring) await reportMeasure({job: `rust-${platform}`, ...measuring, cost: units => worldCost(group, world, units, clones)});
+    }
   } else throw new Error('group.mjs prepare <platform> | services | test <platform>');
 }

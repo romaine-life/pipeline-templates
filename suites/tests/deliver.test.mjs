@@ -417,3 +417,22 @@ for (const name of ['cargo', 'set']) {
     assert.equal(fs.readdirSync(pcs.temp).length, 0, "the run's folder is removed");
   });
 }
+
+// Each PC's delivery for `pull-request change` (ORD-126): when it was asked and answered, its
+// result, and the roles its hand-off's move moved, kept and failed.
+test("each PC's delivery is recorded with its times, its result and its move's roles", async t => {
+  const {logs, failures} = await attempt(t, {name: 'recorded', answers: {
+    'nelson@nelsonpc': [[0, 'Started program ordos install (ordos moved from v0.1.35 to v0.1.36; the app installs itself; its move: moved 2 roles (kb, strip), kept 53)']],
+    'nelsontreadmill@treadmill': [[0, "pending: ordos's hand-off to v0.1.36 didn't happen (ordos's installed command ordos install: didn't finish within 10m0s)"]],
+  }});
+  assert.deepEqual(failures, []);
+  const line = logs.find(text => text.startsWith('DELIVERY_V1 '));
+  assert.ok(line, 'a DELIVERY_V1 line');
+  const {v, pcs} = JSON.parse(line.slice('DELIVERY_V1 '.length));
+  assert.equal(v, 1);
+  assert.deepEqual(pcs.map(pc => pc.pc).sort(), machines.map(pc => pc.name).sort());
+  for (const pc of pcs) assert.ok(pc.start <= pc.end && pc.result === 'ok', pc.pc);
+  const nelsonpc = pcs.find(pc => pc.pc === 'nelsonpc');
+  assert.deepEqual(nelsonpc.handoffs.map(({at, ...rest}) => rest), [{program: 'ordos install', moved: ['kb', 'strip'], movedCount: 2, kept: 53, failed: []}]);
+  assert.match(pcs.find(pc => pc.pc === 'treadmill').handoffs[0].pending, /^ordos's hand-off to v0\.1\.36 didn't happen/);
+});

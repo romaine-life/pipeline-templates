@@ -415,7 +415,7 @@ test('rust/cache.mjs and everything it imports need no package', () => {
     }
   }
   assert.deepEqual([...seen].map(file => path.relative(path.join(import.meta.dirname, '../..'), file).split(path.sep).join('/')).sort(),
-    ['actions/waiting-fetch.js', 'suites/lib.mjs', 'suites/rust/cache.mjs', 'suites/rust/cold.mjs', 'suites/rust/units.mjs']);
+    ['actions/waiting-fetch.js', 'suites/lib.mjs', 'suites/progress.mjs', 'suites/rust/cache.mjs', 'suites/rust/cold.mjs', 'suites/rust/measure.mjs', 'suites/rust/units.mjs']);
 });
 
 // PIPT-132: a build that would read a Cargo config above its checkout is refused before any copy
