@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {copyBaseline, fingerprintHex, judgeUnit, unfinishedUnits, unitFingerprints, unitFolders} from '../rust/cold.mjs';
+import {copyBaseline, fingerprintHex, judgeUnit, unfinishedUnit, unfinishedUnits, unitFingerprints, unitFolders} from '../rust/cold.mjs';
 import {coldGuard} from '../rust/units.mjs';
 
 // PIPT-134: CI judges each third-party unit cargo compiled against what the claimed copy held.
@@ -85,6 +85,27 @@ test("a unit rebuilt since the claim counts as held, but not as it was; a killed
     assert.equal(base.crates.size, 0);
     fs.writeFileSync(path.join(dir, ...at.split('/'), 'fingerprint', 'lib-serde_core'), '');
     assert.deepEqual([...await unfinishedUnits(dir, unitFolders(dir))], [at]);
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+});
+
+// PIPT-140: cargo makes every planned unit's folders, empty, before compiling anything, so a build
+// killed early (run 465, the ci node out of memory) leaves units it never started. Compiling one
+// later (run 472: xshell-macros) is the unit's first build, not a cold one.
+test("a unit a killed build planned but never started is found at the claim, and compiling it isn't cold", async () => {
+  const dir = copy();
+  try {
+    const finished = unit(dir, {hash: '2b08d5cd9eb2497f'});
+    const planned = 'debug/build/xshell-macros/b7867340c3de0a2c', folder = path.join(dir, ...planned.split('/'));
+    fs.mkdirSync(path.join(folder, 'fingerprint'), {recursive: true});
+    fs.mkdirSync(path.join(folder, 'out'), {recursive: true});
+    const base = {...copyBaseline({dir, units: unitFolders(dir)}), unfinished: await unfinishedUnits(dir, unitFolders(dir))};
+    assert.deepEqual([...base.unfinished], [planned]);
+    assert.equal(unfinishedUnit(folder), true);
+    assert.equal(unfinishedUnit(path.join(dir, ...finished.split('/'))), false);
+    // cargo compiles it in its folder.
+    unit(dir, {pkg: 'xshell-macros', version: '0.2.7', hash: 'b7867340c3de0a2c'});
+    assert.equal(judgeUnit(planned, base), null);
+    assert.match(judgeUnit(planned, {...base, unfinished: new Set()}).why, /held this very unit/, 'without the claim-time finding it was refused');
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 });
 

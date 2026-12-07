@@ -68,12 +68,21 @@ export function builtCrate(line) {
 // half-written; cargo builds it again whatever its folder holds, which is not cold. On 2026-12-07 a
 // build cold.mjs killed on upstairspc left prompt-links with only its .rmeta and an empty
 // fingerprint in ix/ix's build-win32 copy; read as "only checked", it refused every later build
-// there until CI's next run rebuilt the unit. A unit with no fingerprint folder is judged by its
-// outputs alone, as before.
+// there until CI's next run rebuilt the unit. A unit cargo planned but never started has no
+// fingerprint at all: cargo makes every planned unit's fingerprint and out folders, empty, before it
+// compiles anything (world batch run 465, killed by the ci node's out-of-memory at 11:23 on
+// 2026-12-07, left xshell-macros' among 646 planned at 11:11, never compiled; run 472 compiled it and
+// was refused, PIPT-140). So only a fingerprint holding a non-empty hash record marks a finished
+// unit. A unit with no fingerprint folder is judged by its outputs alone, as before.
+const hashRecord = name => !/^(?:dep|output)-|\.json$|^invoked\.timestamp$/.test(name);
+const unfinishedRecords = (names, size) => {
+  const records = names.filter(hashRecord);
+  return !records.length || records.some(name => size(name) === 0);
+};
 export function unfinishedUnit(unit) {
   let names;
   try { names = fs.readdirSync(path.join(unit, 'fingerprint')); } catch { return false; }
-  return names.some(name => !/^(?:dep|output)-|\.json$|^invoked\.timestamp$/.test(name) && fs.statSync(path.join(unit, 'fingerprint', name)).size === 0);
+  return unfinishedRecords(names, name => fs.statSync(path.join(unit, 'fingerprint', name)).size);
 }
 
 // The environment variables a unit's crate read as it compiled (env! and option_env!), as rustc
@@ -289,15 +298,16 @@ export const watchedCopy = async () => {
 };
 export async function unfinishedUnits(dir, units) {
   const found = new Set(), queue = [...units];
-  const fingerprintFile = name => !/^(?:dep|output)-|\.json$|^invoked\.timestamp$/.test(name);
   await Promise.all(Array.from({length: 32}, async () => {
     for (let unit; (unit = queue.pop()) !== undefined;) {
       const records = path.join(dir, ...unit.split('/'), 'fingerprint');
       let names;
       try { names = await fs.promises.readdir(records); } catch { continue; }
-      for (const name of names.filter(fingerprintFile)) {
-        try { if ((await fs.promises.stat(path.join(records, name))).size === 0) { found.add(unit); break; } } catch { /* gone */ }
+      const sizes = new Map();
+      for (const name of names.filter(hashRecord)) {
+        try { sizes.set(name, (await fs.promises.stat(path.join(records, name))).size); } catch { sizes.set(name, 0); /* gone */ }
       }
+      if (unfinishedRecords(names, name => sizes.get(name))) found.add(unit);
     }
   }));
   return found;
