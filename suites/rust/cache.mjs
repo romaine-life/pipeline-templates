@@ -407,9 +407,27 @@ export function cargoCache(job, toolchain = capture('rustc', ['--version']).repl
     process.env.CARGO_BUILD_BUILD_DIR = shared;
     process.env.CARGO_TARGET_DIR = localOutputs(repo, toolchain, copy);
   } else process.env.CARGO_TARGET_DIR = shared;
+  // Every build in a kept copy, CI's and local alike, gets the same debuginfo (testDebuginfo), so
+  // a local build stays warm in CI's copy. A caller's own setting stands: someone stepping through
+  // a test in a debugger sets CARGO_PROFILE_TEST_DEBUG=true for that build.
+  for (const [name, value] of Object.entries(testDebuginfo)) process.env[name] ??= value;
   // The copy held, and the folder its member clones are kept in while it is (memberClones).
   return {copy, dir: shared, members: memberClones(repo, toolchain, copy)};
 }
+
+// Test and dev builds carry line tables, not full debuginfo (PIPT-137). A failing test's panic
+// and backtrace keep their function names, files and lines, inlined frames included; only what
+// a debugger shows of variables goes, which nothing in CI reads. Full debuginfo was most of a test
+// executable's link and its linker's memory: in world batch 430 three link.exe processes held 1.0
+// to 2.2 GB each while upstairspc paged. Build scripts, proc-macros and what only they use get the
+// same (the build-override lines), so a crate both they and a normal dependency take stays one
+// unit whichever members a world batch tests (PIPT-136). The release profile is untouched.
+export const testDebuginfo = {
+  CARGO_PROFILE_DEV_DEBUG: 'line-tables-only',
+  CARGO_PROFILE_TEST_DEBUG: 'line-tables-only',
+  CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG: 'line-tables-only',
+  CARGO_PROFILE_TEST_BUILD_OVERRIDE_DEBUG: 'line-tables-only',
+};
 
 // Where a local build (exec) puts its binaries: kept per copy, but under cargo-local-out, not
 // cargo-target, whose every folder is a copy to claim, seed from or remove (boundCopies).

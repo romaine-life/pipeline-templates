@@ -322,8 +322,8 @@ test("a changed member placed off the platform stays out of its pin, and of its 
     assert.match(patched, /\[patch\."https:\/\/forgejo\.romaine\.life\/ordos\/goos"\]/, 'kb uses goos, so it is patched in');
     assert.doesNotMatch(patched, /music-core/i, 'nothing placed on Linux uses music-core');
     assert.deepEqual(Object.fromEntries(Object.entries(outcome).map(([repo, {result}]) => [repo, result])), {'ordos/kb': 'pass'});
-    // Build scripts and proc-macros keep the debuginfo every crate has, whichever members are tested.
-    for (const env of seen.env) assert.equal(env.CARGO_PROFILE_TEST_BUILD_OVERRIDE_DEBUG, 'true');
+    // Build scripts and proc-macros keep the debuginfo every crate has (line tables, PIPT-137), whichever members are tested.
+    for (const env of seen.env) assert.equal(env.CARGO_PROFILE_TEST_BUILD_OVERRIDE_DEBUG, 'line-tables-only');
   } finally { fs.rmSync(tmp, {recursive: true, force: true}); }
 });
 

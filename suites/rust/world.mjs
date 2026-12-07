@@ -34,6 +34,7 @@ import {cloneRepositories, libraries, kindOf, workspaceDir} from '../go/group.mj
 import {checkout, defaultClones, gba, patchFile} from './patch.mjs';
 import {rustEnvironment} from './environment.mjs';
 import {testToolEnvironment} from './tools.mjs';
+import {testDebuginfo} from './cache.mjs';
 import {cargoRecorded} from './units.mjs';
 import {makeWorkspace, pinName} from './world-workspace.mjs';
 import {costAgainstChange, lockGraph} from './measure.mjs';
@@ -407,8 +408,10 @@ export async function testWorld(group, world, platform, {root = '.', clones = de
 // decided whether glob or semver was built with debuginfo or without, a unit of its own each way,
 // and each crate built on them followed (run 436, testing 4 members after run 426's 78, compiled
 // 13 crates.io crates on Windows and 9 on Linux, PIPT-136). With these, the unit is the same
-// whichever members are tested.
-export const hostDebuginfo = {CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG: 'true', CARGO_PROFILE_TEST_BUILD_OVERRIDE_DEBUG: 'true'};
+// whichever members are tested. Every crate's debuginfo is line tables (cache.mjs testDebuginfo,
+// PIPT-137), so the build-override is the same; it is named here too, since the members' fetch
+// and test runs pass it explicitly.
+export const hostDebuginfo = {...testDebuginfo};
 
 // Whether a member placed on the platform uses a repository: placed (repository -> its clone) are
 // the platform's members; one uses it when a package of its depends on one of the repository's by

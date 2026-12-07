@@ -515,3 +515,28 @@ process.stdout.write(JSON.stringify(cargoCache('group-windows', '1.100.0', 'chec
     finally { if (saved === undefined) delete process.env.CI_CACHE_ROOT; else process.env.CI_CACHE_ROOT = saved; }
   } finally { fs.rmSync(root, {recursive: true, force: true}); }
 });
+
+// PIPT-137: every build in a kept copy gets line tables, not full debuginfo, and a caller's own
+// setting stands (someone stepping through a test in a debugger).
+test('a claimed copy builds tests and dev builds with line tables, unless the caller says otherwise', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-debuginfo-'));
+  try {
+    const script = path.join(root, 'job.mjs');
+    fs.writeFileSync(script, `import {cargoCache} from ${JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '../rust/cache.mjs')).href)};
+cargoCache('test-windows', '1.100.0', 'check-test-windows-win32');
+const names = ['CARGO_PROFILE_DEV_DEBUG', 'CARGO_PROFILE_TEST_DEBUG', 'CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG', 'CARGO_PROFILE_TEST_BUILD_OVERRIDE_DEBUG', 'CARGO_PROFILE_RELEASE_DEBUG'];
+process.stdout.write(JSON.stringify(Object.fromEntries(names.map(name => [name, process.env[name] ?? null]))) + '\\n');
+`);
+    const base = {...process.env, CI_CACHE_ROOT: path.join(root, 'cache'), RUNNER_TEMP: path.join(root, 'temp'), GITHUB_JOB: 'rust-windows', GITHUB_REPOSITORY: 'ix/ix'};
+    for (const name of ['CI_CARGO_LOCKED', 'CI_CARGO_COPY', 'CI_REPOSITORY', 'CARGO_PROFILE_DEV_DEBUG', 'CARGO_PROFILE_TEST_DEBUG', 'CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG', 'CARGO_PROFILE_TEST_BUILD_OVERRIDE_DEBUG', 'CARGO_PROFILE_RELEASE_DEBUG']) delete base[name];
+    const read = env => {
+      const run = spawnSync(process.execPath, [script], {cwd: root, env, encoding: 'utf8'});
+      assert.equal(run.status, 0, run.stderr);
+      // cargoCache says what it claimed on stdout too; the script's own line is the JSON one.
+      return JSON.parse(run.stdout.split(/\r?\n/).find(line => line.startsWith('{')));
+    };
+    assert.deepEqual(read(base), {CARGO_PROFILE_DEV_DEBUG: 'line-tables-only', CARGO_PROFILE_TEST_DEBUG: 'line-tables-only',
+      CARGO_PROFILE_DEV_BUILD_OVERRIDE_DEBUG: 'line-tables-only', CARGO_PROFILE_TEST_BUILD_OVERRIDE_DEBUG: 'line-tables-only', CARGO_PROFILE_RELEASE_DEBUG: null});
+    assert.equal(read({...base, CARGO_PROFILE_TEST_DEBUG: 'true'}).CARGO_PROFILE_TEST_DEBUG, 'true');
+  } finally { fs.rmSync(root, {recursive: true, force: true}); }
+});
