@@ -55,7 +55,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   // The world's crate list (rust/crates.mjs, ORD-128), where the root holds one: valid, its held
   // lines only shrinking, and the lock agreeing with it; what the batch moves in it is said.
   if (batch && read(listFile) !== null) requireList(read(listFile), read('Cargo.lock') ?? '', {baseList: await forgejoBaseList(process.env.READ_TOKEN)(group.repo, group.sha)});
-  const world = batch ? await planWorld(group, read('Cargo.lock') ?? '', forgejoTopics(process.env.READ_TOKEN), undefined, forgejoLock(process.env.READ_TOKEN)) : null;
+  const world = batch ? await planWorld(group, read('Cargo.lock') ?? '', forgejoTopics(process.env.READ_TOKEN), undefined, forgejoLock(process.env.READ_TOKEN), {testAll: process.env.WORLD_TEST_ALL?.trim() || null}) : null;
   // Whether the batch changes the root's own code, which decides whether the test job builds the
   // root as well as the release job (rust/world.mjs rootChanged, PIPT-137).
   if (world) world.root = await rootChanged(group.repo, group.sha, {treeOf: forgejoRootTree(process.env.READ_TOKEN), headOf: forgejoDefaultHead(process.env.READ_TOKEN)});

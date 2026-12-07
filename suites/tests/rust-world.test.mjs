@@ -482,3 +482,12 @@ test("a changed member's files are read in its kept clone, fetching main's commi
   assert.deepEqual(calls, [`cat-file -e ${sha(4)}^{commit}`, `fetch -q --depth 1 --no-tags https://${F}/ordos/goos.git ${sha(4)}`, `diff --name-only --no-renames -z ${sha(4)} ${sha(9)}`]);
   assert.equal(await changedFiles('/c', {repo: 'ordos/goos', sha: sha(9), from: sha(4)}, {url: () => '', run: async () => { throw new Error('gone'); }}), null);
 });
+
+test("WORLD_TEST_ALL tests every member placed on a platform for one batch, a deliberate fill, and nothing narrows it", async () => {
+  const world = await planWorld(batch(), lock(), async repo => topics[repo] ?? ['ci-rust', 'rust-test-windows'], undefined, async () => null, {testAll: 'line-tables refill (PIPT-137)'});
+  assert.deepEqual(world.members.map(m => m.repo).sort(), ['ordos/goos', 'ordos/kb', 'ordos/logline', 'ordos/music-core', 'ordos/tuner']);
+  assert.deepEqual(world.pinned, []);
+  assert.equal(world.testAll, 'line-tables refill (PIPT-137)');
+  const narrowed = await narrowWorld({...world, members: world.members.map(m => m.changed ? {...m, from: sha(4)} : m)}, 'windows', {profiles: [], read: () => { throw new Error('read'); }, changesOf: async () => ['README.md'], log: () => {}});
+  assert.deepEqual(narrowed.members.filter(m => m.windows).map(m => m.repo).sort(), world.members.filter(m => m.windows).map(m => m.repo).sort());
+});

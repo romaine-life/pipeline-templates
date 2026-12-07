@@ -52,6 +52,9 @@ jobs:
         GROUP: ${{ inputs.group }}
         PR: ${{ inputs.pr }}
         READ_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+        # Set on the root's repository for one batch, its value the reason, to test every world
+        # member: a deliberate fill of the test copies (rust/world.mjs planWorld testAll, ORD-127).
+        WORLD_TEST_ALL: ${{ vars.WORLD_TEST_ALL }}
     outputs:
       sha: ${{ steps.plan.outputs.sha }}
       suite-sha: ${{ steps.plan.outputs.suite-sha }}

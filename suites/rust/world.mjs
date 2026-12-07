@@ -132,7 +132,11 @@ export async function lockDependents(packages, changed, lockOf, base = server())
 // changed member only when its compiled inputs changed (from its commit before the batch,
 // previousCommits), and one reading it only when that change reaches a library (narrowWorld,
 // ORD-127).
-export async function planWorld(group, lock, topicsOf, base = server(), lockOf = async () => null) {
+// testAll (a reason; WORLD_TEST_ALL, an Actions variable of the root's repository) tests every member
+// placed on a platform, one batch's deliberate fill of the test copies after a change every unit
+// takes (a profile's, PIPT-137): with ORD-127 a batch tests only what its change reaches, so no
+// change alone fills them. narrowWorld narrows nothing then.
+export async function planWorld(group, lock, topicsOf, base = server(), lockOf = async () => null, {testAll = null} = {}) {
   const changed = new Map();
   for (const library of libraries(group)) if (kindOf(library) === 'cargo' && library.repo !== group.repo && !changed.has(library.repo.toLowerCase())) changed.set(library.repo.toLowerCase(), {repo: library.repo, sha: library.sha, changed: true});
   const packages = lockPackages(lock, base), found = new Map(), locks = new Map();
@@ -154,6 +158,7 @@ export async function planWorld(group, lock, topicsOf, base = server(), lockOf =
   for (const {repo, commit} of packages) if (repo && commit && !named.has(repo) && !others.has(repo)) others.set(repo, {repo, sha: commit});
   const rest = [...others.values()].sort((a, b) => a.repo.localeCompare(b.repo));
   const topics = await mapLimit([...members, ...rest], 8, member => topicsOf(member.repo));
+  if (testAll) return {members: [...members, ...rest.map(member => ({...member, changed: false}))].map((member, i) => placeMember(member, topics[i])), pinned: [], testAll};
   const pinned = rest.map((member, i) => placeMember(member, topics[members.length + i])).filter(member => member.linux || member.windows)
     .map(({repo, sha, linux, windows}) => ({repo, sha, linux: Boolean(linux), windows: Boolean(windows)}));
   return {members: members.map((member, i) => placeMember(member, topics[i])), pinned};
@@ -319,6 +324,7 @@ export function parseWorld(text) {
 export function describeWorld(world) {
   const changed = world.members.filter(member => member.changed).length;
   console.log(`world batch: ${changed} changed members and ${world.members.length - changed} depending on them, each tested with the world's Cargo.lock`);
+  if (world.testAll) console.log(`  every member is tested, as a deliberate fill of the test copies: WORLD_TEST_ALL (${world.testAll}); unset it once this batch has run`);
   if (world.root === false) console.log('  the root: only its Cargo.lock and Cargo.toml change, so its tests aren\'t built; the release build compiles it');
   else if (world.root === true) console.log('  the root: its own code changes, so it is linted and tested too');
   for (const member of world.members) {
@@ -454,6 +460,7 @@ export async function changedFiles(dir, {repo, sha, from}, {url, env = process.e
 // (no from) narrows nothing. changesOf(member) is its changed files; dirOf(repo) its clone.
 export async function narrowWorld(world, platform, {profiles, url, env, dirOf, changesOf = member => changedFiles(dirOf(member.repo), member, {url, env}), read = readsOf, log = console.log}) {
   const changed = world.members.filter(member => member.changed);
+  if (world.testAll) { log(`${platform}: every member placed here is tested: WORLD_TEST_ALL (${world.testAll})`); return world; }
   if (!changed.length || changed.some(member => member.from === undefined)) return world;
   const reads = read(profiles, changed.map(member => member.repo.toLowerCase()), {log}), levels = new Map();
   for (const member of changed) {
