@@ -358,6 +358,20 @@ test("a member that doesn't build fails, and the others are tested in a run with
   assert.deepEqual(Object.values(stopped).map(({result, failed}) => [result, ...failed]), [['fail', 'cargo build: logline'], ['fail', 'cargo build: logline'], ['fail', 'cargo build: logline']]);
 });
 
+// PIPT-138: a fork's crate (globset 0.4.22+1) beside its crates.io namesake (0.4.22) is selected by
+// name@version, as a bare name is ambiguous; cargo's rerun lines still give the result by name.
+test('members are selected by name@version, and their results read back by name', async () => {
+  const members = [{repo: 'ix/ripgrep'}, {repo: 'ix/lsd'}];
+  const packagesOf = new Map([['ix/ripgrep', ['globset', 'ripgrep']], ['ix/lsd', ['lsd']]]);
+  const specs = new Map([['ix/ripgrep', ['globset@0.4.22+1', 'ripgrep@16.0.0+1']], ['ix/lsd', ['lsd@1.2.0+1']]]);
+  let called;
+  const run = (args, {stderr}) => { called = args.filter((arg, i) => args[i - 1] === '-p'); stderr('error: test failed, to rerun pass `-p globset@0.4.22+1 --lib`\n'); return 101; };
+  const outcome = await testAll(members, packagesOf, {dir: '.', patch: 'p.toml', run, env: {}, pin: true, specs});
+  assert.deepEqual(called, ['world-pin', 'globset@0.4.22+1', 'ripgrep@16.0.0+1', 'lsd@1.2.0+1']);
+  assert.deepEqual(Object.fromEntries(Object.entries(outcome).map(([repo, {result, failed}]) => [repo, [result, ...failed]])),
+    {'ix/ripgrep': ['fail', 'globset --lib'], 'ix/lsd': ['pass']});
+});
+
 // PIPT-137: the test job builds the root only when the batch changes the root's own code.
 test("a batch whose root commit moves only the lock and the root's version leaves the root's code alone", async () => {
   const entry = (file, id) => ({path: file, type: 'blob', sha: id});

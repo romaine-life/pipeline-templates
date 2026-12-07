@@ -270,7 +270,7 @@ export function cloneWorkspace(dir) {
   if (result.status !== 0) throw new Error(`cargo metadata failed in ${dir}`);
   const metadata = JSON.parse(result.stdout), members = new Set(metadata.workspace_members);
   return {root: metadata.workspace_root, packages: metadata.packages.filter(pkg => members.has(pkg.id))
-    .map(pkg => ({name: pkg.name, manifest: pkg.manifest_path, lib: (pkg.targets || []).some(target => target.kind.some(kind => libKinds.has(kind)))}))};
+    .map(pkg => ({name: pkg.name, version: pkg.version, manifest: pkg.manifest_path, lib: (pkg.targets || []).some(target => target.kind.some(kind => libKinds.has(kind)))}))};
 }
 
 // The root's own Cargo config, as committed (its build adds the group's patch to the file), so the
@@ -399,6 +399,12 @@ async function testTogether(group, members, {root, clones, run, workspaceOf, bas
       return {repo, ...workspace, packages};
     }).filter(workspace => workspace.packages.length);
     const packagesOf = new Map(workspaces.map(workspace => [workspace.repo, workspace.packages.map(pkg => pkg.name)]));
+    // Each package is selected as name@version: a fork's crate (ix/ripgrep's globset 0.4.22+1, kb
+    // world-fork-versions-upstream-plus-count) shares its name with the crates.io crate other members
+    // use (bat's and lsd's globset 0.4.22), and `-p globset` is ambiguous between them (world batch
+    // 32, PIPT-138). The version tells them apart whichever source the lock gives the fork's crate,
+    // where a path id would match only a patched-in clone.
+    const specs = new Map(workspaces.map(workspace => [workspace.repo, workspace.packages.map(pkg => pkg.version ? `${pkg.name}@${pkg.version}` : pkg.name)]));
     const nodes = [...changedNodes(group, root, clones).filter(node => !left.has(node.repo)), ...workspaces.flatMap(workspace => workspace.packages.map(pkg =>
       ({key: `${host}/${workspace.repo.toLowerCase()}#${pkg.name}`, repo: workspace.repo.toLowerCase(), dir: path.dirname(pkg.manifest)})))];
     const owns = [...repos.values()].map(cloned => path.join(cloned, 'Cargo.lock')).filter(file => fs.existsSync(file)).map(file => fs.readFileSync(file, 'utf8'));
@@ -409,7 +415,7 @@ async function testTogether(group, members, {root, clones, run, workspaceOf, bas
     console.log(`== world members: ${members.length} tested as one workspace of ${workspaces.reduce((n, workspace) => n + workspace.packages.length, 0)} packages in ${dir}${pin ? `, its features pinned to all ${repos.size - unpinned.size} members (${pinName})` : ''}`);
     const all = Object.assign({}, ...members.map(envOf), hostDebuginfo);
     if (await run(['fetch', '--config', patch], {cwd: dir, env: all}) !== 0) throw new Error("cargo fetch failed in the members' workspace");
-    return await testAll(members, packagesOf, {dir, patch, run, env: all, pin});
+    return await testAll(members, packagesOf, {dir, patch, run, env: all, pin, specs});
   } catch (error) {
     console.log(`::warning title=World members tested one by one::${error.message}; each member's own workspace is tested instead`);
     return null;
@@ -426,7 +432,9 @@ async function testTogether(group, members, {root, clones, run, workspaceOf, bas
 export function testFailures(text) {
   const compiled = new Set([...text.matchAll(/could not compile `([^`]+)`/g)].map(match => match[1]));
   const targets = new Map();
-  for (const [, pkg, target] of text.matchAll(/to rerun pass `-p (\S+)(?: ([^`]+))?`/g)) {
+  for (const [, spec, target] of text.matchAll(/to rerun pass `-p (\S+)(?: ([^`]+))?`/g)) {
+    // A package selected as name@version (testTogether) is read back by its name.
+    const pkg = spec.replace(/@.*$/, '');
     if (!targets.has(pkg)) targets.set(pkg, new Set());
     targets.get(pkg).add(target || 'tests');
   }
@@ -442,13 +450,14 @@ export function testFailures(text) {
 // its member fails, and the run goes again without that member. With pin, every run names world-pin
 // too (world-workspace.mjs pinFiles), so the runs resolve the same features whichever members are
 // left.
-export async function testAll(members, packagesOf, {dir, patch, run, env, pin = false}) {
+// specs (repo -> what -p names, in packagesOf's order) defaults to the names.
+export async function testAll(members, packagesOf, {dir, patch, run, env, pin = false, specs = packagesOf}) {
   const outcome = {}, memberOf = new Map(members.flatMap(member => packagesOf.get(member.repo).map(name => [name, member.repo])));
   let left = [...members];
   const began = Date.now();
   while (left.length) {
     let said = '';
-    const status = await run(['test', '--locked', '--no-fail-fast', '--config', patch, ...(pin ? ['-p', pinName] : []), ...left.flatMap(member => packagesOf.get(member.repo).flatMap(name => ['-p', name]))],
+    const status = await run(['test', '--locked', '--no-fail-fast', '--config', patch, ...(pin ? ['-p', pinName] : []), ...left.flatMap(member => specs.get(member.repo).flatMap(spec => ['-p', spec]))],
       {cwd: dir, env, stderr: text => { said += text; }});
     const {compiled, targets} = testFailures(said);
     const unbuilt = new Set([...compiled].map(pkg => memberOf.get(pkg)).filter(Boolean));
