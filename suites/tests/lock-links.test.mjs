@@ -1,0 +1,92 @@
+// The world's lock links (rust/lock-links.mjs, PIPT-130): a package and its dependency linked to two
+// versions of a crate that one version would serve are refused before anything compiles.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {accepts, cargoRange, checkLinks, indexPath, manifestRequirements, requireLinks, splits} from '../rust/lock-links.mjs';
+import {lockPackages} from '../rust/world.mjs';
+
+const host = 'https://forgejo.example';
+const crates = 'registry+https://github.com/rust-lang/crates.io-index';
+const lock = packages => `version = 4\n\n${packages.map(([name, version, deps = [], source = crates]) =>
+  `[[package]]\nname = "${name}"\nversion = "${version}"\n${source ? `source = "${source}"\n` : ''}dependencies = [${deps.map(dep => JSON.stringify(dep)).join(', ')}]\n`).join('\n')}`;
+// A sparse index of {name: {version: [[crate, req], ...]}}.
+const index = map => async name => Object.entries(map[name] || {}).map(([vers, deps]) => ({vers, deps: deps.map(([dep, req, extra = {}]) => ({name: dep, req, kind: 'normal', ...extra}))}));
+
+// Batch 16's lock: gpu-allocator 0.28.0 (windows >=0.53, <=0.62) linked to windows 0.54.0, which cpal
+// had, beside wgpu-hal 30.0.2 on windows 0.62.2, which hands it DirectX objects.
+const batch16 = (allocatorWindows) => lock([
+  ['wgpu-hal', '30.0.2', ['gpu-allocator', 'windows 0.62.2']],
+  ['gpu-allocator', '0.28.0', [`windows ${allocatorWindows}`]],
+  ['cpal', '0.16.0', ['windows 0.54.0']],
+  ['windows', '0.54.0'],
+  ['windows', '0.62.2'],
+]);
+const wgpu = index({'wgpu-hal': {'30.0.2': [['windows', '0.62'], ['gpu-allocator', '0.28']]}, 'gpu-allocator': {'0.28.0': [['windows', '>=0.53, <=0.62']]}, cpal: {'0.16.0': [['windows', '0.54']]}});
+
+test('batch 16: gpu-allocator held on windows 0.54 beside wgpu-hal on 0.62 is refused, naming both sides and the fix', async () => {
+  const said = [];
+  await assert.rejects(requireLinks(batch16('0.54.0'), {index: wgpu, manifests: async () => [], host, log: line => said.push(line)}), /E0277/);
+  const error = said.find(line => line.startsWith('::error'));
+  assert.match(error, /windows: wgpu-hal 30\.0\.2 uses 0\.62\.2, its dependency gpu-allocator 0\.28\.0 uses 0\.54\.0; gpu-allocator 0\.28\.0 accepts windows 0\.62\.2 \(>=0\.53, <=0\.62\): link it to 0\.62\.2/);
+});
+
+test('the fixed lock (ix/ix 16d6ba51, gpu-allocator on windows 0.62.2) passes, with cpal still on 0.54', async () => {
+  const result = await requireLinks(batch16('0.62.2'), {index: wgpu, manifests: async () => [], host, log: () => {}});
+  assert.deepEqual([result.splits, result.lowered.length], [0, 0]);
+});
+
+test('a split a fresh resolution gives passes: each side on the highest version its requirement allows', async () => {
+  // rustix capped at windows-sys 0.59, errno on 0.61 though it accepts 0.59 too.
+  const text = lock([['rustix', '0.38.44', ['errno', 'windows-sys 0.59.0']], ['errno', '0.3.15', ['windows-sys 0.61.2']], ['windows-sys', '0.59.0'], ['windows-sys', '0.61.2']]);
+  const result = await checkLinks(text, {index: index({rustix: {'0.38.44': [['windows-sys', '>=0.52, <=0.59'], ['errno', '0.3']]}, errno: {'0.3.15': [['windows-sys', '>=0.52, <0.62']]}}), manifests: async () => [], host});
+  assert.equal(result.splits, 1);
+  assert.deepEqual(result.lowered, []);
+  // Two majors that can't meet (thiserror 1 and 2) aren't the lock's doing either.
+  const majors = lock([['a', '1.0.0', ['b', 'thiserror 2.0.1']], ['b', '1.0.0', ['thiserror 1.0.69']], ['thiserror', '1.0.69'], ['thiserror', '2.0.1']]);
+  assert.deepEqual((await checkLinks(majors, {index: index({a: {'1.0.0': [['thiserror', '2']]}, b: {'1.0.0': [['thiserror', '1']]}}), manifests: async () => [], host})).lowered, []);
+});
+
+test('a dependency taking both versions of a crate (serde_with on jiff 0.2 and 1) is no split', () => {
+  const text = lock([['atuin-client', '18.26.0', ['serde_with', 'jiff 1.1.0']], ['serde_with', '3.25.0', ['jiff 0.2.46', 'jiff 1.1.0']], ['jiff', '0.2.46'], ['jiff', '1.1.0']]);
+  assert.deepEqual(splits(lockPackages(text, host)), []);
+});
+
+test("a git package's requirement is read from its Cargo.toml at its commit, through workspace inheritance and renames", async () => {
+  const files = [
+    {path: 'Cargo.toml', text: '[workspace]\nmembers = ["crates/hal"]\n[workspace.dependencies]\nwin = {package = "windows", version = ">=0.53, <=0.62"}\n'},
+    {path: 'crates/hal/Cargo.toml', text: '[package]\nname = "our-allocator"\nversion = "0.1.0"\n[target.\'cfg(windows)\'.dependencies]\nwin = {workspace = true, features = ["x"]}\n'},
+  ];
+  assert.deepEqual(manifestRequirements(files, {name: 'our-allocator'}, 'windows'), ['>=0.53, <=0.62']);
+  assert.equal(manifestRequirements(files, {name: 'absent'}, 'windows'), null);
+  const git = `git+${host}/ix/our-allocator?branch=main#abc123`;
+  const text = lock([['wgpu-hal', '30.0.2', ['our-allocator', 'windows 0.62.2']], ['our-allocator', '0.1.0', ['windows 0.54.0'], git], ['windows', '0.54.0'], ['windows', '0.62.2']]);
+  const asked = [];
+  const result = await checkLinks(text, {index: wgpu, manifests: async (repo, commit) => { asked.push(`${repo}#${commit}`); return files; }, host});
+  assert.equal(result.lowered.length, 1);
+  assert.ok(asked.every(entry => entry === 'ix/our-allocator#abc123'));
+});
+
+test("the root's own package (no source) is read from the checkout's Cargo.toml", async () => {
+  // The root on windows 0.54 though it accepts 0.62, beside a dependency on 0.62.
+  const text = lock([['ordos', '0.1.15', ['lsd', 'windows 0.54.0'], null], ['lsd', '1.2.0', ['windows 0.62.2']], ['windows', '0.54.0'], ['windows', '0.62.2']]);
+  const result = await checkLinks(text, {index: index({lsd: {'1.2.0': [['windows', '0.62']]}}), manifests: async () => [], local: [{path: 'Cargo.toml', text: '[package]\nname = "ordos"\nversion = "0.1.15"\n[dependencies]\nwindows = ">=0.54, <0.63"\n'}], host});
+  assert.equal(result.lowered.length, 1);
+  assert.deepEqual(result.lowered[0].packageAccepts, ['>=0.54, <0.63']);
+});
+
+test('a split whose requirements can\'t be read is warned of, not refused', async () => {
+  const said = [];
+  const result = await requireLinks(batch16('0.54.0'), {index: index({}), manifests: async () => [], host, log: line => said.push(line)});
+  assert.equal(result.unread.length, 1);
+  assert.ok(said.some(line => line.startsWith('::warning title=World lock link unread::wgpu-hal')));
+});
+
+test("Cargo requirements and the sparse index's layout", () => {
+  assert.equal(cargoRange('0.58'), '^0.58');
+  assert.equal(cargoRange('>= 0.52, < 0.62'), '>=0.52 <0.62');
+  assert.ok(accepts('>=0.53, <=0.62', '0.62.2'));
+  assert.ok(!accepts('0.58', '0.62.2'));
+  assert.ok(accepts('0.9', '0.9.12+spec-1.1.0'));
+  assert.ok(accepts('=1.2', '1.2.7') && !accepts('~1.2.3', '1.3.0') && accepts('*', '4.0.0'));
+  assert.deepEqual(['a', 'ab', 'abc', 'gpu-allocator', 'Windows'].map(indexPath), ['1/a', '2/ab', '3/a/abc', 'gp/u-/gpu-allocator', 'wi/nd/windows']);
+});

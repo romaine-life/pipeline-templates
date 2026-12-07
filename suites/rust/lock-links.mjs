@@ -1,0 +1,207 @@
+// The world's lock links (PIPT-130, ORD-45; kb world-lock-lowered-link-refused): a
+// world batch refuses a Cargo.lock in which a package and one of its dependencies are linked to
+// two versions of a third crate when either one's own requirement accepts the other's version, read
+// from the lock in the batch's plan, before anything compiles.
+//
+// Why: the world's lock holds many crates in more than one version (windows in six), legitimately:
+// a package needing windows 0.58 and another needing 0.62 each get theirs, as a fresh resolution
+// would give them, and every crate author built that combination. What no author built is a split
+// cargo makes by reuse: a crate entering the lock is linked to a version already there, not the
+// newest its requirement accepts (cargo's register_previous_locks). Batch 16 linked gpu-allocator
+// 0.28 (windows >=0.53, <=0.62) to windows 0.54, which cpal and sysinfo had, beside wgpu-hal 30.0.2
+// on windows 0.62.2; wgpu-hal hands gpu-allocator DirectX objects, so the two windows versions met
+// in one call and the build failed with E0277 (`&ID3D12Heap: Param`), found only by compiling. A
+// package and its direct dependency are where types cross: the dependency's API takes and returns
+// its crates' types, and the package calls it with its own. A split whose two sides couldn't share
+// a version is what each side's author built and tested; one where they could is the lock's own
+// doing, and the fix is to link the lower side to the other version (as ix/ix 16d6ba51 did).
+//
+// The lock's registry packages' requirements are read from the crates.io sparse index (the same
+// files cargo reads), a git package's from its Cargo.toml at its locked commit on Forgejo.
+import TOML from '@iarna/toml';
+import semver from 'semver';
+import {lockPackages} from './world.mjs';
+import {request} from '../lib.mjs';
+import {server} from '../world.mjs';
+
+const registry = source => typeof source === 'string' && source.startsWith('registry+');
+
+// Every split in a lock (lockPackages' packages): a package (P) depending on crate C at one
+// version and on a package (D) depending on C at another, C from the registry. Each
+// {package, dependency, crate, packageVersion, dependencyVersion} with the two packages as the lock
+// has them.
+export function splits(packages) {
+  const found = [];
+  for (const p of packages) {
+    const direct = new Map();
+    for (const i of p.deps) if (registry(packages[i].source)) {
+      const c = packages[i];
+      if (!direct.has(c.name)) direct.set(c.name, []);
+      direct.get(c.name).push(c.version);
+    }
+    for (const i of p.deps) {
+      const d = packages[i], has = new Set(d.deps.map(j => `${packages[j].name} ${packages[j].version}`));
+      for (const j of d.deps) {
+        const c = packages[j];
+        if (!registry(c.source) || !direct.has(c.name) || direct.get(c.name).includes(c.version)) continue;
+        // A dependency taking the package's version too (serde_with on jiff 0.2 and 1, by feature)
+        // has an API for it: no split there.
+        for (const version of direct.get(c.name)) if (!has.has(`${c.name} ${version}`)) found.push({package: p, dependency: d, crate: c.name, packageVersion: version, dependencyVersion: c.version});
+      }
+    }
+  }
+  return found;
+}
+
+// A Cargo requirement (`0.53`, `>=0.53, <=0.62`, `~1.2`, `=1.2.3`, `*`) as a semver range: Cargo's
+// comparators are comma-separated, and a bare version is a caret requirement.
+export function cargoRange(req) {
+  const parts = String(req).split(',').map(part => part.trim()).filter(Boolean)
+    .map(part => /^\d/.test(part) ? `^${part}` : part.replace(/^(>=|<=|>|<|=|~|\^)\s+/, '$1'));
+  return parts.length ? parts.join(' ') : '*';
+}
+// Whether a Cargo requirement accepts a version; a pre-release only where the requirement names one,
+// as Cargo has it.
+export const accepts = (req, version) => semver.satisfies(version, cargoRange(req));
+
+// The crates.io sparse index's file for a crate name (cargo's layout: 1/, 2/, 3/<first>/, then
+// <first two>/<next two>/), every version's entry.
+export const indexPath = name => {
+  const lower = name.toLowerCase();
+  if (lower.length <= 2) return `${lower.length}/${lower}`;
+  if (lower.length === 3) return `3/${lower[0]}/${lower}`;
+  return `${lower.slice(0, 2)}/${lower.slice(2, 4)}/${lower}`;
+};
+export const crateIndex = (fetchText = defaultFetch) => {
+  const cache = new Map();
+  return name => {
+    if (!cache.has(name)) cache.set(name, fetchText(`https://index.crates.io/${indexPath(name)}`).then(text =>
+      (text || '').split('\n').filter(Boolean).map(line => JSON.parse(line))));
+    return cache.get(name);
+  };
+};
+async function defaultFetch(url) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(url, {signal: AbortSignal.timeout(30000)});
+      if (response.status === 404) return null;
+      if (!response.ok) throw new Error(`GET ${url}: HTTP ${response.status}`);
+      return await response.text();
+    } catch (error) {
+      if (attempt === 3) throw error;
+    }
+  }
+}
+
+// A registry package's requirements on a crate: its index entry's normal and build dependencies
+// on it (by their real name, past a rename).
+export async function registryRequirements(index, pkg, crate) {
+  const entry = (await index(pkg.name)).find(version => version.vers === pkg.version);
+  if (!entry) return null;
+  return entry.deps.filter(dep => (dep.package || dep.name) === crate && dep.kind !== 'dev').map(dep => dep.req);
+}
+
+// A manifest's dependency tables, normal and build, its targets' included.
+function dependencyTables(manifest) {
+  const tables = [manifest.dependencies, manifest['build-dependencies'], manifest['build_dependencies']];
+  for (const target of Object.values(manifest.target || {})) tables.push(target.dependencies, target['build-dependencies'], target['build_dependencies']);
+  return tables.filter(Boolean);
+}
+
+// A git package's requirements on a crate, from the Cargo.toml in its repository's files at its
+// commit (files: [{path, text}], every Cargo.toml there) whose package is it, a `workspace = true`
+// entry read from the nearest workspace above it. null when no manifest names the package.
+export function manifestRequirements(files, pkg, crate) {
+  const parsed = files.map(file => { try { return {path: file.path, manifest: TOML.parse(file.text)}; } catch { return null; } }).filter(Boolean);
+  const own = parsed.find(file => file.manifest.package?.name === pkg.name);
+  if (!own) return null;
+  const folder = file => file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/')) : '';
+  const workspace = parsed.filter(file => file.manifest.workspace && (folder(file) === '' || `${folder(own)}/`.startsWith(`${folder(file)}/`)))
+    .sort((a, b) => folder(b).length - folder(a).length)[0]?.manifest.workspace.dependencies || {};
+  const reqs = [];
+  for (const table of dependencyTables(own.manifest)) for (const [key, value] of Object.entries(table)) {
+    let entry = typeof value === 'string' ? {version: value} : value;
+    if (entry.workspace === true) { const shared = workspace[key]; entry = {...(typeof shared === 'string' ? {version: shared} : shared || {}), ...entry}; }
+    if ((entry.package || key) === crate && typeof entry.version === 'string') reqs.push(entry.version);
+  }
+  return reqs;
+}
+
+// Every Cargo.toml in a repository at a commit, read from Forgejo with a read token.
+export const forgejoManifests = (token, base = server()) => {
+  const cache = new Map();
+  return (repo, commit) => {
+    const key = `${repo}#${commit}`;
+    if (!cache.has(key)) cache.set(key, (async () => {
+      const tree = [];
+      for (let page = 1; ; page++) {
+        const result = await request(`${base}/api/v1/repos/${repo}/git/trees/${commit}?recursive=true&per_page=1000&page=${page}`, {token});
+        tree.push(...(result?.tree || []));
+        if (!result?.truncated || (result?.tree || []).length === 0) break;
+      }
+      const paths = tree.filter(entry => entry.type === 'blob' && /(^|\/)Cargo\.toml$/.test(entry.path)).map(entry => entry.path);
+      return Promise.all(paths.map(async file => ({path: file, text: await request(`${base}/api/v1/repos/${repo}/raw/${file.split('/').map(encodeURIComponent).join('/')}?ref=${commit}`, {token, text: true})})));
+    })());
+    return cache.get(key);
+  };
+};
+
+// A package's requirements on a crate (a list of Cargo requirements, possibly empty), or null when
+// they can't be read.
+// A package with no source is the root's own, read from the checkout (local: its Cargo.toml files).
+async function requirements(pkg, crate, {index, manifests, local}) {
+  if (registry(pkg.source)) return registryRequirements(index, pkg, crate);
+  if (pkg.repo && pkg.commit) return manifestRequirements(await manifests(pkg.repo, pkg.commit), pkg, crate);
+  if (!pkg.source) return manifestRequirements(local, pkg, crate);
+  return null;
+}
+
+// A side's requirements that hold it lower than they need to: each one accepting its linked
+// version (so possibly the one that linked it) that also accepts the other side's, higher, version.
+// A requirement accepting the other version only below its own (errno's windows-sys >=0.52, <0.62
+// on 0.61.2, beside rustix's capped at 0.59) is what a fresh resolution gives: each requirement on
+// its highest version.
+const loweredBy = (reqs, linked, other) => semver.gt(other, linked) ? (reqs || []).filter(req => accepts(req, linked) && accepts(req, other)) : [];
+
+const key = split => `${split.package.name} ${split.package.version} -> ${split.dependency.name} ${split.dependency.version}: ${split.crate} ${split.packageVersion} / ${split.dependencyVersion}`;
+
+// The lock's splits held apart by a lowered link: each split with the requirements that would
+// close it (lowered). The whole lock is judged, not what a batch changed: ix/ix's lock at 16d6ba51
+// has none, so any is new. unread lists the splits whose requirements couldn't be read.
+export async function checkLinks(lock, {index = crateIndex(), manifests, local = [], host = server()} = {}) {
+  const all = splits(lockPackages(lock, host));
+  const lowered = [], unread = [];
+  await Promise.all(all.map(async split => {
+    const [packageReqs, dependencyReqs] = await Promise.all([requirements(split.package, split.crate, {index, manifests, local}), requirements(split.dependency, split.crate, {index, manifests, local})]);
+    if (dependencyReqs === null && packageReqs === null) { unread.push(split); return; }
+    const dependencyAccepts = loweredBy(dependencyReqs, split.dependencyVersion, split.packageVersion);
+    const packageAccepts = loweredBy(packageReqs, split.packageVersion, split.dependencyVersion);
+    if (dependencyAccepts.length || packageAccepts.length) lowered.push({...split, dependencyAccepts, packageAccepts});
+    else if (dependencyReqs === null || packageReqs === null) unread.push(split);
+  }));
+  const order = (a, b) => key(a).localeCompare(key(b));
+  return {splits: all.length, lowered: lowered.sort(order), unread: unread.sort(order)};
+}
+
+// The refusal's lines: per split, the crate, the packages on each side and the fix.
+export function describeLowered(split) {
+  const {package: p, dependency: d, crate} = split;
+  const fix = split.dependencyAccepts.length
+    ? `${d.name} ${d.version} accepts ${crate} ${split.packageVersion} (${split.dependencyAccepts.join('; ')}): link it to ${split.packageVersion}`
+    : `${p.name} ${p.version} accepts ${crate} ${split.dependencyVersion} (${split.packageAccepts.join('; ')}): link it to ${split.dependencyVersion}`;
+  return `${crate}: ${p.name} ${p.version} uses ${split.packageVersion}, its dependency ${d.name} ${d.version} uses ${split.dependencyVersion}; ${fix}`;
+}
+
+// The plan's check: refuses (throws) when the batch's lock holds a lowered link. A split whose
+// requirements couldn't be read is warned of, not refused: a requirement unread is no defect of the
+// lock's.
+export async function requireLinks(lock, {index, manifests, local, host, log = console.log}) {
+  const result = await checkLinks(lock, {index, manifests, local, host});
+  log(`world lock links: ${result.splits} splits (a package and its dependency on two versions of a crate), ${result.lowered.length} held apart by a link lower than its requirement allows`);
+  for (const split of result.unread) log(`::warning title=World lock link unread::${key(split)}: neither side's requirement could be read`);
+  if (result.lowered.length) {
+    for (const split of result.lowered) log(`::error title=World lock split::${describeLowered(split)}`);
+    throw new Error(`the world's Cargo.lock links ${result.lowered.length} package(s) and their dependencies to two versions of a crate that one version would serve; types passed between them won't match (E0277, batch 16's gpu-allocator on windows 0.54 beside wgpu-hal on 0.62). Link each as said above.`);
+  }
+  return result;
+}
