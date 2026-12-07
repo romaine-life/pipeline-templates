@@ -164,6 +164,45 @@ export const forgejoTopics = (token, base = server()) => async repo => {
 export const forgejoLock = (token, base = server()) => (repo, commit) =>
   request(`${base}/api/v1/repos/${repo}/raw/Cargo.lock?ref=${commit}`, {token, allow404: true, text: true});
 
+// Whether a world batch changes the root's own code (PIPT-137): an entry of the root's top level
+// other than Cargo.lock and Cargo.toml differs between the batch commit and the head of its
+// default branch. anvil's own root commit moves only the lock and writes the root's version into
+// Cargo.toml, so a batch of component changes reads false; a batch carrying a root pull request
+// reads true. The release build compiles the root from the batch commit either way; the test job
+// builds the root again only when this is true (rust/group.mjs test). A state that can't be read
+// reads true, since building is the safe side. treeOf(repo, ref): the top-level entries
+// ({path, sha}); headOf(repo): the default branch's commit.
+const rootFiles = new Set(['Cargo.lock', 'Cargo.toml']);
+export async function rootChanged(repo, sha, {treeOf, headOf}) {
+  try {
+    const head = await headOf(repo);
+    if (!head) throw new Error('Forgejo names no default branch head');
+    if (head === sha) return false;
+    const [batch, main] = await Promise.all([treeOf(repo, sha), treeOf(repo, head)]);
+    const own = tree => new Map(tree.filter(entry => !rootFiles.has(entry.path)).map(entry => [entry.path, entry.sha]));
+    const ours = own(batch), theirs = own(main);
+    return ours.size !== theirs.size || [...ours].some(([file, id]) => theirs.get(file) !== id);
+  } catch (error) {
+    console.log(`${repo}: whether the batch changes the root's own code can't be read (${error.message}), so the root is built as changed`);
+    return true;
+  }
+}
+
+// A repository's top-level tree entries at a commit or branch, read from Forgejo with a read token.
+export const forgejoRootTree = (token, base = server()) => async (repo, ref) => {
+  const result = await request(`${base}/api/v1/repos/${repo}/git/trees/${encodeURIComponent(ref)}?per_page=1000`, {token});
+  if (!Array.isArray(result?.tree) || result.truncated) throw new Error(`${repo} ${ref}: Forgejo returned no whole top-level tree`);
+  return result.tree;
+};
+
+// The commit at the head of a repository's default branch, read from Forgejo with a read token.
+export const forgejoDefaultHead = (token, base = server()) => async repo => {
+  const info = await request(`${base}/api/v1/repos/${repo}`, {token});
+  if (!info?.default_branch) throw new Error(`${repo}: Forgejo names no default branch`);
+  const branch = await request(`${base}/api/v1/repos/${repo}/branches/${encodeURIComponent(info.default_branch)}`, {token});
+  return branch?.commit?.id;
+};
+
 // The plan's world output, as the jobs read it back: '' (no world batch) is none.
 export function parseWorld(text) {
   if (!text) return null;
@@ -175,6 +214,8 @@ export function parseWorld(text) {
 export function describeWorld(world) {
   const changed = world.members.filter(member => member.changed).length;
   console.log(`world batch: ${changed} changed members and ${world.members.length - changed} depending on them, each tested with the world's Cargo.lock`);
+  if (world.root === false) console.log('  the root: only its Cargo.lock and Cargo.toml change, so its tests aren\'t built; the release build compiles it');
+  else if (world.root === true) console.log('  the root: its own code changes, so it is linted and tested too');
   for (const member of world.members) {
     const where = member.skip || [member.linux && `linux${Object.keys(member.services).length ? ` with ${Object.keys(member.services).join(', ')}` : ''}`, member.windows && 'windows'].filter(Boolean).join(' and ');
     console.log(`  ${member.repo} at ${member.sha.slice(0, 12)}${member.changed ? ' (changed)' : ''}: ${where}`);

@@ -9,7 +9,8 @@ import YAML from 'yaml';
 import {suites} from '../lib.mjs';
 import {parseGroup} from '../go/group.mjs';
 import {planOutputs} from '../default/group.mjs';
-import {dependents, isWorldBatch, lockDependents, lockPackages, parseWorld, planWorld, prepareWorld, servicesOf, testAll, testFailures, testWorld, worldLockFile, worldOutputs} from '../rust/world.mjs';
+import {dependents, isWorldBatch, lockDependents, lockPackages, parseWorld, planWorld, prepareWorld, rootChanged, servicesOf, testAll, testFailures, testWorld, worldLockFile, worldOutputs} from '../rust/world.mjs';
+import {test as groupTest} from '../rust/group.mjs';
 
 const sha = n => String(n).repeat(40).slice(0, 40);
 const F = 'forgejo.romaine.life';
@@ -306,4 +307,53 @@ test("a member that doesn't build fails, and the others are tested in a run with
     {'ordos/music-core': ['fail', 'music-cli (build)'], 'ordos/goos': ['pass'], 'ordos/kb': ['fail', 'kb --lib']});
   const stopped = await testAll(members, packagesOf, {dir: '.', patch: 'p.toml', env: {}, run: (args, {stderr}) => { stderr('error: could not compile `logline` (lib)\n'); return 101; }});
   assert.deepEqual(Object.values(stopped).map(({result, failed}) => [result, ...failed]), [['fail', 'cargo build: logline'], ['fail', 'cargo build: logline'], ['fail', 'cargo build: logline']]);
+});
+
+// PIPT-137: the test job builds the root only when the batch changes the root's own code.
+test("a batch whose root commit moves only the lock and the root's version leaves the root's code alone", async () => {
+  const entry = (file, id) => ({path: file, type: 'blob', sha: id});
+  const main = [entry('Cargo.lock', 'l1'), entry('Cargo.toml', 't1'), entry('build.rs', 'b1'), {path: 'src', type: 'tree', sha: 's1'}];
+  const treeOf = trees => async (repo, ref) => { if (!trees[ref]) throw new Error(`no tree ${ref}`); return trees[ref]; };
+  const headOf = async () => sha(2);
+  const quiet = console.log; console.log = () => {};
+  try {
+    // anvil's own root commit: a new lock and a new version line.
+    assert.equal(await rootChanged('ix/ix', sha(1), {headOf, treeOf: treeOf({[sha(1)]: [entry('Cargo.lock', 'l2'), entry('Cargo.toml', 't2'), main[2], main[3]], [sha(2)]: main})}), false);
+    // A root pull request in the batch: src changed, or a file added or removed.
+    assert.equal(await rootChanged('ix/ix', sha(1), {headOf, treeOf: treeOf({[sha(1)]: [main[0], main[1], main[2], {...main[3], sha: 's2'}], [sha(2)]: main})}), true);
+    assert.equal(await rootChanged('ix/ix', sha(1), {headOf, treeOf: treeOf({[sha(1)]: [...main, entry('README.md', 'r1')], [sha(2)]: main})}), true);
+    assert.equal(await rootChanged('ix/ix', sha(1), {headOf, treeOf: treeOf({[sha(1)]: main.slice(0, 3), [sha(2)]: main})}), true);
+    // The batch commit is the branch head: nothing changes.
+    assert.equal(await rootChanged('ix/ix', sha(2), {headOf, treeOf: treeOf({})}), false);
+    // What can't be read builds the root.
+    assert.equal(await rootChanged('ix/ix', sha(1), {headOf, treeOf: treeOf({[sha(2)]: main})}), true);
+    assert.equal(await rootChanged('ix/ix', sha(1), {headOf: async () => undefined, treeOf: treeOf({})}), true);
+    assert.equal(await rootChanged('ix/ix', sha(1), {headOf: async () => { throw new Error('500'); }, treeOf: treeOf({})}), true);
+  } finally { console.log = quiet; }
+});
+
+test("a world batch that leaves the root's code alone doesn't build the root in the test job", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'root-skip-'));
+  try {
+    const root = path.join(tmp, 'root');
+    fs.mkdirSync(path.join(root, '_group'), {recursive: true});
+    fs.writeFileSync(path.join(root, 'Cargo.toml'), rootToml);
+    fs.writeFileSync(path.join(root, 'Cargo.lock'), 'version = 4\n');
+    fs.writeFileSync(path.join(root, '_group', 'patch-ix.ix.toml'), '');
+    const value = parseGroup(JSON.stringify({version: 3, repo: 'ix/ix', sha: sha(1),
+      libraries: [{repo: 'ix/zoxide', sha: sha(2), module: `${F}/ix/zoxide#zoxide`, dir: '', kind: 'cargo'}],
+      members: [{repo: 'ix/ix', sha: sha(1), topics: ['ci-rust', 'rust-test-windows'], modules: [{path: `${F}/ix/ix#ordos`, dir: '', kind: 'cargo', root: ''}]}]}));
+    const {planRust} = await import('../rust/group.mjs');
+    const plan = planRust(value);
+    assert.equal(plan.windows.members.length, 1);
+    const lines = [], quiet = console.log;
+    console.log = line => lines.push(String(line));
+    let outcome;
+    try { outcome = await groupTest(value, plan, 'windows', {root, clones: path.join(tmp, 'clones'), world: {members: [], pinned: [], root: false}}); }
+    finally { console.log = quiet; }
+    // No cargo ran: a cargo fetch in this folder would have failed the root.
+    assert.deepEqual(outcome['ix/ix'], {result: 'skip', failed: []});
+    assert.ok(lines.some(line => /the batch changes only the root's Cargo\.lock and Cargo\.toml, so the root isn't built here/.test(line)), lines.join('\n'));
+    assert.ok(!lines.some(line => line.startsWith('$ cargo')), lines.join('\n'));
+  } finally { fs.rmSync(tmp, {recursive: true, force: true}); }
 });

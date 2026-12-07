@@ -240,7 +240,11 @@ export function patchIntoConfig(dir, text, log = console.log) {
 
 // Cargo's job count is the runner's (lib.mjs childEnvironment). The build folder is the caller's
 // (CARGO_TARGET_DIR and CARGO_BUILD_BUILD_DIR, which cargoCache sets in the job).
-export async function test(group, plan, platform, {root = '.', clones = defaultClones()} = {}) {
+// A world batch whose plan read that it leaves the root's own code alone (world.root false,
+// rust/world.mjs rootChanged) doesn't build the root here: the batch's release job compiles it from
+// the same commit, it has no tests of its own, and its code, which clippy lints, didn't change
+// (PIPT-137: 13m15s of Windows compiling in batch 420, beside the release build).
+export async function test(group, plan, platform, {root = '.', clones = defaultClones(), world = null} = {}) {
   const all = workspaces(group, plan, platform, root, clones).filter(workspace => fs.existsSync(workspace.patch));
   rustEnvironment(process.env.PRIVATE_GIT_TOKEN, all.map(workspace => fs.readFileSync(path.join(workspace.dir, 'Cargo.lock'), 'utf8')).join('\n'));
   const shared = childEnvironment();
@@ -249,6 +253,10 @@ export async function test(group, plan, platform, {root = '.', clones = defaultC
   const add = (map, repo, items) => { if (!map.has(repo)) map.set(repo, []); map.get(repo).push(...items); };
   for (const workspace of all) {
     const where = `${workspace.repo}${workspace.root ? ` ${workspace.root}` : ''}`, cwd = workspace.dir, patch = ['--config', workspace.patch];
+    if (world?.root === false && workspace.repo === group.repo) {
+      console.log(`== ${where}: the batch changes only the root's Cargo.lock and Cargo.toml, so the root isn't built here; the release build compiles it from this commit`);
+      continue;
+    }
     // A Go-building workspace reaches our Go modules however the group reaches it; with Go modules
     // of the group in it, its go.work (prepare), which GOWORK names, and whose modules'
     // requirements decide how Go fetches.
@@ -314,7 +322,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       await prepare(group, plan, platform, {...access, clones, fetch});
       if (world) await prepareWorld(group, world, platform, {...access, clones, fetch});
     });
-    const members = await test(group, plan, platform, {clones});
+    const members = await test(group, plan, platform, {clones, world});
     const tested = world ? await testWorld(group, world, platform, {clones}) : {};
     if ([...Object.values(members), ...Object.values(tested)].some(member => member.result === 'fail')) process.exitCode = 1;
   } else throw new Error('group.mjs prepare <platform> | services | test <platform>');

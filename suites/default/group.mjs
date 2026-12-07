@@ -15,7 +15,7 @@ import {checkDispatch, describe, parseGroup, planGroup, platforms} from '../go/g
 import {planRust} from '../rust/group.mjs';
 import {planOutputs as imageOutputs} from '../cluster-service/world-image.mjs';
 import {planRelease} from '../release/world-release.mjs';
-import {describeWorld, forgejoLock, forgejoTopics, isWorldBatch, planWorld, worldOutputs} from '../rust/world.mjs';
+import {describeWorld, forgejoDefaultHead, forgejoLock, forgejoRootTree, forgejoTopics, isWorldBatch, planWorld, rootChanged, worldOutputs} from '../rust/world.mjs';
 import {forgejoBaseLock, forgejoManifests, requireLinks} from '../rust/lock-links.mjs';
 import fs from 'node:fs';
 
@@ -52,6 +52,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (batch) await requireLinks(read('Cargo.lock') ?? '', {manifests: forgejoManifests(process.env.READ_TOKEN), local: [{path: 'Cargo.toml', text: read('Cargo.toml')}],
     baseLock: await forgejoBaseLock(process.env.READ_TOKEN)(group.repo, group.sha)});
   const world = batch ? await planWorld(group, read('Cargo.lock') ?? '', forgejoTopics(process.env.READ_TOKEN), undefined, forgejoLock(process.env.READ_TOKEN)) : null;
+  // Whether the batch changes the root's own code, which decides whether the test job builds the
+  // root as well as the release job (rust/world.mjs rootChanged, PIPT-137).
+  if (world) world.root = await rootChanged(group.repo, group.sha, {treeOf: forgejoRootTree(process.env.READ_TOKEN), headOf: forgejoDefaultHead(process.env.READ_TOKEN)});
   const {go, rust, outputs} = planOutputs(group, world);
   console.log('Go:');
   describe(group, go);
