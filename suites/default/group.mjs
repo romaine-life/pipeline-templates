@@ -16,7 +16,7 @@ import {planRust} from '../rust/group.mjs';
 import {planOutputs as imageOutputs} from '../cluster-service/world-image.mjs';
 import {planRelease} from '../release/world-release.mjs';
 import {describeWorld, forgejoLock, forgejoTopics, isWorldBatch, planWorld, worldOutputs} from '../rust/world.mjs';
-import {forgejoManifests, requireLinks} from '../rust/lock-links.mjs';
+import {forgejoBaseLock, forgejoManifests, requireLinks} from '../rust/lock-links.mjs';
 import fs from 'node:fs';
 
 // The plan's outputs: per language and platform whether its job runs, and what the Go and Rust
@@ -47,8 +47,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const read = file => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
   const batch = isWorldBatch(group, read('Cargo.toml'));
   // A world batch's lock is refused, before anything compiles, where it links a package and its
-  // dependency to two versions of a crate that one would serve (rust/lock-links.mjs, PIPT-130).
-  if (batch) await requireLinks(read('Cargo.lock') ?? '', {manifests: forgejoManifests(process.env.READ_TOKEN), local: [{path: 'Cargo.toml', text: read('Cargo.toml')}]});
+  // dependency to two versions of a crate that one would serve (rust/lock-links.mjs, PIPT-130);
+  // only a link the batch makes is judged, against the lock main holds under the batch commit.
+  if (batch) await requireLinks(read('Cargo.lock') ?? '', {manifests: forgejoManifests(process.env.READ_TOKEN), local: [{path: 'Cargo.toml', text: read('Cargo.toml')}],
+    baseLock: await forgejoBaseLock(process.env.READ_TOKEN)(group.repo, group.sha)});
   const world = batch ? await planWorld(group, read('Cargo.lock') ?? '', forgejoTopics(process.env.READ_TOKEN), undefined, forgejoLock(process.env.READ_TOKEN)) : null;
   const {go, rust, outputs} = planOutputs(group, world);
   console.log('Go:');

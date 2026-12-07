@@ -18,6 +18,12 @@
 //
 // The lock's registry packages' requirements are read from the crates.io sparse index (the same
 // files cargo reads), a git package's from its Cargo.toml at its locked commit on Forgejo.
+//
+// A batch is judged on what it changes: a split its root's main already holds (the base lock, the
+// batch commit's parent's) is reported, not refused. A check that failed every batch on what main
+// already held would stop the world for something no batch did (ix/ix 04de861 took first-compile's
+// lock, which keeps 25 such links so the world's build stays warm; world batch 1 failed on them).
+// Fixing those is a change of main's lock of its own.
 import TOML from '@iarna/toml';
 import semver from 'semver';
 import {lockPackages} from './world.mjs';
@@ -171,12 +177,14 @@ const loweredBy = (reqs, linked, other) => semver.gt(other, linked) ? (reqs || [
 const key = split => `${split.package.name} ${split.package.version} -> ${split.dependency.name} ${split.dependency.version}: ${split.crate} ${split.packageVersion} / ${split.dependencyVersion}`;
 
 // The lock's splits held apart by a lowered link: each split with the requirements that would
-// close it (lowered). The whole lock is judged, not what a batch changed: ix/ix's lock at 16d6ba51
-// has none, so any is new. unread lists the splits whose requirements couldn't be read.
-export async function checkLinks(lock, {index = crateIndex(), manifests, local = [], host = server()} = {}) {
-  const all = splits(lockPackages(lock, host));
+// close it (lowered). With baseLock (the lock the batch's root holds on main), a split it already
+// holds is counted in held and not judged: only a split the batch makes is. Without one, the whole
+// lock is judged. unread lists the splits whose requirements couldn't be read.
+export async function checkLinks(lock, {index = crateIndex(), manifests, local = [], host = server(), baseLock = null} = {}) {
+  const onMain = new Set(baseLock === null ? [] : splits(lockPackages(baseLock, host)).map(key));
+  const all = splits(lockPackages(lock, host)), judged = all.filter(split => !onMain.has(key(split)));
   const lowered = [], unread = [];
-  await Promise.all(all.map(async split => {
+  await Promise.all(judged.map(async split => {
     const sides = await Promise.all([requirements(split.package, split.crate, {index, manifests, local}), requirements(split.dependency, split.crate, {index, manifests, local})]);
     const packageAccepts = loweredBy(sides[0].reqs, split.packageVersion, split.dependencyVersion);
     const dependencyAccepts = loweredBy(sides[1].reqs, split.dependencyVersion, split.packageVersion);
@@ -184,7 +192,7 @@ export async function checkLinks(lock, {index = crateIndex(), manifests, local =
     else if (sides.some(side => side.why)) unread.push({...split, why: sides.filter(side => side.why).map(side => side.why)});
   }));
   const order = (a, b) => key(a).localeCompare(key(b));
-  return {splits: all.length, lowered: lowered.sort(order), unread: unread.sort(order)};
+  return {splits: all.length, held: all.length - judged.length, lowered: lowered.sort(order), unread: unread.sort(order)};
 }
 
 // The refusal's lines: per split, the crate, the packages on each side and the fix.
@@ -196,12 +204,14 @@ export function describeLowered(split) {
   return `${crate}: ${p.name} ${p.version} uses ${split.packageVersion}, its dependency ${d.name} ${d.version} uses ${split.dependencyVersion}; ${fix}`;
 }
 
-// The plan's check: refuses (throws) when the batch's lock holds a lowered link. A split whose
+// The plan's check: refuses (throws) when the batch's lock makes a lowered link main's lock
+// (baseLock) doesn't hold. A split whose
 // requirements couldn't be read is warned of, not refused: a requirement unread is no defect of the
 // lock's.
-export async function requireLinks(lock, {index, manifests, local, host, log = console.log}) {
-  const result = await checkLinks(lock, {index, manifests, local, host});
-  log(`world lock links: ${result.splits} splits (a package and its dependency on two versions of a crate), ${result.lowered.length} held apart by a link lower than its requirement allows`);
+export async function requireLinks(lock, {index, manifests, local, host, baseLock = null, log = console.log}) {
+  const result = await checkLinks(lock, {index, manifests, local, host, baseLock});
+  const onMain = baseLock === null ? ' (no base lock: the whole lock judged)' : `, ${result.held} already in main's lock and not judged`;
+  log(`world lock links: ${result.splits} splits (a package and its dependency on two versions of a crate)${onMain}; ${result.lowered.length} the batch makes held apart by a link lower than its requirement allows`);
   for (const split of result.unread) log(`::warning title=World lock link unread::${key(split)}: requirement unread (${split.why.join('; ')})`);
   if (result.lowered.length) {
     for (const split of result.lowered) log(`::error title=World lock split::${describeLowered(split)}`);
@@ -209,3 +219,12 @@ export async function requireLinks(lock, {index, manifests, local, host, log = c
   }
   return result;
 }
+
+// The lock main holds under a batch: the Cargo.lock at the batch commit's first parent, read from
+// Forgejo with a read token; null when that commit keeps none.
+export const forgejoBaseLock = (token, base = server()) => async (repo, sha) => {
+  const commit = await request(`${base}/api/v1/repos/${repo}/git/commits/${sha}?stat=false&verification=false&files=false`, {token});
+  const parent = commit?.parents?.[0]?.sha;
+  if (!parent) throw new Error(`${repo} ${sha}: Forgejo names no parent commit, so main's lock under the batch can't be read`);
+  return request(`${base}/api/v1/repos/${repo}/raw/Cargo.lock?ref=${parent}`, {token, allow404: true, text: true});
+};

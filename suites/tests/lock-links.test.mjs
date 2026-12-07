@@ -35,6 +35,25 @@ test('the fixed lock (ix/ix 16d6ba51, gpu-allocator on windows 0.62.2) passes, w
   assert.deepEqual([result.splits, result.lowered.length], [0, 0]);
 });
 
+test("a lowered link main's lock already holds passes: the batch is judged on what it changes (world batch 1)", async () => {
+  const said = [];
+  const result = await requireLinks(batch16('0.54.0'), {index: wgpu, manifests: async () => [], host, baseLock: batch16('0.54.0'), log: line => said.push(line)});
+  assert.deepEqual([result.splits, result.held, result.lowered.length], [1, 1, 0]);
+  assert.match(said[0], /1 already in main's lock and not judged/);
+  assert.ok(!said.some(line => line.startsWith('::error')));
+});
+
+test("a lowered link the batch makes is refused, though main's lock has splits of its own", async () => {
+  const main = lock([['a', '1.0.0', ['b', 'windows-sys 0.61.2']], ['b', '1.0.0', ['windows-sys 0.52.0']], ['windows-sys', '0.52.0'], ['windows-sys', '0.61.2']]);
+  const batch = lock([['a', '1.0.0', ['b', 'windows-sys 0.61.2']], ['b', '1.0.0', ['windows-sys 0.52.0']], ['windows-sys', '0.52.0'], ['windows-sys', '0.61.2'],
+    ['wgpu-hal', '30.0.2', ['gpu-allocator', 'windows 0.62.2']], ['gpu-allocator', '0.28.0', ['windows 0.54.0']], ['windows', '0.54.0'], ['windows', '0.62.2']]);
+  const reqs = index({'wgpu-hal': {'30.0.2': [['windows', '0.62'], ['gpu-allocator', '0.28']]}, 'gpu-allocator': {'0.28.0': [['windows', '>=0.53, <=0.62']]},
+    a: {'1.0.0': [['windows-sys', '0.61'], ['b', '1']]}, b: {'1.0.0': [['windows-sys', '>=0.52, <0.62']]}});
+  const result = await checkLinks(batch, {index: reqs, manifests: async () => [], host, baseLock: main});
+  assert.deepEqual([result.splits, result.held], [2, 1]);
+  assert.deepEqual(result.lowered.map(split => `${split.dependency.name} ${split.crate}`), ['gpu-allocator windows']);
+});
+
 test('a split a fresh resolution gives passes: each side on the highest version its requirement allows', async () => {
   // rustix capped at windows-sys 0.59, errno on 0.61 though it accepts 0.59 too.
   const text = lock([['rustix', '0.38.44', ['errno', 'windows-sys 0.59.0']], ['errno', '0.3.15', ['windows-sys 0.61.2']], ['windows-sys', '0.59.0'], ['windows-sys', '0.61.2']]);
