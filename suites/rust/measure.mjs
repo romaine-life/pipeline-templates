@@ -50,9 +50,11 @@ const ansi = /\x1b\[[0-9;?]*[A-Za-z]/g;
 // `Running unittests src/lib.rs (target/debug/deps/gostrings-0a1b2c3d4e5f6a7b.exe)`, `Running
 // tests/e2e.rs (...)`, `Doc-tests gostrings`.
 const running = /^\s*Running (.+?) \((.+)\)\s*$/, doctests = /^\s*Doc-tests (\S+)\s*$/;
+// `Finished `test` profile [unoptimized + debuginfo] target(s) in 4.12s`: the build is over.
+const finished = /^\s*Finished [`'"]?\w+[`'"]? profile/;
 // A unit the bar names with a suffix is a build script or a binary: `ordos(bin)`, `atuin(test)`,
-// `ring(build)`, `ring(build.rs)`; a library has none.
-export const binaryUnit = name => /\((bin|test|example|bench)\)$/.test(name);
+// `toy(bin test)`, `ring(build)`, `ring(build.rs)`; a library has none.
+export const binaryUnit = name => /\((?:[^)]*\s)?(?:bin|test|example|bench)(?:\s[^)]*)?\)$/.test(name);
 const testName = (what, exe) => `${path.basename(exe.replace(/\\/g, '/')).replace(/(\.exe)?$/, '').replace(/-[0-9a-f]{16}$/, '')} ${what.replace(/\\/g, '/')}`;
 
 // Reads one cargo run's stderr: cargo's own lines go to out unchanged, the bar's redraws are
@@ -62,6 +64,13 @@ export function cargoTimeline(args, {out = text => process.stderr.write(text), n
   const start = now(), since = new Map(), units = [], tests = [];
   let pending = '', buildEnd = null, test = null;
   const endTest = at => { if (test) { tests.push({...test, end: at}); test = null; } };
+  // Cargo stops drawing its bar when the build ends, so what it last listed ends there too.
+  const endBuild = at => {
+    if (buildEnd !== null) return;
+    buildEnd = at;
+    for (const [name, from] of since) units.push({name, start: from, end: at});
+    since.clear();
+  };
   function line(raw) {
     const text = raw.replace(ansi, '').trimEnd(), at = now();
     const drawn = text.match(bar);
@@ -71,9 +80,10 @@ export function cargoTimeline(args, {out = text => process.stderr.write(text), n
       for (const name of active) if (!since.has(name)) since.set(name, at);
       return;
     }
+    if (finished.test(text)) endBuild(at);
     const ran = text.match(running), doc = text.match(doctests);
     if (ran || doc) {
-      if (buildEnd === null) buildEnd = at;
+      endBuild(at);
       endTest(at);
       // With the test programs run side by side (side-by-side.mjs, CI_TEST_QUEUE), cargo only
       // hands each one over: they are timed by programsRan, and only the doc tests here.
@@ -246,7 +256,8 @@ export function machineSummary(samples, points = 60) {
 export const unitPackage = unit => unit.match(/\/build\/([^/]+)\/[0-9a-f]{16}$/)?.[1] ?? null;
 
 // Every unit the step's cargo runs used, from the units.mjs record lines it noted: unit ->
-// {pkg, built, own}.
+// {pkg, dir (the build folder), cwd (where cargo ran, which rustc's relative paths start from),
+// built, own}.
 export function usedUnits(records) {
   const units = new Map();
   for (const record of records.filter(r => r.kind === 'units')) {
@@ -254,7 +265,7 @@ export function usedUnits(records) {
       const [unit, built, own] = line.split('\t');
       if (!unit || built === '-' || unit.startsWith('?/')) continue;
       const was = units.get(unit);
-      units.set(unit, {pkg: unitPackage(unit), dir: record.buildDir, built: (was?.built ?? false) || built === '1', own: own === '1'});
+      units.set(unit, {pkg: unitPackage(unit), dir: record.buildDir, cwd: record.cwd ?? null, built: (was?.built ?? false) || built === '1', own: own === '1'});
     }
   }
   return units;
@@ -291,9 +302,9 @@ export function costAgainstChange(units, {changed, clones = [], graph = new Map(
   if (!changed?.some(member => Array.isArray(member.files))) return null;
   const touched = new Set(changed.flatMap(member => (member.files || []).map(file => `${member.repo.split('/').pop().toLowerCase()}/${file.toLowerCase()}`)));
   const readers = new Set();
-  for (const [unit, {pkg, dir}] of units) {
+  for (const [unit, {pkg, dir, cwd}] of units) {
     if (!pkg || readers.has(pkg)) continue;
-    if (depInfo(unit, dir).some(file => touched.has(fileKey(file, clones)))) readers.add(pkg);
+    if (depInfo(unit, dir, cwd).some(file => touched.has(fileKey(file, clones)))) readers.add(pkg);
   }
   // Every package depending, at any depth, on a reader.
   const up = new Map();
@@ -310,12 +321,15 @@ export function costAgainstChange(units, {changed, clones = [], graph = new Map(
 }
 const graphOurs = (graph, pkg) => graph.ours?.has(pkg) ?? false;
 
-// The files a unit's dep-info names: `<build folder>/<unit>/out/*.d`.
-export function readDepInfo(unit, dir) {
+// The files a unit's dep-info names: `<build folder>/<unit>/out/*.d`. rustc writes a path package's
+// files relative to where cargo ran it (`src\../README.md`), which cwd resolves.
+export function readDepInfo(unit, dir, cwd = null) {
   if (!dir) return [];
   const out = path.join(dir, ...unit.split('/'), 'out');
-  try { return fs.readdirSync(out).filter(name => name.endsWith('.d')).flatMap(name => depInfoFiles(fs.readFileSync(path.join(out, name), 'utf8'))); }
-  catch { return []; }
+  try {
+    return fs.readdirSync(out).filter(name => name.endsWith('.d')).flatMap(name => depInfoFiles(fs.readFileSync(path.join(out, name), 'utf8')))
+      .map(file => path.isAbsolute(file) || !cwd ? file : path.resolve(cwd, file));
+  } catch { return []; }
 }
 
 // A dependency graph by package name from lock texts (lockPackages' form: {name, deps: [index]}),

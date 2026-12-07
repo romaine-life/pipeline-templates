@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {binaryUnit, cargoTimeline, costAgainstChange, depInfoFiles, fileKey, lockGraph, machineSummary, measureReport, phaseTimes,
+import {binaryUnit, cargoTimeline, readDepInfo, costAgainstChange, depInfoFiles, fileKey, lockGraph, machineSummary, measureReport, phaseTimes,
   procRates, procSample, readRecords, reportLines, reportMeasure, runRecords, startMeasure, typeperfSample, unitPackage, usedUnits} from '../rust/measure.mjs';
 import {lockMoved, lockPackages, previousCommits, touchedFiles} from '../rust/world.mjs';
 
@@ -24,7 +24,7 @@ test("a cargo test run's units, build end and test executables are read off its 
   const {run, units, tests} = timeline.finish(0);                                           // 20000
   assert.deepEqual(out, ['   Compiling gostrings v0.1.0 (D:\\m\\gostrings)\n', '     Running unittests src\\lib.rs (D:\\t\\deps\\gostrings-0a1b2c3d4e5f6a7b.exe)\n', '   Doc-tests gostrings\n']);
   assert.deepEqual(run, {command: 'test', start: 0, end: 20000, buildEnd: 9500, status: 0});
-  assert.deepEqual(units.map(u => [u.name, u.start, u.end]).sort(), [['gostrings', 3000, 9000], ['ordos(bin)', 5000, 20000], ['serde', 3000, 5000]]);
+  assert.deepEqual(units.map(u => [u.name, u.start, u.end]).sort(), [['gostrings', 3000, 9000], ['ordos(bin)', 5000, 9500], ['serde', 3000, 5000]]);
   assert.deepEqual(tests.map(t => [t.name, t.start, t.end]), [['gostrings unittests src/lib.rs', 9500, 12000], ['gostrings doc-tests', 12000, 20000]]);
 });
 
@@ -34,7 +34,7 @@ test("a run's spans split compile, link and test run at the last library and the
   assert.deepEqual(spans.map(s => [s.phase, s.start, s.end]), [['compile', 0, 4000], ['link', 4000, 9000], ['test run', 9000, 15000]]);
   assert.deepEqual(runRecords({command: 'fetch', start: 0, end: 700, buildEnd: 700}, [], []).filter(r => r.kind === 'span').map(s => s.phase), ['fetch']);
   assert.deepEqual(runRecords({command: 'metadata', start: 0, end: 700, buildEnd: 700}, [], []).filter(r => r.kind === 'span').map(s => s.phase), ['other']);
-  assert.ok(binaryUnit('atuin(test)') && binaryUnit('ordos(bin)') && !binaryUnit('ring(build)') && !binaryUnit('serde'));
+  assert.ok(binaryUnit('atuin(test)') && binaryUnit('ordos(bin)') && binaryUnit('toy(bin test)') && !binaryUnit('ring(build)') && !binaryUnit('ring(build.rs)') && !binaryUnit('serde'));
 });
 
 test("the step's phases sum its spans, and the rest is other", () => {
@@ -171,4 +171,24 @@ test("the log's report says each number with its time", () => {
   assert.match(lines[0], /^== where this step's time went \(.+ to .+, 1m 10s\)$/);
   assert.equal(lines[1], '  phases: compile 50.0s, other 20.0s');
   assert.match(lines[2], /cargo test \(1m 00s, exit 0\)$/);
+});
+
+test("a build's last units end at cargo's Finished line, not at the run's end", () => {
+  const timeline = cargoTimeline(['build'], {out: () => {}, env: {}, now: clockAt([0, 1000, 4000, 30000])});
+  timeline.write('    Building [=> ] 1/2: ordos(bin)\n');                                    // 1000
+  timeline.write('    Finished `release` profile [optimized] target(s) in 4.00s\n');        // 4000
+  const {run, units} = timeline.finish(0);                                                       // 30000
+  assert.deepEqual(units.map(u => [u.name, u.start, u.end]), [['ordos(bin)', 1000, 4000]]);
+  assert.equal(run.buildEnd, 4000);
+});
+
+test("a path package's dep-info, written relative to where cargo ran, resolves from there", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'depinfo-'));
+  const out = path.join(dir, 'debug', 'build', 'toy', '34c336706a2177de', 'out');
+  fs.mkdirSync(out, {recursive: true});
+  fs.writeFileSync(path.join(out, 'toy-34c336706a2177de.d'), `${out}${path.sep}toy-34c336706a2177de.d: src${path.sep}lib.rs src${path.sep}../README.md\n`);
+  const cwd = path.join(dir, 'ws');
+  assert.deepEqual(readDepInfo('debug/build/toy/34c336706a2177de', dir, cwd), [path.join(cwd, 'src', 'lib.rs'), path.join(cwd, 'README.md')]);
+  assert.equal(fileKey(readDepInfo('debug/build/toy/34c336706a2177de', dir, cwd)[1], [['ix/toy', cwd]]), 'toy/readme.md');
+  fs.rmSync(dir, {recursive: true, force: true});
 });

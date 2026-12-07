@@ -73,12 +73,12 @@ export const buildFolder = (env = process.env) => path.resolve(env.CARGO_BUILD_B
 
 // The filter writing to the run's record (CI_CARGO_USES) and passing other lines to write; each
 // batch of record lines is also handed to recorded (coldGuard).
-// A measured step (measure.mjs) is handed the same lines, for what its build compiled against what
-// the batch changed.
-export const recordingFilter = (env = process.env, write = text => process.stdout.write(text), recorded = null) =>
+// A measured step (measure.mjs) is handed the same lines, with where cargo ran (cwd, which rustc's
+// relative paths start from), for what its build compiled against what the batch changed.
+export const recordingFilter = (env = process.env, write = text => process.stdout.write(text), recorded = null, cwd = process.cwd()) =>
   messageFilter({out: write, buildDir: buildFolder(env), record: lines => {
     fs.appendFileSync(env.CI_CARGO_USES, lines.map(line => `${line}\n`).join(''));
-    if (measureFile(env)) note({kind: 'units', buildDir: buildFolder(env), lines}, env);
+    if (measureFile(env)) note({kind: 'units', buildDir: buildFolder(env), cwd: path.resolve(cwd), lines}, env);
     recorded?.(lines);
   }});
 
@@ -135,7 +135,7 @@ export function cargoRecorded(args, {cwd, env = process.env, stderr} = {}) {
   const tracked = builds(args, env), measured = Boolean(measureFile(env));
   return new Promise((resolve, reject) => {
     const child = spawn('cargo', tracked ? withMessages(args) : args, {cwd, env: measuredEnv(env), stdio: ['inherit', tracked ? 'pipe' : 'inherit', stderr || measured ? 'pipe' : 'inherit']});
-    const filter = tracked ? recordingFilter(env, undefined, coldGuard(child, env)) : null;
+    const filter = tracked ? recordingFilter(env, undefined, coldGuard(child, env), cwd ?? process.cwd()) : null;
     const timeline = measured ? cargoTimeline(args, {env}) : null;
     if (filter) { child.stdout.setEncoding('utf8'); child.stdout.on('data', chunk => filter.write(chunk)); }
     if (stderr || measured) {
