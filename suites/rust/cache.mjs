@@ -189,23 +189,95 @@ export function sweepCopy(dir, {kind, started, used, now = Date.now(), log = con
   }
   log(`Cargo sweep: removed ${removed} of ${units.length} unit folders that the copy's last runs didn't use (${keep.size} kept for ${runs.length} runs)`);
 }
-// Cargo's home kept for one build folder copy (a repository's job's copy), for a build that mustn't
-// use the runner's own (anvil's prebuild, whose plan holds crates at predicted tags:
-// release/group.mjs). Cargo's record of whether a crate is up to date names the crate's source
-// under its home, so a home made new for each run recompiled every third-party crate every time
-// (ORD-42). Kept per copy, it is held by the copy's claim or lock, so no two runs share it at once.
-// It sits at <cache root>/cargo-home/<12 hex of repository and copy>, not inside the copy's own
-// folder: cargo's git checkouts under a home that deep pass Windows' 260-character limit
-// ("path too long", read 2026-12-05 on upstairspc). It reads the registry as the runner's home
-// does: that home's config.toml, written when it differs.
-export function cargoHomeFor(repo, copy, env = process.env) {
-  const home = kept(`cargo-home/${hash(`${repo}/${copy}`).slice(0, 12)}`);
+// Cargo's home for a build that mustn't use the runner's own: anvil's prebuild, whose plan holds
+// crates at predicted tags, which never enter the runner's shared caches (release/group.mjs,
+// PIPT-103). Cargo's record of whether a crate is up to date names the crate's source by its path
+// under the home, so the home's path must not change between builds: one made new for each run
+// recompiled every third-party crate every time (ORD-42). It is one home on the PC,
+// <cache root>/cargo-home/plans, for every repository and copy. Until 2026-12-06 it was one per
+// copy (<12 hex of repository and copy>), so a new repository, a renamed one (the world's move from
+// ordos/ to ix/) or a new copy compiled every crates.io crate again, and no copy could be seeded
+// from another repository's (seedCopy). Sharing it is safe: cargo locks a home's package cache
+// while it fetches and resolves, as for the runner's home every job shares; its checkouts are named
+// by commit; and a plan's fetch of a predicted tag replaces whatever the last plan held there. It
+// sits at a short path, not inside a copy's folder: cargo's git checkouts under a home that deep
+// pass Windows' 260-character limit ("path too long", read 2026-12-05 on upstairspc). It reads the
+// registry as the runner's home does: that home's config.toml, written when it differs.
+export function cargoHomeFor(env = process.env) {
+  const home = kept('cargo-home/plans');
   const config = path.join(env.CARGO_HOME || path.join(os.homedir(), '.cargo'), 'config.toml'), own = path.join(home, 'config.toml');
   if (fs.existsSync(config)) {
     const text = fs.readFileSync(config);
     if (!fs.existsSync(own) || !fs.readFileSync(own).equals(text)) fs.writeFileSync(own, text);
   } else fs.rmSync(own, {force: true});
   return home;
+}
+// The crate names a workspace's Cargo.lock lists, from the nearest one at or above dir; empty when
+// there is none.
+export function lockPackages(dir = process.cwd()) {
+  for (let at = path.resolve(dir); ; at = path.dirname(at)) {
+    const lock = path.join(at, 'Cargo.lock');
+    if (fs.existsSync(lock)) return new Set([...fs.readFileSync(lock, 'utf8').matchAll(/^name = "([^"]+)"\r?$/gm)].map(m => m[1]));
+    if (path.dirname(at) === at) return new Set();
+  }
+}
+const samePath = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+const unitCrate = unit => unit.split('/').at(-2);
+// The copies on this PC a new copy could start from, best first: the same job's copies (its key,
+// any `.N`) under the same toolchain in any repository, not built with another CARGO_HOME (the
+// `<copy>.cargo-home` a run records, when there is one), ranked by how many of the lock's crates
+// they hold units of, then by last use.
+export function seedDonors(root, {toolchain, copy, dest, home, packages}) {
+  const key = copy.replace(/\.\d+$/, ''), found = [];
+  for (const repo of subfoldersOf(root)) {
+    const dir = path.join(root, repo, toolchain);
+    for (const name of subfoldersOf(dir)) {
+      const donor = path.join(dir, name);
+      if (name.endsWith('.removing') || name.replace(/\.\d+$/, '') !== key || samePath(donor, dest)) continue;
+      let built = null;
+      try { built = fs.readFileSync(`${donor}.cargo-home`, 'utf8').trim(); } catch { /* not recorded */ }
+      if (built && !samePath(built, home)) continue;
+      const units = unitFolders(donor).filter(unit => !packages.size || packages.has(unitCrate(unit)));
+      if (units.length) found.push({donor, units, crates: new Set(units.map(unitCrate)).size, used: lastUse(donor)});
+    }
+  }
+  return found.sort((a, b) => b.crates - a.crates || b.used - a.used);
+}
+// A copy that holds no units starts from the best warm copy on the PC rather than from cold
+// (seedDonors): a new repository, a renamed one (the world's move from ordos/ to ix/ left each ix-*
+// folder empty beside its warm ordos-* one) or a new copy of a job. The donor's units of the crates
+// the lock names are copied in, timestamps kept, while the donor is held as a run holds it (its
+// claim, or flock), so no build changes it mid-copy; the donor's ledger and recorded CARGO_HOME
+// come too. Cargo finds those units fresh: a third-party crate's record names its source by its
+// path under CARGO_HOME, which is the same for every copy on the PC (cargoHomeFor), and the build
+// folder's own paths are kept relative to it. The copy's first run then sweeps what it didn't use
+// (sweepCopy). A donor that is busy or fails to copy is passed over, the copy emptied again.
+// Returns the donor, or null.
+export function seedCopy(dest, {root, toolchain, copy, home, packages = lockPackages(), log = console.log}) {
+  if (unitFolders(dest).length) return null;
+  for (const {donor, units, crates} of seedDonors(root, {toolchain, copy, dest, home, packages})) {
+    const started = Date.now();
+    try {
+      if (process.platform === 'linux') {
+        const result = spawnSync('flock', ['-n', '-E', String(busy), '-s', `${path.dirname(donor)}.lock`, 'flock', '-n', '-E', String(busy), '-x', `${donor}.lock`,
+          'cp', '-a', '--parents', '-t', dest, '--', ...units], {cwd: donor, stdio: 'inherit'});
+        if (result.error) throw result.error;
+        if (result.status !== 0) throw new Error(result.status === busy ? 'in use' : `cp exited ${result.status}`);
+      } else {
+        const file = `${donor}.claim`;
+        if (!claim(file)) throw new Error('in use');
+        try { for (const unit of units) fs.cpSync(path.join(donor, ...unit.split('/')), path.join(dest, ...unit.split('/')), {recursive: true, preserveTimestamps: true}); }
+        finally { release(file); }
+      }
+      for (const side of ['crates', 'cargo-home']) if (fs.existsSync(`${donor}.${side}`)) fs.copyFileSync(`${donor}.${side}`, `${dest}.${side}`);
+      log(`Cargo cache seeded from ${donor}: ${units.length} units of ${crates} crates in ${((Date.now() - started) / 1000).toFixed(0)}s`);
+      return donor;
+    } catch (error) {
+      log(`Cargo cache not seeded from ${donor} (${error.message})`);
+      for (const entry of fs.readdirSync(dest)) fs.rmSync(path.join(dest, entry), {recursive: true, force: true});
+    }
+  }
+  return null;
 }
 // A repository's folder is named for the repository, never the folder a check runs in, so every
 // worktree of a repository builds in the same warm copies CI does (ORD-46, AHT-233). A job's copy
@@ -232,7 +304,9 @@ export function cargoCache(job, toolchain = capture('rustc', ['--version']).repl
   }
   const copy = process.env.CI_CARGO_COPY || (process.platform === 'linux' ? key : claimCopy(path.join(root, toolchain), key));
   const shared = targetDirectory(root, toolchain, copy);
-  const existed = fs.existsSync(`${shared}.used`); // a run used this copy before
+  const home = process.env.CI_CARGO_HOME_BESIDE === '1' ? cargoHomeFor() : path.resolve(process.env.CARGO_HOME || path.join(os.homedir(), '.cargo'));
+  const seeded = seedCopy(shared, {root: kept('cargo-target'), toolchain, copy, home});
+  const existed = seeded !== null || fs.existsSync(`${shared}.used`); // a run used this copy before, or a warm one seeded it
   fs.writeFileSync(`${shared}.used`, ''); // its time is the copy's last use
   // The job count its builds use, said once: the environment's, else outside CI 4 (lib.mjs
   // childEnvironment), else every core the job sees (PIPT-118, PIPT-126).
@@ -250,7 +324,7 @@ export function cargoCache(job, toolchain = capture('rustc', ['--version']).repl
     // Then the units no recent run used go (sweepCopy, PIPT-116).
     try { if (summary) sweepCopy(shared, {kind: job, started, used: summary.units}); } catch (error) { console.log(`Cargo sweep failed: ${error.message}`); }
   });
-  if (process.env.CI_CARGO_HOME_BESIDE === '1') process.env.CARGO_HOME = cargoHomeFor(repo, copy);
+  if (process.env.CI_CARGO_HOME_BESIDE === '1') process.env.CARGO_HOME = home;
   // In CI the binaries and their dependency lists come out into this job's own temporary folder;
   // the compiled crates stay in the kept copy (Cargo's build-dir).
   if (process.env.RUNNER_TEMP) {

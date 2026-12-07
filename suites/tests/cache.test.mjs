@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {boundCopies, cargoHomeFor, claimCopy, execArgs, freeFloor, sweepCopy, targetDirectory, testCopy, unitFolders} from '../rust/cache.mjs';
+import {boundCopies, cargoHomeFor, claimCopy, execArgs, freeFloor, lockPackages, seedCopy, seedDonors, sweepCopy, targetDirectory, testCopy, unitFolders} from '../rust/cache.mjs';
 const day = 24 * 3600 * 1000;
 const makeCopy = (root, repo, copy, usedAt) => {
   const dir = path.join(root, repo, '1.100.0', copy);
@@ -136,25 +136,23 @@ test('a claimed copy goes to the next run, and a claim whose run is gone is take
     assert.equal(fs.readFileSync(path.join(dir, 'test.3.claim'), 'utf8'), String(process.pid));
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 });
-// A prebuild's own Cargo home (release/group.mjs) is kept for its build folder copy, at a short path,
-// reading the registry as the runner's home does (ORD-42).
-test("Cargo's home kept for a build folder copy takes the runner's config, and keeps what it holds", () => {
+// A prebuild's own Cargo home (release/group.mjs) is one on the PC, at a short path, reading the
+// registry as the runner's home does (ORD-42), the same for every repository and copy.
+test("the prebuilds' Cargo home takes the runner's config, and keeps what it holds", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-home-')), saved = process.env.CI_CACHE_ROOT;
   process.env.CI_CACHE_ROOT = path.join(root, 'cache');
   try {
     const runner = path.join(root, 'runner');
     fs.mkdirSync(runner);
     fs.writeFileSync(path.join(runner, 'config.toml'), '[source.crates-io]\nreplace-with = "home"\n');
-    const home = cargoHomeFor('ordos-ordos', 'build-windows-win32', {CARGO_HOME: runner});
-    assert.match(path.relative(process.env.CI_CACHE_ROOT, home), /^cargo-home[\\/][0-9a-f]{12}$/);
+    const home = cargoHomeFor({CARGO_HOME: runner});
+    assert.equal(path.relative(process.env.CI_CACHE_ROOT, home), path.join('cargo-home', 'plans'));
     assert.equal(fs.readFileSync(path.join(home, 'config.toml'), 'utf8'), '[source.crates-io]\nreplace-with = "home"\n');
     fs.mkdirSync(path.join(home, 'registry'));
     fs.writeFileSync(path.join(runner, 'config.toml'), '# changed\n');
-    assert.equal(cargoHomeFor('ordos-ordos', 'build-windows-win32', {CARGO_HOME: runner}), home);
+    assert.equal(cargoHomeFor({CARGO_HOME: runner}), home);
     assert.equal(fs.readFileSync(path.join(home, 'config.toml'), 'utf8'), '# changed\n');
     assert.ok(fs.existsSync(path.join(home, 'registry')), 'what the home holds stays for the next run');
-    assert.notEqual(cargoHomeFor('ordos-ordos', 'build-windows-win32.2', {CARGO_HOME: runner}), home, 'another copy has its own');
-    assert.notEqual(cargoHomeFor('ordos-shows', 'build-windows-win32', {CARGO_HOME: runner}), home, 'another repository has its own');
   } finally {
     if (saved === undefined) delete process.env.CI_CACHE_ROOT; else process.env.CI_CACHE_ROOT = saved;
     fs.rmSync(root, {recursive: true, force: true});
@@ -162,7 +160,7 @@ test("Cargo's home kept for a build folder copy takes the runner's config, and k
 });
 // Two runs of one job that overlap build in different copies; the copy is free again once its run
 // ends (PIPT-91). Each run is a real process through cargoCache, flock on Linux, a claim elsewhere.
-// A prebuild's Cargo home goes with its copy, so it is never shared by two runs either (ORD-42).
+// Both find the PC's one prebuild Cargo home, so a crate's source path is the same in each.
 test('overlapping runs of one job get separate build folders', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-overlap-'));
   const script = path.join(root, 'job.mjs');
@@ -198,17 +196,51 @@ process.stdin.resume();
     assert.notEqual(first.folder, second.folder);
     assert.equal(path.basename(first.folder), 'test');
     assert.equal(path.basename(second.folder), 'test.2');
-    assert.notEqual(first.home, second.home);
-    assert.equal(path.dirname(first.home), path.join(root, 'cache', 'cargo-home'));
+    assert.equal(first.home, second.home);
+    assert.equal(first.home, path.join(root, 'cache', 'cargo-home', 'plans'));
     await end(first.child);
     const third = await start();
     assert.equal(third.folder, first.folder);
-    assert.equal(third.home, first.home, "the copy's next run finds its Cargo home as it was left");
+    assert.equal(third.home, first.home);
     await end(second.child); await end(third.child);
   } finally {
     for (const child of runs) if (child.exitCode === null) child.kill();
     fs.rmSync(root, {recursive: true, force: true});
   }
+});
+
+// A new copy starts from the warm copy holding most of its lock's crates, built with the same
+// CARGO_HOME, units and timestamps intact; one that holds units is left alone.
+test('an empty copy is seeded from the best warm copy of its job', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cargo-seed-')), tc = '1.100.0', home = path.join(root, 'home');
+  const unit = (repo, copy, crate) => {
+    const dir = path.join(root, repo, tc, copy, 'debug', 'build', crate, 'aaaaaaaaaaaaaaaa');
+    fs.mkdirSync(path.join(dir, 'out'), {recursive: true});
+    fs.writeFileSync(path.join(dir, 'fingerprint'), crate);
+    fs.utimesSync(path.join(dir, 'fingerprint'), 1e9, 1e9);
+  };
+  try {
+    for (const crate of ['serde', 'itoa', 'tokio']) unit('ordos-launcher', 'build-win32', crate);
+    unit('ix-ix', 'build-win32', 'serde');
+    for (const crate of ['serde', 'itoa', 'tokio', 'bevy']) unit('other', 'build-win32', crate);
+    fs.writeFileSync(path.join(root, 'other', tc, 'build-win32.cargo-home'), path.join(root, 'elsewhere'));
+    unit('ordos-launcher', 'check-test-windows-win32', 'serde');
+    fs.writeFileSync(path.join(root, 'ordos-launcher', tc, 'build-win32.crates'), 'Compiling serde 1.0.0\n');
+    const dest = path.join(root, 'ix-launcher', tc, 'build-win32'), best = path.join(root, 'ordos-launcher', tc, 'build-win32');
+    fs.mkdirSync(dest, {recursive: true});
+    const packages = new Set(['serde', 'itoa', 'tokio', 'launcher']), args = {root, toolchain: tc, copy: 'build-win32', home, packages};
+    assert.deepEqual(seedDonors(root, {...args, dest}).map(d => d.donor), [best, path.join(root, 'ix-ix', tc, 'build-win32')], 'its job only, never another CARGO_HOME, most crates first');
+    const said = [];
+    assert.equal(seedCopy(dest, {...args, log: text => said.push(text)}), best);
+    assert.deepEqual(unitFolders(dest).sort(), ['debug/build/itoa/aaaaaaaaaaaaaaaa', 'debug/build/serde/aaaaaaaaaaaaaaaa', 'debug/build/tokio/aaaaaaaaaaaaaaaa']);
+    assert.equal(fs.statSync(path.join(dest, 'debug', 'build', 'itoa', 'aaaaaaaaaaaaaaaa', 'fingerprint')).mtimeMs, 1e12, 'timestamps kept');
+    assert.equal(fs.readFileSync(dest + '.crates', 'utf8'), 'Compiling serde 1.0.0\n', "the donor's ledger comes too");
+    assert.match(said[0], /seeded from .*ordos-launcher.*: 3 units of 3 crates/);
+    assert.equal(seedCopy(dest, {...args, log: () => {}}), null, 'a copy holding units is left alone');
+    fs.writeFileSync(path.join(root, 'Cargo.lock'), '[[package]]\r\nname = "serde"\r\nversion = "1.0.0"\r\n\r\n[[package]]\nname = "itoa"\n');
+    fs.mkdirSync(path.join(root, 'member'));
+    assert.deepEqual([...lockPackages(path.join(root, 'member'))].sort(), ['itoa', 'serde']);
+  } finally { fs.rmSync(root, {recursive: true, force: true}); }
 });
 
 // The sweep (PIPT-116): a copy keeps the units its last runs of each kind used, within a week.
