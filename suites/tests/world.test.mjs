@@ -47,7 +47,7 @@ test('a root declares its world in its manifest', () => {
 });
 
 test("a world's members are the repositories of ours its Cargo.lock takes by git", () => {
-  assert.deepEqual(lockRepositories(lock, base), ['ordos/music-core', 'ordos/tuner']);
+  assert.deepEqual(lockRepositories(lock, base), ['ix/music-core', 'ix/tuner']);
 });
 
 // A fake Forgejo: the search returns repositories, two to a page as a capped server would (the
@@ -67,18 +67,19 @@ function fake(repos, files) {
     const m = u.pathname.match(/^\/api\/v1\/repos\/([^/]+\/[^/]+)\/raw\/(.+)$/);
     assert.ok(m, url);
     assert.ok(allow404 && text);
-    return files[`${m[1]}@${u.searchParams.get('ref')}/${m[2]}`] ?? null;
+    // No ref: Forgejo's default branch, which a launcher's named root is read at.
+    return files[`${m[1]}@${u.searchParams.get('ref') ?? 'default'}/${m[2]}`] ?? null;
   };
   return {get, asked};
 }
 const repo = (full, topics = ['anvil-cargo'], extra = {}) => ({full_name: full, owner: {login: full.split('/')[0]}, default_branch: 'main', topics, ...extra});
 
 test('a member is found through the root, read as anvil reads it', async () => {
-  const {get} = fake([repo('ordos/tuner'), repo('ordos/ordos'), repo('romaine-life/tool')],
-    {'ordos/ordos@main/Cargo.toml': rootToml, 'ordos/ordos@main/Cargo.lock': lock, 'romaine-life/tool@main/Cargo.toml': plainToml, 'ordos/tuner@main/Cargo.toml': plainToml});
+  const {get} = fake([repo('ix/tuner'), repo('ordos/ordos'), repo('romaine-life/tool')],
+    {'ordos/ordos@main/Cargo.toml': rootToml, 'ordos/ordos@main/Cargo.lock': lock, 'romaine-life/tool@main/Cargo.toml': plainToml, 'ix/tuner@main/Cargo.toml': plainToml});
   const log = () => {};
-  assert.equal(await worldOf('ordos/tuner', {token: 'read', get, base, log}), 'ordos/ordos');
-  assert.equal(await worldOf('ordos/music-core', {token: 'read', get, base, log}), 'ordos/ordos');
+  assert.equal(await worldOf('ix/tuner', {token: 'read', get, base, log}), 'ordos/ordos');
+  assert.equal(await worldOf('ix/music-core', {token: 'read', get, base, log}), 'ordos/ordos');
   // The root names itself: its pull requests are checked in its world's batch too (PIPT-120).
   assert.equal(await worldOf('ordos/ordos', {token: 'read', get, base, log}), 'ordos/ordos');
   assert.equal(await worldOf('romaine-life/tool', {token: 'read', get, base, log}), '');
@@ -90,6 +91,24 @@ test('only a live repository of ours carrying anvil-cargo can be a root', async 
     const {get} = fake([root], files);
     assert.equal(await worldOf('ordos/tuner', {token: 'read', get, base, log: () => {}}), '');
   }
+});
+
+// A launcher (PIPT-125) names the root holding the world's lock, which keeps no Cargo.toml, so the
+// search never finds it: its members are read from that root's lock, and the launcher's own pull
+// requests are checked in its world, as the root's are. ix/launcher names ix/ix (ORD-84 found
+// every scope failing when only the launcher's own, absent, lock was read).
+test("a launcher's world is the root it names, whose Cargo.lock lists the members", async () => {
+  const launcherToml = '[package]\nname = "ordos"\n\n[package.metadata.anvil]\nworld = "ix/ix"\n';
+  const {get} = fake([repo('ix/tuner'), repo('ix/launcher'), repo('romaine-life/tool')],
+    {'ix/launcher@main/Cargo.toml': launcherToml, 'ix/ix@default/Cargo.lock': lock, 'romaine-life/tool@main/Cargo.toml': plainToml, 'ix/tuner@main/Cargo.toml': plainToml});
+  const log = () => {};
+  assert.equal(await worldOf('ix/tuner', {token: 'read', get, base, log}), 'ix/ix');
+  assert.equal(await worldOf('IX/Music-Core', {token: 'read', get, base, log}), 'ix/ix');
+  assert.equal(await worldOf('ix/launcher', {token: 'read', get, base, log}), 'ix/ix');
+  assert.equal(await worldOf('ix/ix', {token: 'read', get, base, log}), 'ix/ix');
+  assert.equal(await worldOf('romaine-life/tool', {token: 'read', get, base, log}), '');
+  const bare = fake([repo('ix/launcher')], {'ix/launcher@main/Cargo.toml': launcherToml});
+  await assert.rejects(worldOf('ix/tuner', {token: 'read', get: bare.get, base, log}), /ix\/launcher names ix\/ix as its world, which keeps no Cargo.lock/);
 });
 
 test('a root that keeps no Cargo.lock fails the scope rather than testing as though outside', async () => {
