@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import TOML from '@iarna/toml';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
 import {inlineManifest, makeWorkspace, pinFiles, pinName, sharedSettings, workspaceManifest} from '../rust/world-workspace.mjs';
 
 const slash = file => file.split(path.sep).join('/');
@@ -79,7 +79,10 @@ test("the members' clones become one workspace, and restore puts every manifest 
 // PIPT-134: batch 25 tested a set of members no batch had, and cargo resolved shared crates' features
 // over that set alone, so they all compiled again. With world-pin named beside the tested members,
 // cargo resolves as for every member: here, read by cargo itself (cargo tree, which compiles nothing).
-test('world-pin gives a shared crate the features of every member, whichever members are tested', () => {
+// cargo reads it, so it runs where cargo is: the Linux suite-tests job has none (it failed every
+// pipeline-templates PR there since PIPT-134, #426 and #427 among them).
+const cargo = spawnSync('cargo', ['--version']).status === 0;
+test('world-pin gives a shared crate the features of every member, whichever members are tested', {skip: !cargo && 'no cargo here'}, () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'world-pin-'));
   try {
     const dir = path.join(tmp, '_group'), write = (file, text) => { fs.mkdirSync(path.dirname(path.join(dir, file)), {recursive: true}); fs.writeFileSync(path.join(dir, file), text); };

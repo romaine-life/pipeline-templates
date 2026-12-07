@@ -17,6 +17,7 @@ import {planOutputs as imageOutputs} from '../cluster-service/world-image.mjs';
 import {planRelease} from '../release/world-release.mjs';
 import {describeWorld, forgejoDefaultHead, forgejoLock, forgejoRootTree, forgejoTopics, isWorldBatch, lockMoved, planWorld, previousCommits, rootChanged, worldOutputs} from '../rust/world.mjs';
 import {forgejoBaseLock, forgejoManifests, requireLinks} from '../rust/lock-links.mjs';
+import {forgejoBaseList, listFile, requireList} from '../rust/crates.mjs';
 import fs from 'node:fs';
 
 // The plan's outputs: per language and platform whether its job runs, and what the Go and Rust
@@ -51,6 +52,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   // only a link the batch makes is judged, against the lock main holds under the batch commit.
   const baseLock = batch ? await forgejoBaseLock(process.env.READ_TOKEN)(group.repo, group.sha) : null;
   if (batch) await requireLinks(read('Cargo.lock') ?? '', {manifests: forgejoManifests(process.env.READ_TOKEN), local: [{path: 'Cargo.toml', text: read('Cargo.toml')}], baseLock});
+  // The world's crate list (rust/crates.mjs, ORD-128), where the root holds one: valid, its held
+  // lines only shrinking, and the lock agreeing with it; what the batch moves in it is said.
+  if (batch && read(listFile) !== null) requireList(read(listFile), read('Cargo.lock') ?? '', {baseList: await forgejoBaseList(process.env.READ_TOKEN)(group.repo, group.sha)});
   const world = batch ? await planWorld(group, read('Cargo.lock') ?? '', forgejoTopics(process.env.READ_TOKEN), undefined, forgejoLock(process.env.READ_TOKEN)) : null;
   // Whether the batch changes the root's own code, which decides whether the test job builds the
   // root as well as the release job (rust/world.mjs rootChanged, PIPT-137).
