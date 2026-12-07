@@ -200,7 +200,9 @@ test("the group workflow's release job builds each planned part and keeps it und
   // The release's own build job sets up the same; this job must too (release/ci.yml build).
   const release = YAML.parse(fs.readFileSync(path.join(suites, 'release', 'ci.yml'), 'utf8')).jobs.build;
   const actions = steps => steps.map(step => step.uses).filter(uses => uses?.startsWith('./_ci/actions/') && !['./_ci/actions/setup-node', './_ci/actions/setup-python'].includes(uses));
-  assert.deepEqual(actions(job.steps), actions(release.steps));
+  // Less the steps that stop a failed batch, which a release run has no batch to stop (PIPT-124).
+  const own = steps => steps.filter(step => step.id !== 'forgejo-stop');
+  assert.deepEqual(actions(own(job.steps)), actions(release.steps));
 });
 
 // PIPT-123: a world root's Windows builds ask for the world's runner; any other repository's for any.
@@ -210,4 +212,18 @@ test("a world root's Windows builds ask for the runner that keeps its warm folde
   assert.equal(windowsRunner('[package]\nname = "ordos"\n[package.metadata.anvil]\nworld = true\n'), 'world-build');
   assert.equal(windowsRunner('[package]\nname = "kb"\n'), 'windows-latest');
   assert.equal(windowsRunner(null), 'windows-latest');
+});
+
+// PIPT-124: every job of a world batch ends, on a failure, by cancelling its run.
+test('a failed world batch cancels its own run, from every job', async () => {
+  const {cancelURL} = await import('../stop-run.mjs');
+  assert.equal(cancelURL({GITHUB_REPOSITORY: 'ordos/ordos', GITHUB_RUN_ID: '19347', GITHUB_SERVER_URL: 'https://forgejo.romaine.life'}), 'https://forgejo.romaine.life/api/v1/repos/ordos/ordos/actions/runs/19347/cancel');
+  assert.throws(() => cancelURL({}), /runs in a job/);
+  const workflow = YAML.parse(fs.readFileSync(path.join(suites, 'default', 'group.yml'), 'utf8'));
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    if (name === 'plan') continue;
+    const [token, stop] = job.steps.slice(-2);
+    assert.deepEqual([token.id, token.uses, token.with.access, token.if], ['forgejo-stop', './_ci/actions/forgejo-token', 'write', "failure() && needs.plan.outputs.world != ''"], name);
+    assert.deepEqual([stop.run, stop.if, stop.env.TOKEN], ['node _ci/suites/stop-run.mjs', "failure() && needs.plan.outputs.world != ''", '${{ steps.forgejo-stop.outputs.token }}'], name);
+  }
 });

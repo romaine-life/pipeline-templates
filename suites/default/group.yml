@@ -118,6 +118,17 @@ jobs:
     - name: Remove job services
       if: always()
       run: node _ci/suites/services.mjs stop
+    # A world batch that has failed stops: its other jobs end now, rather than build for a batch
+    # that can't land (stop-run.mjs, PIPT-124).
+    - id: forgejo-stop
+      if: failure() && needs.plan.outputs.world != ''
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: write
+    - if: failure() && needs.plan.outputs.world != ''
+      run: node _ci/suites/stop-run.mjs
+      env:
+        TOKEN: ${{ steps.forgejo-stop.outputs.token }}
     needs: plan
     if: needs.plan.outputs.go-linux == 'true'
   go-windows:
@@ -161,6 +172,17 @@ jobs:
       env:
         GROUP: ${{ inputs.group }}
         PRIVATE_GO_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+    # A world batch that has failed stops: its other jobs end now, rather than build for a batch
+    # that can't land (stop-run.mjs, PIPT-124).
+    - id: forgejo-stop
+      if: failure() && needs.plan.outputs.world != ''
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: write
+    - if: failure() && needs.plan.outputs.world != ''
+      run: node _ci/suites/stop-run.mjs
+      env:
+        TOKEN: ${{ steps.forgejo-stop.outputs.token }}
     needs: plan
     if: needs.plan.outputs.go-windows == 'true'
     defaults:
@@ -222,6 +244,17 @@ jobs:
     - name: Remove job services
       if: always()
       run: node _ci/suites/services.mjs stop
+    # A world batch that has failed stops: its other jobs end now, rather than build for a batch
+    # that can't land (stop-run.mjs, PIPT-124).
+    - id: forgejo-stop
+      if: failure() && needs.plan.outputs.world != ''
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: write
+    - if: failure() && needs.plan.outputs.world != ''
+      run: node _ci/suites/stop-run.mjs
+      env:
+        TOKEN: ${{ steps.forgejo-stop.outputs.token }}
     needs: plan
     if: needs.plan.outputs.rust-linux == 'true'
     # What its Rust build compiled, and warm or cold (rust/cache.mjs reportBuild, PIPT-117).
@@ -276,6 +309,17 @@ jobs:
         GROUP: ${{ inputs.group }}
         WORLD: ${{ needs.plan.outputs.world }}
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+    # A world batch that has failed stops: its other jobs end now, rather than build for a batch
+    # that can't land (stop-run.mjs, PIPT-124).
+    - id: forgejo-stop
+      if: failure() && needs.plan.outputs.world != ''
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: write
+    - if: failure() && needs.plan.outputs.world != ''
+      run: node _ci/suites/stop-run.mjs
+      env:
+        TOKEN: ${{ steps.forgejo-stop.outputs.token }}
     needs: plan
     if: needs.plan.outputs.rust-windows == 'true'
     defaults:
@@ -353,6 +397,17 @@ jobs:
         retention-days: 3
         if-no-files-found: error
     # What its Rust build compiled, and warm or cold (rust/cache.mjs reportBuild, PIPT-117).
+    # A world batch that has failed stops: its other jobs end now, rather than build for a batch
+    # that can't land (stop-run.mjs, PIPT-124).
+    - id: forgejo-stop
+      if: failure() && needs.plan.outputs.world != ''
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: write
+    - if: failure() && needs.plan.outputs.world != ''
+      run: node _ci/suites/stop-run.mjs
+      env:
+        TOKEN: ${{ steps.forgejo-stop.outputs.token }}
     outputs:
       cargo-build: ${{ steps.build.outputs.cargo-build }}
   # A world batch's members' cluster images, each built once here at the commit the batch lands,
@@ -411,6 +466,17 @@ jobs:
       if: always()
       working-directory: ${{ steps.prepare.outputs.dir }}
       run: node ${{ github.workspace }}/_ci/suites/services.mjs stop
+    # A world batch that has failed stops: its other jobs end now, rather than build for a batch
+    # that can't land (stop-run.mjs, PIPT-124).
+    - id: forgejo-stop
+      if: failure() && needs.plan.outputs.world != ''
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: write
+    - if: failure() && needs.plan.outputs.world != ''
+      run: node _ci/suites/stop-run.mjs
+      env:
+        TOKEN: ${{ steps.forgejo-stop.outputs.token }}
     needs: plan
     # Off until a batch's image can fetch what its lock names (ORD-48): the root's lock names each
     # member at its batch commit, staged at refs/anvil/world/<n> on no branch, which cargo (here and

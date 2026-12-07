@@ -245,7 +245,9 @@ test('the group workflow plans once, then runs each language on each platform wh
   for (const platform of ['linux', 'windows']) {
     // The Go jobs are go/group.yml's, renamed.
     const go = workflow.jobs[`go-${platform}`], before = old.jobs[`test-${platform}`];
-    assert.deepEqual(go.steps.map(step => step.run || step.uses), before.steps.map(step => step.run || step.uses));
+    // Less the steps that stop a failed world batch (PIPT-124), which a Go group test alone doesn't have.
+    const stopping = step => step.id === 'forgejo-stop' || step.run === 'node _ci/suites/stop-run.mjs';
+    assert.deepEqual(go.steps.filter(step => !stopping(step)).map(step => step.run || step.uses), before.steps.map(step => step.run || step.uses));
     assert.equal(go.if, `needs.plan.outputs.go-${platform} == 'true'`);
     const rust = workflow.jobs[`rust-${platform}`], own = rustCi.jobs[`check-test-${platform}`];
     // A world batch's Windows job runs on the world's runner, any other group test's where its own tests would (PIPT-123).
@@ -264,7 +266,8 @@ test('the group workflow plans once, then runs each language on each platform wh
   }
   const linux = workflow.jobs['rust-linux'].steps;
   assert.equal(linux.find(step => step.run === 'node _ci/suites/rust/group.mjs services').if, "needs.plan.outputs.rust-services == 'true'");
-  assert.deepEqual(linux.at(-1), {name: 'Remove job services', if: 'always()', run: 'node _ci/suites/services.mjs stop'});
+  // Its services are removed whatever happened, before a failed world batch stops (PIPT-124).
+  assert.deepEqual(linux.at(-3), {name: 'Remove job services', if: 'always()', run: 'node _ci/suites/services.mjs stop'});
 });
 
 // A member that dev-depends on a test kit depending back on it is a cycle: the kit reaches the
