@@ -61,6 +61,14 @@ export async function releaseScope(suite) {
   // head whatever changed: it replaces a published release that is unusable, as at's
   // v0.1.10 and v0.1.11 were, signed without their tag (PIPT-37).
   if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') { output('build', true); return; }
+  // A world batch anvil landed tags its root's commit before pushing it, unless the batch's
+  // release found nothing compiled changed (rust/world-sources.mjs, ORD-127): then the lock moved as
+  // metadata alone, and no release is made of it.
+  if (suite === 'release' && worldUnreleased(capture('git', ['log', '-1', '--format=%B']), capture('git', ['tag', '--points-at', 'HEAD']))) {
+    console.log("This commit is a world batch's that changed nothing compiled (anvil left it untagged): no release");
+    output('build', false);
+    return;
+  }
   const latest = await request(`${api()}/releases/latest`, {allow404: true});
   // A first release reads the whole tree as changed, so a repository holding nothing its release
   // reads yet (shows-phone's README alone, before its app) cuts none.
@@ -88,6 +96,11 @@ export async function releaseScope(suite) {
   if (suite === 'release') output('assets-from', !build && manifest && latest && carries(cfg) ? latest.tag_name : '');
   // For each image, whether its inputs changed since the release that built its pinned image.
   if (suite === 'release' && cfg.release?.image === 'cluster') output('image-build', JSON.stringify(Object.fromEntries(clusterImages(cfg.cluster).map(section => [section.image, joinedImageChanged(section)]))));
+}
+// Whether a commit is a world batch's landed with no release: its Anvil-World trailer, and no
+// version tag at it (tags, `git tag --points-at HEAD`).
+export function worldUnreleased(message, tags) {
+  return /^Anvil-World: /m.test(message) && !tags.split(/\r?\n/).some(tag => /^v\d+(\.\d+){2,3}$/.test(tag.trim()));
 }
 // Whether a release's files can be the last release's again: built by this workflow from the
 // repository's code alone, with no image, external part, provider package or source archive,

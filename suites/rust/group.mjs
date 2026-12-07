@@ -331,7 +331,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         if (world) await prepareWorld(group, world, platform, {...access, clones, fetch});
       }));
       const members = await test(group, plan, platform, {clones, world});
-      const tested = world ? await testWorld(group, world, platform, {clones}) : {};
+      // A world member is tested only when the batch changes a file its build reads, by Cargo's
+      // dep-info in this copy (rust/world.mjs narrowWorld, rust/reads.mjs, ORD-127).
+      const narrow = {profiles: [path.join(process.env.CARGO_BUILD_BUILD_DIR || process.env.CARGO_TARGET_DIR || 'target', 'debug', 'build')], url: access.url, env: access.env};
+      const tested = world ? await testWorld(group, world, platform, {clones, narrow}) : {};
       if ([...Object.values(members), ...Object.values(tested)].some(member => member.result === 'fail')) process.exitCode = 1;
     } finally {
       if (measuring) await reportMeasure({job: `rust-${platform}`, ...measuring, cost: units => worldCost(group, world, units, clones)});

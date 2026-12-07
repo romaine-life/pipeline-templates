@@ -16,6 +16,10 @@ import {assetName} from '../release/assets.mjs';
 import {compileEnvironment, rustBuildsGo, rustPublishesPdb, rustStampsAtRun} from '../layout.mjs';
 import {rustBuilds} from '../topics.mjs';
 import {declaresWorld} from '../world.mjs';
+import {fetchAccess} from '../go/group.mjs';
+import {cloneDir} from './members.mjs';
+import {parseWorld} from './world.mjs';
+import {releaseChanged, worldSources} from './world-sources.mjs';
 
 // The files a workspace member's program or DLL publishes as, from its target folder: the file,
 // and its PDB when the release publishes PDBs (layout.mjs rustPublishesPdb) and it is a Windows
@@ -45,7 +49,7 @@ const pdb = rustPublishesPdb(manifest), go = rustBuildsGo(manifest);
 // crates twice; PIPT-121). A target and a profile sit in folders of their own inside it, and an
 // overlapping run takes the next copy. It is the release build's own job's name, so its folder
 // was the warm one.
-cargoCache(`release-${process.platform}`, undefined, `build-${process.platform}`);
+const held = cargoCache(`release-${process.platform}`, undefined, `build-${process.platform}`);
 const target=process.env.RELEASE_TARGET;
 const features=(process.env.RELEASE_FEATURES || '').split(',').filter(Boolean);
 const noDefault=process.env.RELEASE_NO_DEFAULT==='true';
@@ -73,11 +77,36 @@ if(target===gbaTarget) {
   await phases('rust build', [{name: 'setup', run: setup}, {name: 'ROMs', run: () => buildRoms({part,features,noDefault})}]);
   return;
 }
+// A world batch's release (release/world-release.mjs, which gives the plan's world as WORLD) builds
+// every member from a kept clone at the lock's commit, not as a git dependency (rust/world-sources.mjs,
+// ORD-127), and builds nothing when the batch changes nothing it reads: it leaves
+// world-unchanged.json in dist, naming why, for world-release.mjs to keep in its place.
+const worldBatch = declaresWorld(manifest) && process.env.WORLD !== undefined;
+let unchanged = null;
+async function worldPatch() {
+  const access = fetchAccess({...process.env, TOKEN: process.env.TOKEN || process.env.PRIVATE_GIT_TOKEN});
+  const clones = held?.members ?? path.join(process.env.RUNNER_TEMP || 'target', 'world-members');
+  const {text} = await worldSources(fs.readFileSync('Cargo.lock', 'utf8'), {root: clones, url: access.url, env: access.env});
+  const buildDir = process.env.CARGO_BUILD_BUILD_DIR || process.env.CARGO_TARGET_DIR;
+  const profiles = [path.join(buildDir, 'release', 'build'), ...(target ? [path.join(buildDir, buildTarget, 'release', 'build')] : [])];
+  const verdict = await releaseChanged(parseWorld(process.env.WORLD), {profiles, url: access.url, env: access.env, dirOf: repo => cloneDir(clones, repo.toLowerCase())});
+  console.log(`world release: ${verdict.changed ? 'builds' : 'builds nothing'}: ${verdict.why}`);
+  if (!verdict.changed) unchanged = verdict;
+  const file = path.join(process.env.RUNNER_TEMP || '.', 'world-sources.toml');
+  fs.writeFileSync(file, text);
+  return file;
+}
 async function compile() {
   // A pull request's check-build builds with its upstream companions (companions.mjs) patched in
   // where its Cargo.lock names them, as rust/test.mjs tests with them, so a pull request using its
   // library's new code builds as the set would land (MQ-31). A merge's release has none.
-  const patches=await cargoCompanions(['.']);
+  const patches=worldBatch ? new Map([['.', await worldPatch()]]) : await cargoCompanions(['.']);
+  if (unchanged) {
+    fs.mkdirSync('dist', {recursive: true});
+    fs.writeFileSync(path.join('dist', 'world-unchanged.json'), `${JSON.stringify(unchanged)}
+`);
+    return;
+  }
   const patch=patches.has('.') ? ['--config',patches.get('.')] : [];
   // In the workspace's own .cargo/config.toml too, so a cargo the build starts (ordos's build script)
   // builds with the same companions (rust/group.mjs patchIntoConfig, as rust/test.mjs does).
@@ -98,9 +127,10 @@ await phases(`rust build${target ? ` (${target})` : ''}`, [
   // that manifest against what it stages, by at-update's own rules (the at-app crate, ORD-43,
   // ORD-57), so nothing here downloads at-update to check it again. Its build makes nothing (kb
   // world-build-makes-nothing): what it ships but doesn't compile is release/dependencies.json's.
-  ...(declaresWorld(manifest) && target !== wasmTarget ? [{name: 'made files', run: () => publishMade({target, dist: 'dist', repoManifest: 'at-app.toml', folders: [process.env.CARGO_TARGET_DIR, process.env.CARGO_BUILD_BUILD_DIR]})}] : []),
+  ...(declaresWorld(manifest) && target !== wasmTarget ? [{name: 'made files', run: () => unchanged || publishMade({target, dist: 'dist', repoManifest: 'at-app.toml', folders: [process.env.CARGO_TARGET_DIR, process.env.CARGO_BUILD_BUILD_DIR]})}] : []),
 ]);
 function outputs() {
+if (unchanged) return;
 const metadata = JSON.parse(capture('cargo', ['metadata', '--no-deps', '--format-version', '1']));
 fs.mkdirSync('dist', {recursive: true});
 const packages = metadata.packages.filter(p => metadata.workspace_members.includes(p.id) && (!part?.package || p.name === part.package));

@@ -391,7 +391,8 @@ jobs:
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
         RELEASE_FEATURES: ${{ matrix.features }}
         RELEASE_NO_DEFAULT: ${{ matrix.noDefault }}
-        # What the batch changed, for the build's cost report (rust/measure.mjs, ORD-126).
+        # What the batch changed, for the build's cost report (rust/measure.mjs, ORD-126), and from
+        # which the build reads whether it changes anything compiled (rust/world-sources.mjs, ORD-127).
         WORLD: ${{ needs.plan.outputs.world }}
     - uses: forgejo/upload-artifact@v4
       with:

@@ -15,8 +15,8 @@ import {checkDispatch, describe, parseGroup, planGroup, platforms} from '../go/g
 import {planRust} from '../rust/group.mjs';
 import {planOutputs as imageOutputs} from '../cluster-service/world-image.mjs';
 import {planRelease} from '../release/world-release.mjs';
-import {describeWorld, forgejoDefaultHead, forgejoLock, forgejoRootTree, forgejoTopics, isWorldBatch, lockMoved, planWorld, previousCommits, rootChanged, worldOutputs} from '../rust/world.mjs';
-import {forgejoBaseLock, forgejoManifests, requireLinks} from '../rust/lock-links.mjs';
+import {describeWorld, forgejoDefaultHead, forgejoLock, forgejoRootTree, forgejoTopics, isWorldBatch, lockMoved, planWorld, previousCommits, rootChanged, rootInputs, worldOutputs} from '../rust/world.mjs';
+import {forgejoBaseFile, forgejoBaseLock, forgejoManifests, requireLinks} from '../rust/lock-links.mjs';
 import {forgejoBaseList, listFile, requireList} from '../rust/crates.mjs';
 import fs from 'node:fs';
 
@@ -61,11 +61,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (world) world.root = await rootChanged(group.repo, group.sha, {treeOf: forgejoRootTree(process.env.READ_TOKEN), headOf: forgejoDefaultHead(process.env.READ_TOKEN)});
   // What the batch changed, which each build job's cost report weighs its compiling against
   // (rust/measure.mjs, ORD-126): each changed member's commit before it, and the outside crates the
-  // lock moved.
+  // lock moved. The test job also tests by it: a member only when the batch changes a file its
+  // build reads (rust/world.mjs narrowWorld, ORD-127).
   if (world) {
     previousCommits(world, baseLock);
     world.moved = lockMoved(baseLock, read('Cargo.lock') ?? '').slice(0, 100);
   }
+  // And whether it changes the root's settings or the lock beyond what every landing moves (its
+  // version, its members' commits): with neither, nor a member file a build reads, the release
+  // builds nothing (rust/world-sources.mjs releaseChanged, ORD-127).
+  if (world) world.rootInputs = rootInputs({manifest: read('Cargo.toml') ?? '', baseManifest: await forgejoBaseFile(process.env.READ_TOKEN)(group.repo, group.sha, 'Cargo.toml'), lock: read('Cargo.lock') ?? '', baseLock});
   const {go, rust, outputs} = planOutputs(group, world);
   console.log('Go:');
   describe(group, go);

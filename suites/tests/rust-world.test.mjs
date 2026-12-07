@@ -9,7 +9,7 @@ import YAML from 'yaml';
 import {suites} from '../lib.mjs';
 import {parseGroup} from '../go/group.mjs';
 import {planOutputs} from '../default/group.mjs';
-import {dependents, isWorldBatch, lockDependents, lockPackages, parseWorld, planWorld, prepareWorld, rootChanged, servicesOf, testAll, testFailures, testWorld, worldLockFile, worldOutputs} from '../rust/world.mjs';
+import {changedFiles, dependents, isWorldBatch, narrowWorld, previousCommits, lockDependents, lockPackages, parseWorld, planWorld, prepareWorld, rootChanged, servicesOf, testAll, testFailures, testWorld, worldLockFile, worldOutputs} from '../rust/world.mjs';
 import {test as groupTest} from '../rust/group.mjs';
 
 const sha = n => String(n).repeat(40).slice(0, 40);
@@ -419,4 +419,66 @@ test("a world batch that leaves the root's code alone doesn't build the root in 
     assert.ok(lines.some(line => /the batch changes only the root's Cargo\.lock and Cargo\.toml, so the root isn't built here/.test(line)), lines.join('\n'));
     assert.ok(!lines.some(line => line.startsWith('$ cargo')), lines.join('\n'));
   } finally { fs.rmSync(tmp, {recursive: true, force: true}); }
+});
+
+// ORD-127: a changed member carries the commit main takes it at, and each member reading changed
+// ones names them, so the test job tests only what the batch's compiled inputs reach.
+test("the plan names, for each member reading changed ones, changed or not, the ones it reads", async () => {
+  const lockOf = async repo => repo === 'ordos/kb' ? `version = 4
+
+[[package]]
+name = "goos"
+version = "0.1.0"
+source = "git+https://${F}/ordos/goos#${sha(6)}"
+` : null;
+  // goos and music-core change; main locks goos at sha(4) and music-core at sha(2).
+  const group = parseGroup(JSON.stringify({...batch(), libraries: [...batch().libraries, {repo: 'ordos/music-core', sha: sha(7), module: `${F}/ordos/music-core#music-core`, dir: '', kind: 'cargo'}]}));
+  const world = previousCommits(await planWorld(group, lock(), async () => ['ci-rust', 'rust-test-windows'], undefined, lockOf), lock());
+  const by = Object.fromEntries(world.members.map(m => [m.repo, m]));
+  assert.equal(by['ordos/goos'].from, sha(4));
+  assert.equal(by['ordos/music-core'].from, sha(2));
+  // music-core reads goos, and is changed itself: it is tested for goos's change too.
+  assert.deepEqual(by['ordos/music-core'].via, ['ordos/goos']);
+  assert.deepEqual(by['ordos/tuner'].via.sort(), ['ordos/goos', 'ordos/music-core']);
+  assert.deepEqual(by['ordos/kb'].via, ['ordos/goos']);
+  assert.equal(by['ordos/goos'].via, undefined);
+});
+
+test("a batch tests only the members its compiled inputs reach: a README tests nothing, a library change its readers, a test its member", async () => {
+  const member = (repo, extra) => ({repo, sha: sha(9), linux: false, windows: true, services: {}, tools: [], ...extra});
+  const world = {members: [member('ordos/goos', {changed: true, from: sha(4)}), member('ordos/music-core', {changed: false, via: ['ordos/goos']}),
+    member('ordos/tuner', {changed: false, via: ['ordos/goos']})], pinned: [{repo: 'ordos/kb', sha: sha(3), windows: true, linux: false}]};
+  const built = new Map([['ordos/goos', {built: true, lib: new Set(['src/lib.rs', 'README.md']), own: new Set(['tests/t.rs']), whole: new Set()}]]);
+  const narrow = files => narrowWorld(world, 'windows', {profiles: [], read: () => built, changesOf: async () => files, log: () => {}});
+  const tested = w => w.members.filter(m => m.windows).map(m => m.repo);
+
+  const readme = await narrow(['docs/README.md', '.forgejo/workflows/ci.yml']);
+  assert.deepEqual(tested(readme), []);
+  // Left untested, each stays in the build's feature pin, still listed (a changed one is patched in).
+  assert.deepEqual(readme.pinned.map(m => m.repo), ['ordos/kb', 'ordos/goos', 'ordos/music-core', 'ordos/tuner']);
+  assert.equal(readme.members.length, 3);
+  assert.deepEqual(tested(await narrow(['src/lib.rs'])), ['ordos/goos', 'ordos/music-core', 'ordos/tuner']);
+  // An include_str!'d README is read by the library: its readers are tested.
+  assert.deepEqual(tested(await narrow(['README.md'])), ['ordos/goos', 'ordos/music-core', 'ordos/tuner']);
+  const own = await narrow(['tests/t.rs']);
+  assert.deepEqual(tested(own), ['ordos/goos']);
+  assert.deepEqual(own.pinned.map(m => m.repo), ['ordos/kb', 'ordos/music-core', 'ordos/tuner']);
+  // Unknown reaches all: files that couldn't be read, a member new to the world, a plan from before.
+  assert.equal(tested(await narrow(null)).length, 3);
+  const created = {...world, members: [{...world.members[0], from: null}, ...world.members.slice(1)]};
+  assert.equal(tested(await narrowWorld(created, 'windows', {profiles: [], read: () => built, changesOf: async () => [], log: () => {}})).length, 3);
+  const old = {...world, members: world.members.map(({from, via, ...m}) => m)};
+  assert.equal(await narrowWorld(old, 'windows', {profiles: [], read: () => { throw new Error('read'); }, changesOf: async () => [], log: () => {}}), old);
+});
+
+test("a changed member's files are read in its kept clone, fetching main's commit of it when the clone lacks it", async () => {
+  const calls = [];
+  const run = async args => {
+    calls.push(args.slice(2).join(' '));
+    if (args[2] === 'cat-file') throw new Error('missing');
+    return args[2] === 'diff' ? 'README.md\0docs/a.md\0' : '';
+  };
+  assert.deepEqual(await changedFiles('/c/ordos/goos', {repo: 'ordos/goos', sha: sha(9), from: sha(4)}, {url: repo => `https://${F}/${repo}.git`, run}), ['README.md', 'docs/a.md']);
+  assert.deepEqual(calls, [`cat-file -e ${sha(4)}^{commit}`, `fetch -q --depth 1 --no-tags https://${F}/ordos/goos.git ${sha(4)}`, `diff --name-only --no-renames -z ${sha(4)} ${sha(9)}`]);
+  assert.equal(await changedFiles('/c', {repo: 'ordos/goos', sha: sha(9), from: sha(4)}, {url: () => '', run: async () => { throw new Error('gone'); }}), null);
 });

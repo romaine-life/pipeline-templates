@@ -37,6 +37,8 @@ import {testToolEnvironment} from './tools.mjs';
 import {cargoRecorded} from './units.mjs';
 import {makeWorkspace, pinName} from './world-workspace.mjs';
 import {costAgainstChange, lockGraph} from './measure.mjs';
+import {readsOf, reach} from './reads.mjs';
+import {git} from './members.mjs';
 import {spawnSync} from 'node:child_process';
 
 // Whether a group is a world batch: anvil's build of a root that declares a world, with the root
@@ -126,11 +128,23 @@ export async function lockDependents(packages, changed, lockOf, base = server())
 // depending on one, by the root's lock or its own (lockOf, lockDependents), at the commit the
 // world's lock takes it at, each placed by its topics (topicsOf: repository -> its topic list).
 // lock is the root's at the batch commit.
+// Each member reading changed ones, changed or not, carries via, their names: the test job tests a
+// changed member only when its compiled inputs changed (from its commit before the batch,
+// previousCommits), and one reading it only when that change reaches a library (narrowWorld,
+// ORD-127).
 export async function planWorld(group, lock, topicsOf, base = server(), lockOf = async () => null) {
   const changed = new Map();
   for (const library of libraries(group)) if (kindOf(library) === 'cargo' && library.repo !== group.repo && !changed.has(library.repo.toLowerCase())) changed.set(library.repo.toLowerCase(), {repo: library.repo, sha: library.sha, changed: true});
-  const packages = lockPackages(lock, base), found = new Map();
-  for (const member of [...dependents(packages, changed.keys()), ...await lockDependents(packages, changed.keys(), lockOf, base)]) if (!found.has(member.repo)) found.set(member.repo, member);
+  const packages = lockPackages(lock, base), found = new Map(), locks = new Map();
+  const lockOnce = (repo, commit) => { const key = `${repo}@${commit}`; if (!locks.has(key)) locks.set(key, lockOf(repo, commit)); return locks.get(key); };
+  for (const repo of changed.keys()) {
+    for (const member of [...dependents(packages, [repo]), ...await lockDependents(packages, [repo], lockOnce, base)]) {
+      // A changed member reading another changed one is tested for that one's change too.
+      const entry = changed.get(member.repo) ?? (found.has(member.repo) ? found.get(member.repo) : found.set(member.repo, {...member}).get(member.repo));
+      entry.via ??= [];
+      if (!entry.via.includes(repo)) entry.via.push(repo);
+    }
+  }
   const members = [...changed.values(), ...[...found.values()].sort((a, b) => a.repo.localeCompare(b.repo)).map(member => ({...member, changed: false}))];
   // Every other member of the world (a repository the lock takes a package of), placed the same
   // way: the batch doesn't test them, but its build resolves features as if it did (pinned,
@@ -187,6 +201,20 @@ export async function rootChanged(repo, sha, {treeOf, headOf}) {
     console.log(`${repo}: whether the batch changes the root's own code can't be read (${error.message}), so the root is built as changed`);
     return true;
   }
+}
+
+// Whether the batch changes the root's settings or the world's lock beyond what moves on every
+// landing (ORD-127): manifest, its Cargo.toml without [package] version, which is metadata (the
+// version lives in the tag); lock, any package other than by a member's commit (a crates.io
+// version, a member's package version or dependencies, a package added or gone). Either is a change
+// to what the release compiles. A file main's side can't read counts as changed.
+const ourCommit = base => new RegExp(`(source = "git\\+https?://${new URL(base).hostname.replace(/\./g, '\\.')}/[^"#]*)#[0-9a-f]+"`, 'gi');
+export function rootInputs({manifest, baseManifest, lock, baseLock}, base = server()) {
+  const settings = text => { const table = TOML.parse(text); if (table.package) delete table.package.version; return JSON.stringify(table); };
+  let manifestChanged = true;
+  try { manifestChanged = baseManifest == null || settings(manifest) !== settings(baseManifest); } catch { /* one that doesn't parse changed */ }
+  const list = text => text.replace(/\r\n/g, '\n').replace(ourCommit(base), '$1"');
+  return {manifest: manifestChanged, lock: baseLock == null || list(lock) !== list(baseLock)};
 }
 
 // A repository's top-level tree entries at a commit or branch, read from Forgejo with a read token.
@@ -364,7 +392,8 @@ function rootConfig(root) {
 // rust/group.mjs). The members are one workspace (world-workspace.mjs, PIPT-119), built once, then
 // each member's packages tested on that build; where that workspace can't be made or fetched,
 // each member's own workspace is tested as before. Returns {repo: {result, failed, seconds}}.
-export async function testWorld(group, world, platform, {root = '.', clones = defaultClones(), run = cargo, workspaceOf = cloneWorkspace, base = server()} = {}) {
+export async function testWorld(group, world, platform, {root = '.', clones = defaultClones(), run = cargo, workspaceOf = cloneWorkspace, base = server(), narrow = null} = {}) {
+  if (narrow) world = await narrowWorld(world, platform, {...narrow, dirOf: repo => checkout(group, repo, root, clones)});
   const tested = world.members.filter(member => member[platform]);
   if (!tested.length) return {};
   const lock = fs.readFileSync(worldLockFile(root), 'utf8'), started = Date.now();
@@ -399,6 +428,49 @@ export async function testWorld(group, world, platform, {root = '.', clones = de
   console.log(`== ${platform}: world members' tests (${tested.length}, ${seconds(started)} in all)`);
   for (const [repo, {result, failed, seconds: took}] of Object.entries(ordered)) console.log(`${result.padEnd(4)}  ${repo} (${took}s)${failed.length ? `: ${failed.join(', ')}` : ''}`);
   return ordered;
+}
+
+// The files a changed member's batch commit changes from from, its commit main's lock takes
+// (previousCommits), read in its kept clone (rust/members.mjs, which moved it to sha): from is
+// fetched alone when the clone lacks it. Renames are a removal and an addition, so both paths
+// count. null when they can't be read, which reaches as far as a change can (reads.mjs reach).
+export async function changedFiles(dir, {repo, sha, from}, {url, env = process.env, run = git} = {}) {
+  try {
+    const at = ['-C', dir];
+    await run([...at, 'cat-file', '-e', `${from}^{commit}`], {env}).catch(() => run([...at, 'fetch', '-q', '--depth', '1', '--no-tags', url(repo), from], {env}));
+    const out = await run([...at, 'diff', '--name-only', '--no-renames', '-z', from, sha], {env});
+    return out.split('\0').filter(Boolean);
+  } catch (error) {
+    console.log(`${repo}: its changed files from ${from.slice(0, 12)} couldn't be read (${error.message})`);
+    return null;
+  }
+}
+
+// The world's members on platform narrowed to what the batch's compiled inputs reach (ORD-127): a
+// changed member is tested only when its build reads a file the batch changes (reads.mjs reach, by
+// Cargo's dep-info in profiles, the copy's build folders), and a member reading changed ones (via)
+// only when one's change reaches a library others link. A member left untested stays in the build
+// as a pinned one, so the build resolves the same features (PIPT-134). A plan from before ORD-127
+// (no from) narrows nothing. changesOf(member) is its changed files; dirOf(repo) its clone.
+export async function narrowWorld(world, platform, {profiles, url, env, dirOf, changesOf = member => changedFiles(dirOf(member.repo), member, {url, env}), read = readsOf, log = console.log}) {
+  const changed = world.members.filter(member => member.changed);
+  if (!changed.length || changed.some(member => member.from === undefined)) return world;
+  const reads = read(profiles, changed.map(member => member.repo.toLowerCase()), {log}), levels = new Map();
+  for (const member of changed) {
+    const files = member.from ? await changesOf(member) : null;
+    const {level, why} = member.from ? reach(reads.get(member.repo.toLowerCase()), files) : {level: 'lib', why: 'it is new to the world'};
+    levels.set(member.repo.toLowerCase(), level);
+    log(`  ${member.repo} ${member.from ? `${member.from.slice(0, 12)}..` : ''}${member.sha.slice(0, 12)}:${level === 'lib' ? 'reaches it and its readers' : level === 'own' ? 'reaches its own tests alone' : 'reaches nothing compiled'} (${why})`);
+  }
+  const reaching = member => (member.via ?? []).filter(repo => levels.get(repo) === 'lib');
+  const keep = member => member.changed ? levels.get(member.repo.toLowerCase()) !== null || reaching(member).length > 0
+    : !member.via || reaching(member).length > 0;
+  // A member left untested stays listed with the platform off (a changed one is still patched in,
+  // and testTogether's off-platform rule is for members the platform doesn't place at all).
+  const placed = world.members.filter(member => member[platform] && !keep(member));
+  log(`${platform}: ${world.members.filter(member => member[platform] && keep(member)).length} world members to test by what the batch's compiled inputs reach; ${placed.length} left untested${placed.length ? `: ${placed.map(member => member.repo).join(', ')}` : ''}`);
+  return {...world, members: world.members.map(member => placed.includes(member) ? {...member, [platform]: false, untested: true} : member),
+    pinned: [...(world.pinned || []), ...placed.map(({repo, sha, linux, windows}) => ({repo, sha, linux: Boolean(linux), windows: Boolean(windows)}))]};
 }
 
 // The members' build gives build scripts, proc-macros and what only they use the debuginfo every

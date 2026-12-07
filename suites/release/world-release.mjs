@@ -43,6 +43,11 @@ export {findWorldRelease} from './prior-build.mjs';
 export const marker = worldReleaseMarker;
 // A part's files, named as a prebuild's: what prior-build.mjs download reads by.
 export const artifactName = prebuiltName;
+// A part that built nothing because the batch changed nothing it reads keeps, in its files' place,
+// world-unchanged.json under this name (rust/build.mjs, rust/world-sources.mjs; ORD-127): anvil,
+// finding every part's, lands the batch without tagging the root, so no release is made.
+export const unchangedName = (repo, part) => `world-unchanged-${repo.replace('/', '.')}-${part}`;
+export const unchangedFile = 'world-unchanged.json';
 // The release's own build job's name (release/ci.yml), which the build runs as. Its kept build
 // folder is the one every release-style build of the repository shares (rust/build.mjs, PIPT-121),
 // so the batch's build is as warm as the release's and its pull request's check were.
@@ -159,7 +164,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const access = fetchAccess();
       const routes = await timed('fetch', 'batch commits', () => holdAll(group, {scratch: process.env.RUNNER_TEMP || path.resolve('_group'), url: access.url, env: access.env}));
       await runBuild(buildEnvironment(process.env, routes, group.members.find(member => member.repo === group.release.repo)?.topics));
-      output('artifact', artifactName(group.release.repo, process.env.RELEASE_PART));
+      // A part that found nothing compiled changed built nothing, and keeps its verdict (ORD-127).
+      const unchanged = fs.existsSync(path.join('dist', unchangedFile));
+      output('artifact', (unchanged ? unchangedName : artifactName)(group.release.repo, process.env.RELEASE_PART));
     } finally {
       if (measuring) await reportMeasure({job: 'release', ...measuring, cost: units => worldCost(group, world, units)});
     }

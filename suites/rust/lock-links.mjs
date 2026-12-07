@@ -229,9 +229,11 @@ export async function requireLinks(lock, {index, manifests, local, host, baseLoc
 
 // The lock main holds under a batch: the Cargo.lock at the batch commit's first parent, read from
 // Forgejo with a read token; null when that commit keeps none.
-export const forgejoBaseLock = (token, base = server()) => async (repo, sha) => {
+export const forgejoBaseLock = (token, base = server()) => (repo, sha) => forgejoBaseFile(token, base)(repo, sha, 'Cargo.lock');
+// A file of the root as main holds it under the batch commit (its parent); null when it has none.
+export const forgejoBaseFile = (token, base = server()) => async (repo, sha, file) => {
   const commit = await request(`${base}/api/v1/repos/${repo}/git/commits/${sha}?stat=false&verification=false&files=false`, {token});
   const parent = commit?.parents?.[0]?.sha;
-  if (!parent) throw new Error(`${repo} ${sha}: Forgejo names no parent commit, so main's lock under the batch can't be read`);
-  return request(`${base}/api/v1/repos/${repo}/raw/Cargo.lock?ref=${parent}`, {token, allow404: true, text: true});
+  if (!parent) throw new Error(`${repo} ${sha}: Forgejo names no parent commit, so main's ${file} under the batch can't be read`);
+  return request(`${base}/api/v1/repos/${repo}/raw/${file}?ref=${parent}`, {token, allow404: true, text: true});
 };
