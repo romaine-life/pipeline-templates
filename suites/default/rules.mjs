@@ -152,7 +152,13 @@ export function cutsRelease(step, commands) {
   const release = new RegExp(`/releases\\b${names.length ? `|\\$\\{?(?:env:)?(?:${names.join('|')})\\b` : ''}`);
   return releaseTool.test(joined) || lines.some(line => release.test(line) && releaseWrite.test(line));
 }
-export function violations(text, read, {go = false} = {}) {
+// The one scheduled run a repository may have, by name: the C world's nightly (ORD-133; kb
+// c-world-verification, c-world-build), which Nelson asked for. It reruns nothing unchanged:
+// Ammon's keys make an unchanged build and its tests cache hits, the analyzers keep the last
+// night's results until what they read changes, and fuzzing explores new inputs each night. Its
+// checks run on that schedule, so they aren't held to pull requests; every other rule holds.
+export const scheduledRuns = {'romaine-life/pipeline-templates': ['c-nightly.yml']};
+export function violations(text, read, {go = false, scheduled = false} = {}) {
   const document = YAML.parseDocument(text, {uniqueKeys: true});
   if (document.errors.length) return document.errors.map(e => e.message);
   const workflow = document.toJS();
@@ -160,7 +166,7 @@ export function violations(text, read, {go = false} = {}) {
   if (!workflow || typeof workflow !== 'object') return ['workflow must be a mapping'];
   const events = workflow.on;
   const triggers = typeof events === 'string' ? {[events]: null} : Array.isArray(events) ? Object.fromEntries(events.map(e => [e, null])) : events || {};
-  if ('schedule' in triggers) bad.push('scheduled checks rerun unchanged code');
+  if ('schedule' in triggers && !scheduled) bad.push('scheduled checks rerun unchanged code');
   for (const [event, settings] of Object.entries(triggers)) {
     if (settings && ('paths' in settings || 'paths-ignore' in settings)) bad.push(`${event}: trigger paths prevent skipped statuses`);
   }
@@ -178,7 +184,8 @@ export function violations(text, read, {go = false} = {}) {
       if (go && goBuild(commands)) bad.push(`${name}: builds the repository's Go, which the go and release suites build`);
       if (cutsRelease(step, commands)) bad.push(`${name}: cuts a release, which only the release suite does (a part it can't build is build.yml under release-external)`);
       const isCheck = check.test(commands) || /\/(?:check-|lint|test)/.test(step.uses || '') || /^(?:check|test|lint|validate|plan|parse)(?:-|$)/i.test(name);
-      if (isCheck && !prOnly(job.if) && !prOnly(step.if)) bad.push(`${name}: check must be guarded by github.event_name == 'pull_request'`);
+      // The named scheduled run is a check by design, run on its schedule rather than a pull request.
+      if (isCheck && !scheduled && !prOnly(job.if) && !prOnly(step.if)) bad.push(`${name}: check must be guarded by github.event_name == 'pull_request'`);
     }
     if (job.uses && !prOnly(job.if) && /(?:check|test|lint|validate|plan)/i.test(name)) bad.push(`${name}: reusable checks must be PR-only`);
   }
@@ -192,8 +199,12 @@ export async function main() {
   const all = tracked(), go = all.includes('go.mod');
   const read = p => fs.existsSync(p) && fs.statSync(p).isFile() ? fs.readFileSync(p, 'utf8') : null;
   const files = all.filter(f => /^\.forgejo\/workflows\/[^/]+\.ya?ml$/.test(f));
+  // A checkout with no origin (a test's) has no named scheduled run.
+  let repository = '';
+  if (files.length) { try { repository = currentRepository(); } catch { /* none */ } }
   for (const file of files) {
-    const errors = violations(fs.readFileSync(file, 'utf8'), read, {go});
+    const scheduled = (scheduledRuns[repository] ?? []).includes(path.basename(file));
+    const errors = violations(fs.readFileSync(file, 'utf8'), read, {go, scheduled});
     for (const error of errors) console.error(`${file}: ${error}`);
     bad += errors.length;
   }

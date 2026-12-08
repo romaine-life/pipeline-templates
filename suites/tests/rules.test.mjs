@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {goExempt, goViolations, violations} from '../default/rules.mjs';
+import {goExempt, goViolations, scheduledRuns, violations} from '../default/rules.mjs';
 const valid = `on: [pull_request, push, workflow_dispatch]
 concurrency:
   group: ci-\${{ github.ref }}
@@ -32,6 +32,12 @@ test('push checks, trigger filters, unsafe concurrency and polls are rejected', 
     [valid.replace('go build ./cmd/...', 'bash ci/deploy.sh'), /loop waits/, p => p === 'ci/deploy.sh' ? 'while true; do sleep 30; done' : null]
   ];
   for (const [text, expected, read] of cases) assert.match(violations(text, read).join('\n'), expected);
+});
+test("the one scheduled run allowed is the C world's nightly, by name", () => {
+  const scheduledText = valid.replace('on: [pull_request, push, workflow_dispatch]', 'on:\n  schedule: [{cron: "0 11 * * *"}]\n  workflow_dispatch:');
+  assert.doesNotMatch(violations(scheduledText, undefined, {scheduled: true}).join('\n'), /scheduled/);
+  assert.match(violations(scheduledText).join('\n'), /scheduled/);
+  assert.deepEqual(scheduledRuns, {'romaine-life/pipeline-templates': ['c-nightly.yml']});
 });
 test("a suite script a repository's workflow runs from _ci is not the repository's", () => {
   const read = p => p.startsWith('_ci/') ? 'while true; do sleep 30; done; node poll.mjs' : null;
