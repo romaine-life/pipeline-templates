@@ -28,3 +28,9 @@ Checks: >-
   portability-*
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*'
+# _POSIX_C_SOURCE is reserved by name, but every component that uses POSIX names under -std=c23
+# defines it (c-checker and Ammon do), so it is the one reserved identifier the house allows.
+CheckOptions:
+  bugprone-reserved-identifier.AllowedIdentifiers: '_POSIX_C_SOURCE'
+  cert-dcl37-c.AllowedIdentifiers: '_POSIX_C_SOURCE'
+  cert-dcl51-cpp.AllowedIdentifiers: '_POSIX_C_SOURCE'
