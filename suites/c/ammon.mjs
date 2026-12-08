@@ -18,11 +18,11 @@ import {tar} from '../tools.mjs';
 import {waitingFetch} from '../../actions/waiting-fetch.js';
 
 // The Ammon every C job builds with: a commit of romaine-life/ammon. It moves in a commit here.
-// f42cf35 (romaine-life/ammon#5, stacked on #4 to #1) builds outside code a component pins in its
-// outside.pin (kb c-world-outside-code), names a sanitizer finding's file and line, builds a world
-// (ammon pull, --components, --test-all, keys in --report, --stamp), and the nightly's --lto thin
-// and --fuzz.
-export const ammonPin = {repository: 'romaine-life/ammon', commit: 'f42cf353cc94948459c6f64cf81c9b0250718ded'};
+// 9dffae3 (romaine-life/ammon#7, stacked on #6 to #1) builds outside code a component pins in its
+// outside.pin (kb c-world-outside-code), unpacking only what the pin names; names a sanitizer
+// finding's file and line; builds a world (ammon pull, --components, --test-all, keys in
+// --report, --stamp); the nightly's --lto thin and --fuzz; and a program's res/*.rc on Windows.
+export const ammonPin = {repository: 'romaine-life/ammon', commit: '9dffae38421331bab088d7cc07a59a797f6bde30'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
 
