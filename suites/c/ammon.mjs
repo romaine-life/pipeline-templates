@@ -1,0 +1,133 @@
+// Ammon, the C build engine (romaine-life/ammon, ORD-130; kb c-world-build), on a runner: its
+// source at the commit pinned here, the toolchain it pins (kb c-world-compiler-clang,
+// c-world-windows-abi-mingw), and Ammon built from that source with that toolchain's clang in one
+// command, as its README builds it. Everything is kept on the runner (lib.mjs kept): the toolchain
+// is fetched once per runner, Ammon is built once per commit, and Ammon's own step cache
+// (AMMON_HOME/cache) stays warm between jobs, so no C job starts cold.
+//
+// The toolchain's pin lives in one place, Ammon's toolchain.pin, which Ammon takes into itself
+// when it is compiled: this file reads the same file at the same commit, and installs the
+// toolchain as Ammon does (AMMON_HOME/toolchain/<name>, its .ammon-sha256 naming the archive it
+// came from). A new pin is a new Ammon commit here.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {spawn} from 'node:child_process';
+import {childEnvironment, hash, kept, run} from '../lib.mjs';
+import {tar} from '../tools.mjs';
+import {waitingFetch} from '../../actions/waiting-fetch.js';
+
+// The Ammon every C job builds with: a commit of romaine-life/ammon. It moves in a commit here.
+export const ammonPin = {repository: 'romaine-life/ammon', commit: '594e09b8e9b274476b40b0e905bbb67b95dd5d79'};
+const forgejo = 'https://forgejo.romaine.life';
+const exe = process.platform === 'win32' ? '.exe' : '';
+
+// The pin toolchain.pin gives a platform (win32 or linux): one line a field, `<os> <field>
+// <value>`, with # comments, as Ammon takes it in by #embed (src/toolchain.c). Each field is
+// required.
+export function toolchainPin(text, platform = process.platform) {
+  const os = platform === 'win32' ? 'windows' : 'linux', pin = {};
+  for (const line of text.split(/\r?\n/)) {
+    const words = line.trim().split(/\s+/);
+    if (!line.trim() || line.trim().startsWith('#') || words[0] !== os) continue;
+    if (words.length !== 3) throw new Error(`Ammon's toolchain.pin: a line is <os> <field> <value>, not: ${line.trim()}`);
+    pin[words[1]] = words[2];
+  }
+  for (const field of ['name', 'archive', 'url', 'sha256', 'runtime']) if (!pin[field]) throw new Error(`Ammon's toolchain.pin has no ${os} ${field}`);
+  if (!/^[0-9a-f]{64}$/.test(pin.sha256)) throw new Error(`Ammon's toolchain.pin has no SHA-256 for ${os}: ${pin.sha256}`);
+  if (!pin.url.startsWith('https://artifacts.home.romaine.life/')) throw new Error(`Ammon's toolchain comes through Artifact Keeper, not ${pin.url}`);
+  return pin;
+}
+// Ammon's source at the pinned commit, fetched once per runner into a folder of its own. The
+// repository is private: the job's read token (actions/forgejo-token) reads it.
+export function ammonSource({pin = ammonPin, token = process.env.PRIVATE_GIT_TOKEN} = {}) {
+  const dir = kept(`c/ammon-source/${pin.commit}`);
+  if (fs.existsSync(path.join(dir, 'ammon.c'))) return dir;
+  const temp = fs.mkdtempSync(`${dir}.fetch-`);
+  try {
+    const auth = token ? ['-c', `http.extraHeader=Authorization: token ${token}`] : [];
+    run('git', ['init', '-q', temp]);
+    run('git', [...auth, '-C', temp, 'fetch', '-q', '--depth', '1', `${forgejo}/${pin.repository}.git`, pin.commit]);
+    run('git', ['-C', temp, '-c', 'core.autocrlf=false', 'checkout', '-q', 'FETCH_HEAD']);
+    fs.rmSync(path.join(temp, '.git'), {recursive: true, force: true});
+    fs.rmSync(dir, {recursive: true, force: true});
+    try { fs.renameSync(temp, dir); } catch (error) { if (!fs.existsSync(path.join(dir, 'ammon.c'))) throw error; }
+  } finally { fs.rmSync(temp, {recursive: true, force: true}); }
+  return dir;
+}
+
+// The pinned toolchain in AMMON_HOME, as `ammon toolchain` installs it: fetched through Artifact
+// Keeper, checked by SHA-256, unpacked beside its place and moved in, so a half-unpacked folder is
+// The pinned toolchain in AMMON_HOME, as `ammon toolchain` installs it: fetched through Artifact
+// Keeper, checked by SHA-256, unpacked beside its place with its .ammon-sha256 marker written
+// first, and moved in by one rename, so a folder without the marker never finished and jobs
+// installing it at once leave one whole copy. Returns its folder.
+export async function installToolchain(home, pin) {
+  const folder = path.join(home, 'toolchain'), dir = path.join(folder, pin.name);
+  const installed = at => fs.existsSync(path.join(at, 'bin', `clang${exe}`)) && fs.existsSync(path.join(at, '.ammon-sha256')) && fs.readFileSync(path.join(at, '.ammon-sha256'), 'utf8').trim() === pin.sha256;
+  if (installed(dir)) return {dir, fetched: false};
+  fs.mkdirSync(folder, {recursive: true});
+  const response = await waitingFetch(pin.url, {redirect: 'error', timeout: 600000});
+  if (!response.ok) throw new Error(`the toolchain's download: HTTP ${response.status} for ${pin.url}`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (hash(bytes) !== pin.sha256) throw new Error(`${pin.url} has SHA-256 ${hash(bytes)}, not the pinned ${pin.sha256}`);
+  const unpack = fs.mkdtempSync(path.join(folder, `${pin.name}.unpack-`));
+  try {
+    const archive = path.join(unpack, pin.archive), unpacked = path.join(unpack, pin.name);
+    fs.writeFileSync(archive, bytes);
+    run(tar, ['-xf', archive, '-C', unpack]);
+    if (!fs.existsSync(path.join(unpacked, 'bin', `clang${exe}`))) throw new Error(`${pin.archive} holds no ${pin.name}/bin/clang${exe}`);
+    fs.writeFileSync(path.join(unpacked, '.ammon-sha256'), pin.sha256);
+    if (installed(dir)) return {dir, fetched: true};
+    // A folder without its marker never finished installing.
+    if (fs.existsSync(dir)) fs.rmSync(dir, {recursive: true, force: true});
+    try { fs.renameSync(unpacked, dir); } catch (error) { if (!installed(dir)) throw error; }
+  } finally { fs.rmSync(unpack, {recursive: true, force: true}); }
+  return {dir, fetched: true};
+}
+// Ammon built from its source with the pinned clang, in the one command its README gives, kept
+// per Ammon commit and toolchain. Returns its path.
+export function buildAmmon(source, toolchain, pin = ammonPin) {
+  const out = path.join(kept(`c/ammon/${pin.commit}/${path.basename(toolchain)}`), `ammon${exe}`);
+  if (fs.existsSync(out)) return {ammon: out, built: false};
+  const temp = `${out}.${process.pid}${exe}`;
+  run(path.join(toolchain, 'bin', `clang${exe}`), ['-std=c23', '-Wall', '-Wextra', '-Werror', '-Wswitch-enum', '-pedantic-errors', '-O2', 'ammon.c', '-o', temp], {cwd: source});
+  try { fs.renameSync(temp, out); } catch (error) { fs.rmSync(temp, {force: true}); if (!fs.existsSync(out)) throw error; }
+  return {ammon: out, built: true};
+}
+
+
+// Ammon's --report: a JSON line a step ({"kind": compile, link, generate or test, "label", "ms",
+// "hit", "exit"}) and a last summary line ({"summary": true, "ok", "steps", "hits", "ran",
+// "failed", "ms", "key_ms"}). Returns {steps: [{how: ran, hit or FAIL, ms, step, label}],
+// summary}; a line cut short is dropped.
+export function readReport(text) {
+  const steps = [];
+  let summary = null;
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let record;
+    try { record = JSON.parse(line); } catch { continue; }
+    if (record.summary) summary = {ok: record.ok, steps: record.steps, hits: record.hits, ran: record.ran, failed: record.failed, ms: Math.round(record.ms), keyMs: record.key_ms};
+    else steps.push({how: record.hit ? 'hit' : record.exit === 0 ? 'ran' : 'FAIL', ms: record.ms, step: record.kind, label: record.label});
+  }
+  return {steps, summary};
+}
+
+// One Ammon run, its output passed through as it comes, and its report read: {status, steps,
+// summary}.
+export function runAmmon(ammon, args, {cwd = process.cwd(), env = {}} = {}) {
+  const report = path.join(fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'ammon-report-')), 'report.jsonl');
+  return new Promise((resolve, reject) => {
+    const child = spawn(ammon, [...args, '--report', report], {cwd, env: childEnvironment(env), stdio: 'inherit', windowsHide: true});
+    child.on('error', reject);
+    child.on('close', status => {
+      let read = {steps: [], summary: null};
+      try { read = readReport(fs.readFileSync(report, 'utf8')); } catch { /* no report: Ammon stopped before writing one */ }
+      fs.rmSync(path.dirname(report), {recursive: true, force: true});
+      resolve({status, ...read});
+    });
+  });
+}
+// The version line the job prints first: which Ammon and which toolchain.
+export const describe = (pin, toolchain) => `Ammon ${pin.repository}@${pin.commit.slice(0, 12)}, toolchain ${toolchain.name} (sha256 ${toolchain.sha256.slice(0, 16)}...)`;

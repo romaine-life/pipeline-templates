@@ -74,6 +74,9 @@ export function resolve(entry, topics, repo = 'owner/repo') {
     const linux = on.has(`${tool}-test-linux`), windows = on.has(`${tool}-test-windows`);
     if (linux || windows) section(tool).platforms = [...(linux || !windows ? ['ubuntu-latest'] : []), ...(windows ? ['windows-latest'] : [])];
   }
+  // A C component is tested on Windows and Linux alike, always, with no topic to choose (kb
+  // c-world-platforms: Linux from the first commit, so the world never drifts into Windows-only).
+  if (cfg.suites?.includes('c')) section('c').platforms = ['ubuntu-latest', 'windows-latest'];
   if (on.has('go-race')) section('go').race = ['./...'];
   // Go code whose tests run cargo (merge-queue's Cargo bumps): its test jobs set up the pinned Rust
   // toolchain (actions/rust-toolchain), as release-tofu-provider's set up tofu.

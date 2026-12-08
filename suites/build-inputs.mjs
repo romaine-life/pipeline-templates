@@ -168,6 +168,11 @@ export function buildInputs(toolchain, {files = tracked(), read = readFile, ship
     }
     scan(sources.filter(file => cSources.test(file)), 'c', file => [path.posix.dirname(file), '.']);
   }
+  if (toolchain === 'c') {
+    // What a C component's sources name in a string: an #embed's or #include's file, and the
+    // fixtures a test reads, from the source's folder or the component's, where Ammon runs tests.
+    scan(sources.filter(file => /\.[ch]$/.test(file)), 'c', file => [path.posix.dirname(file), '.']);
+  }
   return {own: [...own].sort(), found: [...result].sort()};
 }
 

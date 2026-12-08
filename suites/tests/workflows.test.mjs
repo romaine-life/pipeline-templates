@@ -27,7 +27,7 @@ test('host jobs never request services, and history is limited to diff consumers
 });
 
 test('platform checks are fixed jobs with independent conditions and complete collector dependencies',()=>{
-  for(const suite of ['go','rust','cmake','dotnet','python']) {
+  for(const suite of ['go','rust','c','cmake','dotnet','python']) {
     const workflow=YAML.parse(fs.readFileSync(path.join(suites,suite,'ci.yml'),'utf8'));
     assert.equal(workflow.jobs['check-test'],undefined);
     for(const [platform,runner] of [['linux','ubuntu-latest'],['windows','windows-latest']]) {
@@ -105,7 +105,7 @@ test('every Windows suite command and PowerShell composite step suppresses profi
 
 
 test('matrix display names and cache provenance identify only toolchain and target',()=>{
-  for(const suite of ['go','rust','cmake','dotnet','python']) {
+  for(const suite of ['go','rust','c','cmake','dotnet','python']) {
     const workflow=YAML.parse(fs.readFileSync(path.join(suites,suite,'ci.yml'),'utf8'));
     for(const runner of ['ubuntu-latest','windows-latest'])assert.equal(workflowJobName(workflow,runner==='windows-latest'?'check-test-windows':'check-test-linux'),nativeJob(`${suite}.test`,runner));
   }

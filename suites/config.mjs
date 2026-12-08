@@ -7,7 +7,7 @@ import {layout} from './layout.mjs';
 // (tofu/forgejo-repositories.tf, PIPT-78); nothing here reads it. Everything else follows from
 // the repository (layout.mjs, conventions.mjs).
 const fields = ['suites', 'topics'];
-export const suiteNames = ['default', 'go', 'rust', 'cmake', 'dotnet', 'python', 'release', 'cluster-service', 'web-app', 'tofu', 'docs', 'powershell', 'android'];
+export const suiteNames = ['default', 'go', 'rust', 'c', 'cmake','dotnet', 'python', 'release', 'cluster-service', 'web-app', 'tofu', 'docs', 'powershell', 'android'];
 
 // The repository a check runs for, from lib.mjs, which needs no package, so a build helper can
 // carry rust/cache.mjs to another PC with only its own files (remote-build, PIPT-127).

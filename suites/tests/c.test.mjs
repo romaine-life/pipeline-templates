@@ -1,0 +1,107 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import {readReport, toolchainPin} from '../c/ammon.mjs';
+import {costLines, costReport, ownSources, sanitizerEnv} from '../c/test.mjs';
+import {buildInputs} from '../build-inputs.mjs';
+import {relevant} from '../input-patterns.mjs';
+import {resolve} from '../topics.mjs';
+import {checkVariants, nativeJob} from '../fingerprints.mjs';
+
+// Ammon's toolchain.pin as it holds the pin (romaine-life/ammon 594e09b), shortened.
+const pinText = `# Ammon's pinned toolchain.
+# name     the release
+
+# Windows: llvm-mingw 20261117.
+windows name llvm-mingw-20261117-ucrt-x86_64
+windows archive llvm-mingw-20261117-ucrt-x86_64.zip
+windows url https://artifacts.home.romaine.life/general/github/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-x86_64.zip
+windows sha256 4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412
+windows runtime x86_64-w64-mingw32/bin
+
+linux name LLVM-23.1.6-Linux-X64
+linux archive LLVM-23.1.6-Linux-X64.tar.xz
+linux url https://artifacts.home.romaine.life/general/github/llvm/llvm-project/releases/download/llvmorg-23.1.6/LLVM-23.1.6-Linux-X64.tar.xz
+linux sha256 bd4d1c434ff69ef06d19e7934c04708da677e5f2eb51f5bcf052ab91818f0094
+linux runtime lib
+`;
+
+test("the toolchain's pin is read from Ammon's toolchain.pin, one per platform", () => {
+  const win = toolchainPin(pinText, 'win32'), linux = toolchainPin(pinText.replaceAll('\n', '\r\n'), 'linux');
+  assert.equal(win.name, 'llvm-mingw-20261117-ucrt-x86_64');
+  assert.equal(win.url, 'https://artifacts.home.romaine.life/general/github/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-x86_64.zip');
+  assert.equal(win.runtime, 'x86_64-w64-mingw32/bin');
+  assert.equal(linux.archive, 'LLVM-23.1.6-Linux-X64.tar.xz');
+  assert.equal(linux.sha256, 'bd4d1c434ff69ef06d19e7934c04708da677e5f2eb51f5bcf052ab91818f0094');
+  // A pin that isn't through Artifact Keeper, lacks a field or a SHA-256, or has a line it can't read is refused.
+  assert.throws(() => toolchainPin(pinText.replaceAll('https://artifacts.home.romaine.life/general/github/', 'https://github.com/'), 'linux'), /Artifact Keeper/);
+  assert.throws(() => toolchainPin(pinText.replace(/linux sha256 \S+/, 'linux sha256 x'), 'linux'), /SHA-256/);
+  assert.throws(() => toolchainPin(pinText.replace(/linux runtime lib\n/, ''), 'linux'), /no linux runtime/);
+  assert.throws(() => toolchainPin(`${pinText}linux name two words\n`, 'linux'), /<os> <field> <value>/);
+});
+
+test("Ammon's report: a step a line and a summary; a line cut short is dropped", () => {
+  const text = [
+    '{"kind":"compile","label":"trial [unity]","ms":12.3,"hit":false,"exit":0}',
+    '{"kind":"link","label":"trial.exe","ms":0.1,"hit":true,"exit":0}',
+    '{"kind":"test","label":"trial/test/trial_test [address]","ms":401.0,"hit":false,"exit":1}',
+    '{"summary":true,"ok":false,"steps":9,"hits":2,"ran":7,"failed":1,"ms":1234.4,"key_ms":3.4}',
+    '{"kind":"compile","label":"cut',
+  ].join('\n');
+  assert.deepEqual(readReport(text), {
+    steps: [{how: 'ran', ms: 12.3, step: 'compile', label: 'trial [unity]'}, {how: 'hit', ms: 0.1, step: 'link', label: 'trial.exe'},
+      {how: 'FAIL', ms: 401, step: 'test', label: 'trial/test/trial_test [address]'}],
+    summary: {ok: false, steps: 9, hits: 2, ran: 7, failed: 1, ms: 1234, keyMs: 3.4}});
+  assert.deepEqual(readReport(''), {steps: [], summary: null});
+});
+test('LeakSanitizer is asked for on Linux and never on Windows, whose ASan refuses it', () => {
+  assert.match(sanitizerEnv('linux').ASAN_OPTIONS, /detect_leaks=1/);
+  assert.doesNotMatch(sanitizerEnv('win32').ASAN_OPTIONS, /detect_leaks/);
+  for (const platform of ['linux', 'win32']) assert.match(sanitizerEnv(platform).UBSAN_OPTIONS, /halt_on_error=1/);
+});
+
+test("clang-tidy reads the repository's own sources from the compile commands, each once", () => {
+  const root = path.resolve('/w/trial');
+  const commands = [
+    {directory: root, file: 'src/hello.c'}, {directory: root, file: path.join(root, 'src', 'hello.c')},
+    {directory: root, file: 'test/hello_test.c'}, {directory: root, file: 'out/gen/trial/table/table.c'},
+    {directory: root, file: path.resolve('/elsewhere/dep.c')},
+  ];
+  assert.deepEqual(ownSources(commands, root), ['src/hello.c', 'test/hello_test.c']);
+});
+
+test('a C component is tested on both platforms, with no topic to choose them', () => {
+  const cfg = resolve({suites: ['c']}, [], 'ix/trial');
+  assert.deepEqual(cfg.c.platforms, ['ubuntu-latest', 'windows-latest']);
+  assert.deepEqual(checkVariants('c', cfg).map(v => v.key), ['c.test/ubuntu-latest', 'c.test/windows-latest']);
+  assert.equal(nativeJob('c.test', 'ubuntu-latest'), 'check-test-linux');
+  assert.equal(nativeJob('c.test', 'windows-latest'), 'check-test-windows');
+});
+
+test("a C component's tests read its sources, its tests and what they name, not its docs", () => {
+  const files = ['src/hello.c', 'src/main.c', 'include/trial.h', 'test/hello_test.c', 'test/data/case.txt', 'gen/table.c', 'gen/table/input.txt', 'README.md', 'docs/x.md', 'notes.txt'];
+  const read = file => file === 'test/hello_test.c' ? 'FILE *f = fopen("test/data/case.txt", "r");' : '';
+  const {own, found} = buildInputs('c', {files, read});
+  for (const file of ['src/hello.c', 'include/trial.h', 'test/hello_test.c', 'test/data/case.txt', 'gen/table/input.txt']) assert.ok(relevant([file], 'c.test', found, own), file);
+  for (const file of ['README.md', 'docs/x.md', 'notes.txt']) assert.equal(relevant([file], 'c.test', found, own), false, file);
+});
+
+test("the job's cost report names its phases, each Ammon run's steps and the checks", () => {
+  const t = 1_800_000_000_000;
+  const records = [
+    {kind: 'span', phase: 'fetch', label: 'toolchain', start: t, end: t + 2000},
+    {kind: 'span', phase: 'build and test', label: 'tests', start: t + 2000, end: t + 7000},
+    {kind: 'ammon', label: 'build, and tests under ASan and UBSan', start: t + 2000, end: t + 7000, status: 1,
+      steps: [{how: 'ran', ms: 1500, step: 'compile', label: 'trial [unity]'}, {how: 'ran', ms: 300, step: 'link', label: 'trial.exe'}, {how: 'FAIL', ms: 900, step: 'test', label: 'trial/test/hello_test [address]'}],
+      summary: {steps: 4, hits: 1, ran: 3, failed: 1, ms: 5000, keyMs: 2.5}},
+    {kind: 'check', name: 'house checker', status: 'not run', note: 'none pinned yet (ORD-131)'},
+  ];
+  const report = costReport(records, {job: 'c win32', start: t, end: t + 8000});
+  assert.deepEqual(report.phases, {fetch: 2, compile: 0, link: 0, 'test run': 0, other: 1, 'build and test': 5});
+  assert.deepEqual(report.runs[0].byKind.compile, {steps: 1, ran: 1, hits: 0, failed: 0, ms: 1500});
+  assert.deepEqual(report.runs[0].tests, [['trial/test/hello_test [address]', 900, 'FAIL']]);
+  const lines = costLines(report).join('\n');
+  assert.match(lines, /4 steps, 1 hits, 3 ran, 1 failed/);
+  assert.match(lines, /hello_test \[address\] .*FAILED/);
+  assert.match(lines, /house checker: not run; none pinned yet \(ORD-131\)/);
+});

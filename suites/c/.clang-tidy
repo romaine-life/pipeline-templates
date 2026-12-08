@@ -1,0 +1,30 @@
+# clang-tidy's checks for every C component's pull request (suites/c/test.mjs, ORD-132; kb
+# c-world-verification: "On every change: ... clang-tidy"). The suite holds them, so every
+# component is checked alike; a repository carries no .clang-tidy of its own. Every warning is an
+# error.
+#
+# Left out, each for a reason the house rules give:
+# - bugprone-easily-swappable-parameters: (pointer, length) pairs and output parameters are the
+#   house shape (kb c-world-errors-and-faults), and this flags every one.
+# - cert-err33-c: an ignored printf result. Failures the world cares about are [[nodiscard]]
+#   status returns, which the compiler checks.
+# - clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling: asks for Annex K's
+#   memcpy_s and the like, which C23 toolchains (llvm-mingw's UCRT headers, glibc) don't share.
+# - misc-include-cleaner: wants a header per symbol where a component's own umbrella header is
+#   the house way in.
+# - misc-no-recursion: recursion over a tree is ordinary kitchen code.
+Checks: >-
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  cert-*,
+  -cert-err33-c,
+  clang-analyzer-*,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  misc-*,
+  -misc-include-cleaner,
+  -misc-no-recursion,
+  performance-*,
+  portability-*
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*'

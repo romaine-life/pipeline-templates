@@ -892,7 +892,7 @@ it (`tofu/providers.mjs`). A new provider or version is a change to `providers.t
 
 ## Suites
 
-`default`, `go`, `rust`, `cmake`, `dotnet`, `python`, `android`, `release`, `cluster-service`,
+`default`, `go`, `rust`, `c`, `cmake`, `dotnet`, `python`, `android`, `release`, `cluster-service`,
 `web-app`, `tofu`, `docs`, `powershell`. Each `suites/<suite>/ci.yml` has a `scope` job that
 decides from the PR's diff which checks run, and runs the scripts beside it. The Rust test jobs
 have uv on PATH, for tests that compare a port with the Python it replaces.
@@ -902,6 +902,43 @@ have uv on PATH, for tests that compare a port with the Python it replaces.
 names `$env{VCPKG_ROOT}`'s toolchain file): built packages are kept on the runner, every
 download goes through Artifact Keeper (`cmake/vcpkg-fetch.mjs`), and the registry and any
 private port come from Forgejo.
+
+### A C component (ORD-132)
+
+`c` is what a C component's pull request runs before it lands (ORD-129; kb c-world-verification).
+Before the C world is born there is no world build: each component's own tests are its bar (kb
+c-world-birth-playbook). Its topic is `ci-c`, with no platform topics: a C component is tested on
+Windows and Linux alike, always (kb c-world-platforms). Each platform's `check-test-<platform>`
+job runs `c/test.mjs`:
+
+- **Ammon and the pinned toolchain** (`c/ammon.mjs`). Ammon, the C build engine
+  (romaine-life/ammon, ORD-130), is pinned here by commit. The toolchain is the one Ammon pins in
+  its `toolchain.pin`: llvm-mingw on Windows, LLVM on Linux (kb c-world-compiler-clang,
+  c-world-windows-abi-mingw). The suite reads that same file at the same commit, fetches the
+  toolchain through Artifact Keeper and checks its SHA-256. It then builds Ammon with that
+  clang in the one command Ammon's README gives. All three are kept on the runner: the
+  toolchain is fetched once per runner, Ammon is built once per commit, and Ammon's step cache
+  (`AMMON_HOME`) stays warm between jobs.
+- **The build and the tests**, `ammon . --name <repository>`:
+  - The program is built with `-std=c23 -Wall -Wextra -Werror -Wswitch-enum -pedantic-errors`.
+  - Each `test/*.c` runs under AddressSanitizer and UndefinedBehaviorSanitizer, which stops at
+    its first finding.
+  - On Linux, LeakSanitizer is on as well. Windows has no LeakSanitizer.
+  - Leaks fail a test on both platforms through the world's allocator interface. Test builds
+    define `AMMON_TEST`; the allocator then lists what is still live at exit and the test exits
+    non-zero.
+  - A run that builds nothing, or runs no test, fails.
+- **clang-tidy** on every source file in Ammon's `out/compile_commands.json`, with the suite's
+  checks (`c/.clang-tidy`, every warning an error). A repository carries no `.clang-tidy`
+  of its own.
+- **The house checker** (ORD-131; kb c-world-zones-and-rules), once a build of it is pinned in
+  `c/test.mjs`. Until then the job warns that no house rules ran.
+- **On Linux**, the tests again under ThreadSanitizer (`--sanitize thread`).
+
+The job ends with where its time went: each phase, each Ammon run with its steps by kind
+(ran, cached, failed), its slowest steps and its tests, and the machine. The same numbers are
+printed as a `C_COST_V1 <json>` line and written to the step's `cost` output (ORD-125's bar,
+as `rust/measure.mjs` does for a world batch).
 
 ## What a change needs, decided in one pass
 

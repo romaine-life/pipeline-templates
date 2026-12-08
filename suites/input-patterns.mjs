@@ -24,6 +24,10 @@ export const toolchainInputs = {
   go: ['**/*.go', '**/go.mod', '**/go.sum', 'go.work', 'go.work.sum', 'vendor/**', '**/testdata/**', '**/*.syso', '.goreleaser.yaml'],
   dotnet: ['**/*.csproj', '**/*.fsproj', '**/*.vbproj', '**/*.sln', '**/*.slnx', '**/*.props', '**/*.targets', 'global.json', '**/NuGet.Config', '**/NuGet.config', '**/nuget.config', '**/packages.lock.json', '**/.editorconfig', '**/*.ruleset', '**/*.runsettings'],
   cmake: ['**/CMakeLists.txt', '**/*.cmake', 'CMakePresets.json', 'CMakeUserPresets.json', 'vcpkg.json', 'vcpkg-configuration.json', '**/*.c', '**/*.cc', '**/*.cpp', '**/*.cxx', '**/*.h', '**/*.hh', '**/*.hpp', '**/*.hxx', '**/*.inl', '**/*.ipp'],
+  // A C component as Ammon reads it (suites/c, romaine-life/ammon's default description): its
+  // sources and headers, its tests and its generators with what they read (gen/<name>/), and
+  // everything else its sources name in a string (#embed, a test's fixtures; build-inputs.mjs).
+  c: ['**/*.c', '**/*.h', 'src/**', 'include/**', 'test/**', 'gen/**'],
   // A PowerShell release zips commands/ (powershell/build.mjs).
   powershell: ['commands/**']
 };
@@ -39,6 +43,7 @@ export const inputs = {
   'rust.machete': ['**/*.rs','**/Cargo.toml','**/Cargo.lock','rust-toolchain*','.cargo/**','**/.cargo/**'],
   'rust.audit': ['**/Cargo.lock','audit.toml','.cargo/audit.toml'],
   'cmake.test': toolchainInputs.cmake,
+  'c.test': toolchainInputs.c,
   'dotnet.test': toolchainInputs.dotnet,
   'python.test': everything,
   'android.test': everything,
@@ -66,7 +71,7 @@ export const broad = Object.keys(inputs).filter(check => inputs[check] === every
 // The checks that build and test a toolchain by its rules (build-inputs.mjs): their own
 // patterns, like a broad check's, leave out documentation and the app's manifest, which only
 // what the repository's files name brings back.
-export const built = {'rust.test': 'rust', 'go.test': 'go', 'dotnet.test': 'dotnet', 'cmake.test': 'cmake'};
+export const built = {'rust.test': 'rust', 'go.test': 'go', 'dotnet.test': 'dotnet', 'cmake.test': 'cmake', 'c.test': 'c'};
 // The checks whose tools read comments: a formatter lays them out, typos spells them, the
 // fetches and rules checks read their `# internet:` and `// waits:` lines, the smoke test its
 // scripts' `# reads:` lines, the logs check
