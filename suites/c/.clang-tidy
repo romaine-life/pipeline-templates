@@ -6,6 +6,11 @@
 # Left out, each for a reason the house rules give:
 # - bugprone-easily-swappable-parameters: (pointer, length) pairs and output parameters are the
 #   house shape (kb c-world-errors-and-faults), and this flags every one.
+# - bugprone-signed-bitwise: C23 makes signed integers two's complement, so &, |, ^, ~ and shifts on
+#   them are defined, and ports keep Go's and Rust's packed signed state words bit for bit. The
+#   undefined cases (shifting a negative value, or into or past the sign bit) are caught by
+#   UBSan's shift checks in every PR's tests and by the nightly's fuzzing; counter-marked files
+#   keep the check through the house checker (kb c-world-verification).
 # - cert-err33-c: an ignored printf result. Failures the world cares about are [[nodiscard]]
 #   status returns, which the compiler checks.
 # - clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling: asks for Annex K's
@@ -17,6 +22,7 @@ Checks: >-
   -*,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
+  -bugprone-signed-bitwise,
   cert-*,
   -cert-err33-c,
   clang-analyzer-*,
@@ -29,8 +35,11 @@ Checks: >-
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*'
 # _POSIX_C_SOURCE is reserved by name, but every component that uses POSIX names under -std=c23
-# defines it (c-checker and Ammon do), so it is the one reserved identifier the house allows.
+# defines it (c-checker and Ammon do). _GNU_SOURCE is allowed beside it for glibc's pipe2 with
+# O_CLOEXEC and ptsname_r (POSIX.1-2024, which glibc 2.39 still exposes only under _GNU_SOURCE);
+# the house checker allows it only in ix/platform and `// house: os` files (kb c-world-platforms).
+# These are the two reserved identifiers the house allows.
 CheckOptions:
-  bugprone-reserved-identifier.AllowedIdentifiers: '_POSIX_C_SOURCE'
-  cert-dcl37-c.AllowedIdentifiers: '_POSIX_C_SOURCE'
-  cert-dcl51-cpp.AllowedIdentifiers: '_POSIX_C_SOURCE'
+  bugprone-reserved-identifier.AllowedIdentifiers: '_POSIX_C_SOURCE;_GNU_SOURCE'
+  cert-dcl37-c.AllowedIdentifiers: '_POSIX_C_SOURCE;_GNU_SOURCE'
+  cert-dcl51-cpp.AllowedIdentifiers: '_POSIX_C_SOURCE;_GNU_SOURCE'
