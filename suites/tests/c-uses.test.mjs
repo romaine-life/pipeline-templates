@@ -1,0 +1,193 @@
+// A C component's uses on its pull request (c/uses.mjs, ORD-154).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import YAML from 'yaml';
+import {canonicalUses, checkUses, hasC, parseResolved, parseUses, placeUses, resolveUses, rootOf} from '../c/uses.mjs';
+import {fingerprint} from '../fingerprints.mjs';
+import {relevant} from '../input-patterns.mjs';
+import {prefixProblem} from '../c/test.mjs';
+
+const suites = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const sha = n => String(n).repeat(40).slice(0, 40);
+const digest = n => `sha256:${String(n).repeat(64).slice(0, 64)}`;
+const base = 'https://forge.test';
+
+test('a uses file names repositories alone, one a line', () => {
+  assert.deepEqual(parseUses('# what platform uses\nix/alloc\n\nix/logline  # the crash log\n'), ['ix/alloc', 'ix/logline']);
+  assert.deepEqual(parseUses(''), []);
+  assert.deepEqual(parseUses(null), []);
+  assert.throws(() => parseUses('ix/alloc v0.1.0\n'), /line 1 isn't <owner\/repo>/);
+  assert.throws(() => parseUses('alloc\n'), /isn't <owner\/repo>/);
+  assert.throws(() => parseUses('ix/alloc\nix/Alloc\n'), /names ix\/Alloc twice/);
+  assert.equal(rootOf('ix/platform'), 'ix/ix');
+});
+
+// A fake Forgejo: repositories with a main and files at refs, and the root's list.
+function forge({list = null, repos = {}}) {
+  const calls = [];
+  const get = async (url, {allow404} = {}) => {
+    calls.push(url);
+    const {pathname, searchParams} = new URL(url);
+    const parts = decodeURIComponent(pathname).replace('/api/v1/repos/', '').split('/');
+    const name = `${parts[0]}/${parts[1]}`, rest = parts.slice(2);
+    if (name === 'ix/ix' && rest.join('/') === 'raw/release/components') return list;
+    const repo = repos[name.toLowerCase()];
+    if (!repo) { if (allow404) return null; throw new Error(`GET ${pathname}: HTTP 404`); }
+    if (!rest.length) return {full_name: repo.name, default_branch: 'main'};
+    if (rest[0] === 'branches') return {commit: {id: repo.main}};
+    if (rest[0] === 'raw' && rest[1] === 'uses') {
+      const text = repo.uses?.[searchParams.get('ref')];
+      return text === undefined ? null : text;
+    }
+    throw new Error(`unexpected ${url}`);
+  };
+  return {get, calls};
+}
+
+test('each use resolves to a companion, then the world\'s list, then its main, and their uses in turn', async () => {
+  const {get} = forge({
+    list: `# the world\nix/logline v0.1.4 ${digest(7)}\n`,
+    repos: {
+      'ix/alloc': {name: 'ix/alloc', main: sha(1), uses: {}},
+      'ix/logline': {name: 'ix/logline', main: sha(2), uses: {'v0.1.4': 'ix/alloc\nix/uniseg\n'}},
+      'ix/uniseg': {name: 'ix/uniseg', main: sha(3), uses: {[sha(9)]: 'ix/alloc\n'}},
+    },
+  });
+  const companions = [{repo: 'ix/uniseg', number: 12, sha: sha(9)}];
+  const lines = [];
+  const uses = await resolveUses({repo: 'ix/platform', text: 'ix/alloc\nix/logline\n', companions, token: 't', get, base, log: line => lines.push(line)});
+  assert.deepEqual(uses, [
+    {repo: 'ix/alloc', from: 'main', sha: sha(1)},
+    {repo: 'ix/logline', from: 'list', version: 'v0.1.4', digest: digest(7)},
+    {repo: 'ix/uniseg', from: 'companion', sha: sha(9)},
+  ]);
+  assert.match(lines.join('\n'), /ix\/ix's release\/components lists 1 component/);
+  assert.match(lines.join('\n'), /uses ix\/uniseg: its pull request #12 at 999999999999 \(through ix\/logline\)/);
+  // The resolution round-trips as the scope job's output.
+  assert.deepEqual(parseResolved(JSON.stringify(uses)), uses);
+  assert.equal(parseResolved(''), null);
+  assert.throws(() => parseResolved('[{"repo":"ix/alloc","from":"main"}]'), /uses\[0\] can't be read/);
+});
+
+test('before the birth the root has no list, and every use is its main', async () => {
+  const {get} = forge({repos: {'ix/alloc': {name: 'ix/alloc', main: sha(1)}}});
+  const lines = [];
+  assert.deepEqual(await resolveUses({repo: 'ix/platform', text: 'ix/alloc\n', token: 't', get, base, log: line => lines.push(line)}), [{repo: 'ix/alloc', from: 'main', sha: sha(1)}]);
+  assert.match(lines[0], /ix\/ix has no release\/components on its main/);
+  // No uses file, or an empty one, reads nothing.
+  const quiet = forge({});
+  assert.deepEqual(await resolveUses({repo: 'ix/platform', text: '# none\n', token: 't', get: quiet.get, base}), []);
+  assert.equal(quiet.calls.length, 0);
+});
+
+test('a use that is no repository, or the component itself, is refused', async () => {
+  const {get} = forge({repos: {'ix/alloc': {name: 'ix/alloc', main: sha(1), uses: {[sha(1)]: 'ix/platform\n'}}}});
+  await assert.rejects(resolveUses({repo: 'ix/platform', text: 'ix/nothing\n', token: 't', get, base, log: () => {}}), /names ix\/nothing, which isn't a repository the job can read/);
+  await assert.rejects(resolveUses({repo: 'ix/platform', text: 'ix/alloc\n', token: 't', get, base, log: () => {}}), /ix\/alloc's uses names ix\/platform, the component being built/);
+});
+
+test('each use is put where Ammon reads it, cloned or pulled, and named to Ammon by --with', async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'c-uses-'));
+  try {
+    const cloned = [], pulled = [];
+    const clone = async (repos, root) => {
+      for (const {repo, sha: at} of repos) {
+        cloned.push(`${repo}@${at.slice(0, 1)}`);
+        fs.mkdirSync(path.join(root, ...repo.split('/'), 'include'), {recursive: true});
+      }
+    };
+    const pull = async (list, into) => {
+      pulled.push(fs.readFileSync(list, 'utf8'));
+      fs.mkdirSync(path.join(into, 'ix', 'logline', 'src'), {recursive: true});
+      fs.writeFileSync(path.join(into, 'ix', 'logline', 'src', 'logline.c'), '');
+    };
+    const uses = [{repo: 'ix/alloc', from: 'main', sha: sha(1)}, {repo: 'ix/logline', from: 'list', version: 'v0.1.4', digest: digest(7)}];
+    const args = await placeUses(uses, {folder, clone, pull});
+    assert.deepEqual(cloned, ['ix/alloc@1']);
+    assert.deepEqual(pulled, [`ix/logline v0.1.4 ${digest(7)}\n`]);
+    assert.deepEqual(args, ['--with', `ix/alloc=${path.join(folder, 'git', 'ix', 'alloc')}`, '--with', `ix/logline=${path.join(folder, 'pulled', 'ix', 'logline')}`]);
+    assert.equal(hasC(path.join(folder, 'pulled', 'ix', 'logline')), true);
+    // A main with no C yet (a port not landed) fails, saying what to do.
+    const bare = async (repos, root) => { for (const {repo} of repos) fs.mkdirSync(path.join(root, ...repo.split('/'), 'rust'), {recursive: true}); };
+    await assert.rejects(placeUses([{repo: 'ix/uniseg', from: 'main', sha: sha(3)}], {folder, clone: bare, pull}), /ix\/uniseg's main \(333333333333\) has no C yet.*--depends-on/s);
+  } finally { fs.rmSync(folder, {recursive: true, force: true}); }
+});
+
+test("a header read from a component the uses file doesn't name fails; a named use never read is only said", () => {
+  const components = [{name: 'ix/platform', key: 'k', uses: ['ix/alloc', 'ix/uniseg']}, {name: 'ix/alloc', key: 'a', uses: []}];
+  assert.deepEqual(checkUses('ix/platform', ['ix/alloc', 'ix/logline'], components), {seen: true, unnamed: ['ix/uniseg'], unread: ['ix/logline']});
+  assert.deepEqual(checkUses('ix/platform', ['ix/alloc', 'ix/uniseg'], components), {seen: true, unnamed: [], unread: []});
+  assert.deepEqual(checkUses('ix/other', [], components), {seen: false, unnamed: [], unread: []});
+});
+
+test('a uses file and an outside.pin are inputs of the C tests', () => {
+  for (const file of ['uses', 'outside.pin', 'src/a.c', 'include/x.h']) assert.equal(relevant([file], 'c.test'), true, file);
+  assert.equal(relevant(['README.md'], 'c.test'), false);
+});
+
+test("the resolved uses are in c.test's fingerprint, so a pass isn't reused once a use moves", async () => {
+  const suite = sha(5), entries = [];
+  const at = uses => fingerprint('c.test', 'ubuntu-latest', {suites: ['c']}, suite, entries, 'ix/platform', [], uses);
+  const none = await at([]), main = await at([{repo: 'ix/alloc', from: 'main', sha: sha(1)}]);
+  assert.notEqual(main, none);
+  assert.notEqual(await at([{repo: 'ix/alloc', from: 'main', sha: sha(2)}]), main);
+  assert.notEqual(await at([{repo: 'ix/alloc', from: 'list', version: 'v0.1.0', digest: digest(1)}]), main);
+  assert.equal(await at([{repo: 'ix/alloc', from: 'main', sha: sha(1)}]), main);
+});
+
+test('the C suite resolves the uses in its scope job and builds each test job with them', () => {
+  const workflow = YAML.parse(fs.readFileSync(path.join(suites, 'c', 'ci.yml'), 'utf8')), scope = workflow.jobs.scope;
+  assert.equal(scope['enable-openid-connect'], true);
+  const read = scope.steps.findIndex(step => step.id === 'forgejo-read'), step = scope.steps.findIndex(step => step.id === 'scope');
+  assert.ok(read >= 0 && read < step);
+  assert.deepEqual(scope.steps[read], {id: 'forgejo-read', uses: './_ci/actions/forgejo-token', with: {access: 'read'}});
+  assert.equal(scope.steps[step].env.READ_TOKEN, '${{ steps.forgejo-read.outputs.token }}');
+  assert.equal(scope.steps[step].env.PR, '${{ github.event.pull_request.number }}');
+  assert.equal(scope.outputs.uses, '${{ steps.scope.outputs.uses }}');
+  assert.equal(scope.outputs.companions, '${{ steps.scope.outputs.companions }}');
+  const tests = Object.values(workflow.jobs).flatMap(job => job.steps.filter(each => each.run === 'node _ci/suites/c/test.mjs'));
+  assert.equal(tests.length, 2);
+  for (const each of tests) assert.deepEqual(each.env, {
+    PRIVATE_GIT_TOKEN: '${{ steps.forgejo-read.outputs.token }}',
+    COMPANIONS: '${{ github.event.plan.outputs.companions || needs.scope.outputs.companions }}',
+    USES: '${{ github.event.plan.outputs.uses || needs.scope.outputs.uses }}',
+  });
+});
+
+test('a world component carries a one-line prefix file; a repository outside the world needs none', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c-prefix-'));
+  try {
+    assert.match(prefixProblem('ix/guitar-tabs', dir), /carries a one-line prefix file.*ix\/guitar-tabs has none/);
+    assert.equal(prefixProblem('romaine-life/ammon', dir), null);
+    fs.writeFileSync(path.join(dir, 'prefix'), 'gtabs_\n');
+    assert.equal(prefixProblem('ix/guitar-tabs', dir), null);
+    fs.writeFileSync(path.join(dir, 'prefix'), '');
+    assert.equal(prefixProblem('ix/base', dir), null);
+    fs.writeFileSync(path.join(dir, 'prefix'), 'a_\nb_\n');
+    assert.match(prefixProblem('ix/base', dir), /one line.*has 2/);
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+  assert.equal(relevant(['prefix'], 'c.test'), true);
+});
+test('a use named by a repository\'s old name is built under its new one, and said', async () => {
+  const {get} = forge({repos: {'ix/alloc': {name: 'ix/base', main: sha(1)}, 'ix/base': {name: 'ix/base', main: sha(1)}}});
+  const lines = [];
+  const uses = await resolveUses({repo: 'ix/platform', text: 'ix/alloc\n', token: 't', get, base, log: line => lines.push(line)});
+  assert.deepEqual(uses, [{repo: 'ix/base', from: 'main', sha: sha(1), named: 'ix/alloc'}]);
+  assert.match(lines.join('\n'), /names ix\/alloc, which is now ix\/base; name it so/);
+  assert.deepEqual(canonicalUses(['ix/alloc'], uses), ['ix/base']);
+  assert.deepEqual(checkUses('ix/platform', canonicalUses(['ix/alloc'], uses), [{name: 'ix/platform', key: 'k', uses: ['ix/base']}]), {seen: true, unnamed: [], unread: []});
+  // Named both ways, it is one use.
+  assert.equal((await resolveUses({repo: 'ix/platform', text: 'ix/alloc\nix/base\n', token: 't', get, base, log: () => {}})).length, 1);
+});
+test("the house checker reads the component's own files, then each test alone", async () => {
+  const {checkerArgs, checkerHome} = await import('../c/checker.mjs');
+  assert.deepEqual(checkerArgs(['src/b.c', 'src/a.h', 'src/main.c', 'test/x_test.c', 'test/check.h', 'test/cases/y.c', 'README.md']),
+    ['--commands', 'out', 'src/a.h', 'src/b.c', 'src/main.c', '--alone', 'test/x_test.c']);
+  assert.deepEqual(checkerArgs(['src/a.c']), ['--commands', 'out', 'src/a.c']);
+  assert.deepEqual(checkerArgs([]), []);
+  assert.equal(checkerHome({C_CHECKER_HOME: 'X:/kept'}), 'X:/kept');
+});

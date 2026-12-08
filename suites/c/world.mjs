@@ -34,9 +34,8 @@ import {buildJobs, currentRepository, hash, kept, output, request, suiteCommit, 
 import {measureFile, note, readRecords, span, startMeasure} from '../rust/measure.mjs';
 import {runAmmon, setupAmmon} from './ammon.mjs';
 import {costLines, costReport, phase, sanitizerEnv} from './test.mjs';
+import {digestPattern, listFile, parseComponents, repoPattern, versionPattern} from './list.mjs';
 
-// The root's list of components (kb c-world-component-artifacts, ORD-135's hub decision 4).
-export const listFile = 'release/components';
 // The role record the release carries, and what a batch that compiled nothing keeps instead.
 export const recordName = 'record.json';
 export const unchangedFile = 'world-unchanged.json';
@@ -44,23 +43,8 @@ export const unchangedArtifact = 'world-unchanged';
 // The release part a C root builds (release/plan.mjs).
 export const releasePart = 'c';
 const forgejo = 'https://forgejo.romaine.life';
-const repoPattern = /^[\w.-]+\/[\w.-]+$/, digestPattern = /^sha256:[0-9a-f]{64}$/, versionPattern = /^[\w.+-]+$/;
-
-// release/components: a line a component, `<owner/repo> <version> sha256:<build-layer digest>`,
-// blank lines and # comments aside. A component listed twice is refused.
-export function parseComponents(text) {
-  const components = [], seen = new Set();
-  for (const [n, raw] of text.split(/\r?\n/).entries()) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#')) continue;
-    const [repo, version, digest, ...rest] = line.split(/\s+/);
-    if (rest.length || !repoPattern.test(repo || '') || !versionPattern.test(version || '') || !digestPattern.test(digest || '')) throw new Error(`${listFile} line ${n + 1} isn't <owner/repo> <version> sha256:<digest>: ${line}`);
-    if (seen.has(repo.toLowerCase())) throw new Error(`${listFile} lists ${repo} twice`);
-    seen.add(repo.toLowerCase());
-    components.push({repo, version, digest});
-  }
-  return components;
-}
+// The list and its parse live in list.mjs, which a component's pull request reads too (uses.mjs).
+export {listFile, parseComponents};
 
 // The `list` input: {"version":1,"root","commit","parent","tag","moved":[{"repo","from":
 // {"version","digest"} or null for a new component,"to":{"version","digest"}}]}, which must name

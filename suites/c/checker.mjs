@@ -1,0 +1,68 @@
+// The house checker (romaine-life/c-checker, ORD-131; kb c-world-zones-and-rules) on a runner: its
+// source at the commit pinned here, built by Ammon once per commit and toolchain, and its pinned
+// libclang fetched once per runner (`c-checker fetch`, which keeps it and does nothing the next
+// time). Both stay in the runner's cache folder (lib.mjs kept), so only a runner's first C job
+// pays for them: on 2026-12-08 the LLVM source c-checker compiles against took 5.5 s to fetch and
+// 344 s to unpack on nelsonlaptop, and the Windows libclang 30 s and 288 s (c-checker's README).
+import fs from 'node:fs';
+import path from 'node:path';
+import {kept, run} from '../lib.mjs';
+import {runAmmon} from './ammon.mjs';
+
+// The c-checker every C job checks with: a commit of romaine-life/c-checker. It moves in a commit
+// here. 18e4ef5 (main) has every rule recorded so far (the first eleven, STATUS, the prefix from a
+// component's ./prefix, OS calls only in ix/platform, no Windows A calls, the licence), and allows
+// [[gnu::format]], which ix/base's base.h uses.
+export const checkerPin = {repository: 'romaine-life/c-checker', commit: '18e4ef589d70093cea08fdff225e6ab198b87549'};
+const forgejo = 'https://forgejo.romaine.life';
+const exe = process.platform === 'win32' ? '.exe' : '';
+
+// c-checker's source at the pin, fetched once per runner. The repository is private: the job's read
+// token reads it.
+export function checkerSource({pin = checkerPin, token = process.env.PRIVATE_GIT_TOKEN} = {}) {
+  const dir = kept(`c/c-checker-source/${pin.commit}`);
+  if (fs.existsSync(path.join(dir, 'src', 'main.c'))) return dir;
+  const temp = fs.mkdtempSync(`${dir}.fetch-`);
+  try {
+    const auth = token ? ['-c', `http.extraHeader=Authorization: token ${token}`] : [];
+    run('git', ['init', '-q', temp]);
+    run('git', [...auth, '-C', temp, 'fetch', '-q', '--depth', '1', `${forgejo}/${pin.repository}.git`, pin.commit]);
+    run('git', ['-C', temp, '-c', 'core.autocrlf=false', 'checkout', '-q', 'FETCH_HEAD']);
+    fs.rmSync(path.join(temp, '.git'), {recursive: true, force: true});
+    fs.rmSync(dir, {recursive: true, force: true});
+    try { fs.renameSync(temp, dir); } catch (error) { if (!fs.existsSync(path.join(dir, 'src', 'main.c'))) throw error; }
+  } finally { fs.rmSync(temp, {recursive: true, force: true}); }
+  return dir;
+}
+
+// Where c-checker keeps its libclang: beside the runner's other kept tools, off the system drive.
+export const checkerHome = (env = process.env) => env.C_CHECKER_HOME || kept('c-checker');
+
+// c-checker built from its source by Ammon (its README: `ammon . --name c-checker`), the program
+// alone, kept per commit and toolchain. Returns {checker, built}.
+export async function buildChecker(ammon, source, {env, toolchain, pin = checkerPin}) {
+  const out = path.join(kept(`c/c-checker/${pin.commit}/${path.basename(toolchain)}`), `c-checker${exe}`);
+  if (fs.existsSync(out)) return {checker: out, built: false};
+  const result = await runAmmon(ammon, ['.', '--name', 'c-checker', '--profile', 'release', '--no-tests'], {cwd: source, env});
+  if (result.status !== 0) throw new Error(`Ammon couldn't build c-checker ${pin.commit.slice(0, 12)} (exit ${result.status})`);
+  const program = path.join(source, 'out', 'release', 'bin', `c-checker${exe}`);
+  if (!fs.existsSync(program)) throw new Error(`Ammon built no ${path.relative(source, program)}`);
+  const temp = `${out}.${process.pid}${exe}`;
+  fs.copyFileSync(program, temp);
+  try { fs.renameSync(temp, out); } catch (error) { fs.rmSync(temp, {force: true}); if (!fs.existsSync(out)) throw error; }
+  return {checker: out, built: true};
+}
+
+// The arguments of a component's check, from its files (repository-relative, forward slashes):
+// its own sources and headers, which share a unity build, then each test, checked alone.
+export function checkerArgs(files) {
+  const own = files.filter(file => /^src\/[^/]+\.[ch]$/.test(file)).sort();
+  const tests = files.filter(file => /^test\/[^/]+\.c$/.test(file)).sort();
+  return [...(own.length || tests.length ? ['--commands', 'out', ...own] : []), ...(tests.length ? ['--alone', ...tests] : [])];
+}
+
+// The component's files c-checker reads, from its folder.
+export function componentFiles(root) {
+  const list = dir => fs.existsSync(path.join(root, dir)) ? fs.readdirSync(path.join(root, dir), {withFileTypes: true}).filter(entry => entry.isFile()).map(entry => `${dir}/${entry.name}`) : [];
+  return [...list('src'), ...list('test')];
+}

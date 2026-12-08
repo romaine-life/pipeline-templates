@@ -27,7 +27,9 @@ export const toolchainInputs = {
   // A C component as Ammon reads it (suites/c, romaine-life/ammon's default description): its
   // sources and headers, its tests and its generators with what they read (gen/<name>/), and
   // everything else its sources name in a string (#embed, a test's fixtures; build-inputs.mjs).
-  c: ['**/*.c', '**/*.h', 'src/**', 'include/**', 'test/**', 'gen/**'],
+  // A C component's build also reads the components it uses (uses) and its outside code (outside.pin),
+  // and its checks the names' prefix (prefix).
+  c: ['**/*.c', '**/*.h', 'src/**', 'include/**', 'test/**', 'gen/**', 'uses', 'outside.pin', 'prefix'],
   // A PowerShell release zips commands/ (powershell/build.mjs).
   powershell: ['commands/**']
 };

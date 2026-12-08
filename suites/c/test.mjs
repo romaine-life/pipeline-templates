@@ -4,7 +4,9 @@
 // are its bar.
 //
 // 1. Ammon and the pinned toolchain (ammon.mjs), kept on the runner.
-// 2. `ammon . --name <repository>`: the program, built with the house warnings as errors
+// 2. `ammon . --name <owner/repo> [--with <use>=<folder>]...`: the components it names in its
+//    `uses` file, resolved to a companion pull request, the world's list or their main
+//    (uses.mjs, ORD-154), and the program, built with the house warnings as errors
 //    (-std=c23 -Wall -Wextra -Werror -Wswitch-enum -pedantic-errors), and the tests built and
 //    run under AddressSanitizer and UndefinedBehaviorSanitizer, which stops at its first finding
 //    (-fno-sanitize-recover=all). Leaks fail a test on both platforms through the world's
@@ -15,25 +17,30 @@
 //    detect_leaks=1 with "not supported on this platform", found by this suite 2026-12-08).
 // 3. clang-tidy on every source file Ammon compiled, with the suite's checks (.clang-tidy),
 //    every warning an error.
-// 4. The house checker (ORD-131; kb c-world-zones-and-rules).
+// 4. The house checker (ORD-131; kb c-world-zones-and-rules), c-checker at the commit checker.mjs pins,
+//    on the component's own files with their compile commands; a world component's prefix file.
+//    Each use the uses file names is checked against the headers Ammon saw read.
 // 5. On Linux, the tests again under ThreadSanitizer (`--sanitize thread`), which Windows lacks.
 //
 // Every phase is timed, Ammon's steps with it, and the job ends with where its time went and a
 // `C_COST_V1 <json>` line (the cost line a world batch's jobs print, rust/measure.mjs, ORD-125).
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {spawn} from 'node:child_process';
-import {buildJobs, childEnvironment, currentRepository, kept} from '../lib.mjs';
+import {spawn, spawnSync} from 'node:child_process';
+import {buildJobs, childEnvironment, currentRepository, kept, run} from '../lib.mjs';
 import {elapsed} from '../progress.mjs';
 import {machineSummary, phaseTimes, readRecords, span, startMeasure, note, measureFile} from '../rust/measure.mjs';
 import {ammonPin, runAmmon, setupAmmon} from './ammon.mjs';
+import {canonicalUses, checkUses, parseResolved, parseUses, placeUses, resolveUses, server, usesFile} from './uses.mjs';
+import {parseCompanions} from '../companions.mjs';
+import {buildChecker, checkerArgs, checkerHome, checkerPin, checkerSource, componentFiles} from './checker.mjs';
+
+export {checkerPin};
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const linux = process.platform === 'linux';
-
-// The house checker the suite runs: a commit of its repository, once ORD-131 has one.
-export const checkerPin = null;
 
 // The sanitizers' settings for a test run: every finding printed with its stack; LeakSanitizer on
 // Linux. Windows' ASan refuses detect_leaks=1 outright, so it is never named there.
@@ -54,6 +61,22 @@ export function ownSources(commands, root) {
     files.add(rel);
   }
   return [...files].sort();
+}
+
+// Every world component carries a `prefix` file at its root: one line, its names' prefix (such as
+// gtabs_), empty for one whose names take none (ix/base). The house checker reads it, so a world
+// repository without one is refused rather than slipping the prefix rule by leaving it out. A
+// world repository is one of the world's owner (ix). Returns why it fails, or null.
+export const prefixFile = 'prefix';
+export const worldOwners = ['ix'];
+export function prefixProblem(repository, root) {
+  if (!worldOwners.includes(repository.split('/')[0].toLowerCase())) return null;
+  const file = path.join(root, prefixFile);
+  if (!fs.existsSync(file)) return `${prefixFile} (a world component carries a one-line ${prefixFile} file at its root, its names' prefix, empty for none; ${repository} has none)`;
+  const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(line => line.trim());
+  if (lines.length > 1) return `${prefixFile} (one line, the names' prefix; ${repository}'s has ${lines.length})`;
+  if (lines.length && /\s/.test(lines[0].trim())) return `${prefixFile} (a prefix has no spaces: ${lines[0].trim()})`;
+  return null;
 }
 
 // clang-tidy on each file, `jobs` at once; resolves to the files that failed.
@@ -126,10 +149,14 @@ export async function phase(name, label, fn) {
 }
 
 async function main() {
-  const repository = currentRepository(), name = repository.split('/').pop(), root = process.cwd();
+  // The component is named owner/repo, as the world's build names it (world.mjs worldArgs), so its
+  // keys are the batch's and a batch hits what its pull requests compiled.
+  const repository = currentRepository(), name = repository, root = process.cwd();
   const job = `c ${process.platform}`;
   const {start, stop} = startMeasure(job);
   const failures = [];
+  // Where the uses are put for this job's builds, removed when it ends.
+  let usesFolder = null;
   try {
     const home = process.env.AMMON_HOME || kept('ammon');
     const env = {AMMON_HOME: home, ...sanitizerEnv()};
@@ -149,8 +176,32 @@ async function main() {
       else if (!result.steps.some(step => step.step === 'test')) failures.push(`${label} (no test ran: a component's tests are its bar, kb c-world-birth-playbook)`);
       return result;
     };
-    const common = ['.', '--name', name, '-j', String(jobs)];
-    await ammonRun(linux ? 'build, and tests under ASan, LSan and UBSan' : 'build, and tests under ASan and UBSan', common);
+    const prefixed = prefixProblem(repository, root);
+    if (prefixed) failures.push(prefixed);
+    // The components it uses (uses.mjs): as the scope job resolved them, or resolved here when
+    // it didn't (a planned run, pull-request check), each put where Ammon reads it.
+    const usesText = fs.existsSync(path.join(root, usesFile)) ? fs.readFileSync(path.join(root, usesFile), 'utf8') : '';
+    const declared = parseUses(usesText);
+    let resolved = [];
+    const withUses = await phase('fetch', 'uses', async () => {
+      if (!declared.length) return [];
+      const token = process.env.PRIVATE_GIT_TOKEN;
+      const uses = resolved = parseResolved(process.env.USES) ?? await resolveUses({repo: repository, text: usesText, companions: parseCompanions(), token});
+      console.log(`\n== uses: ${uses.map(use => `${use.repo} (${use.from === 'list' ? use.version : `${use.from} ${use.sha.slice(0, 12)}`})`).join(', ')}`);
+      const folder = usesFolder = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'c-uses-'));
+      const pull = async (list, into) => {
+        const pulled = await runAmmon(ammon, ['pull', list, '--into', into, '--registry', server()], {cwd: root, env: {...env, AMMON_REGISTRY_TOKEN: token || ''}});
+        if (pulled.status !== 0) throw new Error(`ammon pull of the listed uses exited ${pulled.status}`);
+      };
+      return placeUses(uses, {folder, token, pull});
+    });
+    const common = ['.', '--name', name, ...withUses, '-j', String(jobs)];
+    const built = await ammonRun(linux ? 'build, and tests under ASan, LSan and UBSan' : 'build, and tests under ASan and UBSan', common);
+    if (declared.length || built.components?.length) {
+      const seen = checkUses(name, canonicalUses(declared, resolved), built.components || []);
+      if (seen.unnamed.length) failures.push(`${usesFile} (${name} reads headers of ${seen.unnamed.join(', ')}, which its ${usesFile} doesn't name)`);
+      if (seen.unread.length) console.log(`::warning title=A use never read::${name}'s ${usesFile} names ${seen.unread.join(', ')}, whose headers nothing it compiled read`);
+    }
 
     // clang-tidy, from the compile commands Ammon writes for the program's build.
     await phase('check', 'clang-tidy', async () => {
@@ -172,11 +223,26 @@ async function main() {
       note({kind: 'check', name: 'clang-tidy', status: failed.length ? 'failed' : 'passed', files: files.length, failed});
     });
 
+    // The house checker (checker.mjs), on the files Ammon compiled, each parsed with its command
+    // from out/compile_commands.json. Built and its libclang fetched once per runner.
+    const checkerEnv = {C_CHECKER_HOME: checkerHome()};
+    // On Windows it finds mingw's headers through the pinned toolchain's bin on PATH.
+    const pathKey = Object.keys(process.env).find(key => key.toUpperCase() === 'PATH') || 'PATH';
+    checkerEnv[pathKey] = `${path.join(toolchain.dir, 'bin')}${path.delimiter}${process.env[pathKey] || ''}`;
+    const checker = await phase('fetch', 'house checker', async () => {
+      const source = checkerSource();
+      const {checker: program, built: made} = await buildChecker(ammon, source, {env: {AMMON_HOME: home}, toolchain: toolchain.dir});
+      console.log(made ? `c-checker: built ${program}` : `c-checker: kept ${program}`);
+      run(program, ['fetch'], {env: checkerEnv});
+      return program;
+    });
     await phase('check', 'house checker', async () => {
-      if (!checkerPin) {
-        console.log('::warning title=House checker not run::No build of the house checker is pinned yet (ORD-131); this job ran no house rules.');
-        note({kind: 'check', name: 'house checker', status: 'not run', note: 'none pinned yet (ORD-131)'});
-      }
+      const args = checkerArgs(componentFiles(root));
+      console.log(`\n== house checker: c-checker ${args.join(' ')}`);
+      const result = spawnSync(checker, args, {cwd: root, stdio: 'inherit', env: childEnvironment(checkerEnv), windowsHide: true});
+      const status = result.error ? 'failed' : result.status === 0 ? 'passed' : 'failed';
+      if (status === 'failed') failures.push(`house checker (c-checker ${checkerPin.commit.slice(0, 12)} exited ${result.error ? result.error.message : result.status}${result.status === 2 ? ': a file couldn\'t be checked' : ''})`);
+      note({kind: 'check', name: 'house checker', status, files: args.filter(arg => /^(src|test)\//.test(arg)).length, failed: []});
     });
 
     if (linux) await ammonRun('tests under TSan', [...common, '--sanitize', 'thread']);
@@ -185,6 +251,7 @@ async function main() {
     console.error(error.stack || error.message);
   } finally {
     stop?.();
+    if (usesFolder) fs.rmSync(usesFolder, {recursive: true, force: true});
     try {
       const file = measureFile();
       if (file) {

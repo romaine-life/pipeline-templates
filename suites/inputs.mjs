@@ -14,7 +14,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 export {inputs,matches,relevant} from './input-patterns.mjs';
 // The suites whose tests build a pull request with its upstream companions (companions.mjs).
-export const companionSuites = ['go', 'rust'];
+export const companionSuites = ['go', 'rust', 'c'];
 // The suites whose scope reads a pull request's companions: those, and the release suite, whose
 // check-build builds the pull request's release with them (MQ-31), so a pull request that uses
 // its library's new code builds as the set would land.
@@ -69,7 +69,7 @@ export function testJobs(suite,cfg,needed) {
 // on each platform, with the change in place, and that is its test (PIPT-107, Nelson 2026-12-05:
 // "we DO NOT WANT TO WASTE TIME WITH POINTLESS CI"). Format and the lints that build nothing
 // (typos, machete, audit) still run.
-export async function suiteScope(suite, {cfg, files, base, repository, event, suiteSHA = suiteCommit(), passed = () => false, companions = [], world = ''}) {
+export async function suiteScope(suite, {cfg, files, base, repository, event, suiteSHA = suiteCommit(), passed = () => false, companions = [], world = '', uses = []}) {
   const outputs = {};
   const output = (name, value) => { outputs[name] = String(value); };
   // What each check sees changed: a source whose change only edited comments is none to a check
@@ -131,6 +131,8 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
   }
   output('has-services', Object.keys(cfg.service || {}).length > 0);
   if (companionReaders.includes(suite)) output('companions', JSON.stringify(companions));
+  // The components a C component uses, resolved (c/uses.mjs), which its test jobs build with.
+  if (suite === 'c') output('uses', JSON.stringify(uses));
   // The test jobs, by the one platform rule the go group job reads too (testJobs).
   // A world member's rust suite builds and tests nothing of its own (world, above).
   const own = !(suite === 'rust' && world);
@@ -182,7 +184,7 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
 export async function scope(suite) {
   const cfg = config(), event = process.env.GITHUB_EVENT_NAME;
   const files = event === 'pull_request' || !event ? changed() : [];
-  let reuse, companions = [], world = '';
+  let reuse, companions = [], world = '', uses = [];
   if(process.env.GITHUB_ACTIONS==='true' && event==='pull_request') {
     // The go and rust suites' tests and the release suite's build use the pull request's companions, read once here with
     // the job's read token (READ_TOKEN), so the fingerprints and the test jobs name the same heads;
@@ -199,10 +201,17 @@ export async function scope(suite) {
       world=await worldOf(currentRepository(), {token: process.env.READ_TOKEN});
     }
     if(!process.env.TOKEN)throw new Error('check reuse scope requires the Actions token');
-    const {plan,attest}=await import('./reuse.mjs');reuse=await plan(suite,cfg,{companions});attest(reuse.checks);
+    // A C component's uses (c/uses.mjs, ORD-154): each resolved to a companion, the world's list or
+    // its main with the same token, so the test fingerprint and the test jobs name the same.
+    if(suite==='c' && fs.existsSync('uses')) {
+      if(!process.env.READ_TOKEN)throw new Error("a C component's uses are resolved with the job's read token (actions/forgejo-token): READ_TOKEN");
+      const {resolveUses}=await import('./c/uses.mjs');
+      uses=await resolveUses({repo: currentRepository(), text: fs.readFileSync('uses','utf8'), companions, token: process.env.READ_TOKEN});
+    }
+    const {plan,attest}=await import('./reuse.mjs');reuse=await plan(suite,cfg,{companions,uses});attest(reuse.checks);
   }
   const {outputs} = await suiteScope(suite, {cfg, files, base: process.env.BASE, repository: currentRepository(), event,
-    suiteSHA: reuse?.suiteSHA || suiteCommit(), passed: key => Boolean(reuse?.checks[key]?.pass), companions, world});
+    suiteSHA: reuse?.suiteSHA || suiteCommit(), passed: key => Boolean(reuse?.checks[key]?.pass), companions, world, uses});
   for (const [name, value] of Object.entries(outputs)) output(name, value);
   output('fingerprints', JSON.stringify(reuse?.checks || {}));
   output('reuse', Object.values(reuse?.checks || {}).some(entry => entry.pass));
