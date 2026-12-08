@@ -92,6 +92,12 @@ test('a C component is tested on both platforms, with no topic to choose them', 
   assert.equal(nativeJob('c.test', 'windows-latest'), 'check-test-windows');
 });
 
+test('a C program outside the world that runs on Linux alone is tested on Linux alone (c-test-linux)', () => {
+  const cfg = resolve({suites: ['c']}, ['c-test-linux'], 'romaine-life/anvil');
+  assert.deepEqual(cfg.c.platforms, ['ubuntu-latest']);
+  assert.deepEqual(checkVariants('c', cfg).map(v => v.key), ['c.test/ubuntu-latest']);
+});
+
 test("a C component's tests read its sources, its tests and what they name, not its docs", () => {
   const files = ['src/hello.c', 'src/main.c', 'include/trial.h', 'test/hello_test.c', 'test/data/case.txt', 'gen/table.c', 'gen/table/input.txt', 'README.md', 'docs/x.md', 'notes.txt'];
   const read = file => file === 'test/hello_test.c' ? 'FILE *f = fopen("test/data/case.txt", "r");' : '';

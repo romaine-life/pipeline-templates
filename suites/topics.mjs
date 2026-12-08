@@ -37,6 +37,8 @@ export const testToolNames = Object.keys(testToolDefs);
 export const setsTopic = 'anvil-sets';
 export const settingTopics = [
   ...testTools.flatMap(tool => [`${tool}-test-linux`, `${tool}-test-windows`]),
+  // c-test-linux: a C program outside the world that runs on Linux alone (resolve, below).
+  'c-test-linux',
   'go-race', 'go-cargo', ...lints.map(lint => `rust-${lint}`), 'windows-powershell',
   ...serviceNames.map(name => `service-${name}`),
   ...testToolNames.map(name => `test-tool-${name}`),
@@ -76,7 +78,10 @@ export function resolve(entry, topics, repo = 'owner/repo') {
   }
   // A C component is tested on Windows and Linux alike, always, with no topic to choose (kb
   // c-world-platforms: Linux from the first commit, so the world never drifts into Windows-only).
-  if (cfg.suites?.includes('c')) section('c').platforms = ['ubuntu-latest', 'windows-latest'];
+  // c-test-linux is for a C program outside the world that only runs on Linux, a cluster service
+  // calling POSIX itself (anvil, ORD-135; kb ix-build-call-os-through-platform): its tests run on
+  // Linux alone. No world component carries it.
+  if (cfg.suites?.includes('c')) section('c').platforms = on.has('c-test-linux') ? ['ubuntu-latest'] : ['ubuntu-latest', 'windows-latest'];
   if (on.has('go-race')) section('go').race = ['./...'];
   // Go code whose tests run cargo (merge-queue's Cargo bumps): its test jobs set up the pinned Rust
   // toolchain (actions/rust-toolchain), as release-tofu-provider's set up tofu.
