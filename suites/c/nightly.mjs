@@ -401,6 +401,12 @@ async function component({repository: spec, ammon, takes, toolchain, gcc, gccVer
   try { entries = JSON.parse(fs.readFileSync(path.join(root, 'out', 'compile_commands.json'), 'utf8')); } catch { result.failures.push('Ammon wrote no out/compile_commands.json'); }
   result.everyday = {summary: everyday.summary, failed: failedTests(everyday.steps).map(s => s.base)};
   sanitizerFindings('everyday build', everyday.steps);
+  // A repository carrying ci-c whose main holds no C yet (its first port not landed) builds
+  // nothing, and the summary says so rather than reading as a pass.
+  if (everyday.status === 0 && !everyday.summary?.steps) {
+    result.skipped.push('everything: this commit has no src/*.c or test/*.c, so there is nothing to build yet');
+    return result;
+  }
 
   if (takes.lto) {
     const sped = await timed('sped-up build and tests', () => ammonRun('sped-up build (ThinLTO, -O2)', [...common, '--profile', 'release', '--sanitize', 'none', '--lto', 'thin']));
