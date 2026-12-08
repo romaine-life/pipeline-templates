@@ -4,8 +4,9 @@
 // are its bar.
 //
 // 1. Ammon and the pinned toolchain (ammon.mjs), kept on the runner.
-// 2. `ammon . --name <owner/repo> [--with <use>=<folder>]...`: the components it names in its
-//    `uses` file, resolved to a companion pull request, the world's list or their main
+// 2. `ammon . --name <owner/repo> [--with <use>=<folder>]... [--outside <file>]`: the
+//    components it names in its `uses` file, resolved to a companion pull request, the world's
+//    list or their main, and, when it or a use names a library, the world's outside list
 //    (uses.mjs, ORD-154), and the program, built with the house warnings as errors
 //    (-std=c23 -Wall -Wextra -Werror -Wswitch-enum -pedantic-errors), and the tests built and
 //    run under AddressSanitizer and UndefinedBehaviorSanitizer, which stops at its first finding
@@ -32,11 +33,12 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawn, spawnSync} from 'node:child_process';
-import {buildJobs, childEnvironment, currentRepository, kept, run} from '../lib.mjs';
+import {buildJobs, childEnvironment, currentRepository, kept, request, run} from '../lib.mjs';
 import {elapsed} from '../progress.mjs';
 import {machineSummary, phaseTimes, readRecords, span, startMeasure, note, measureFile} from '../rust/measure.mjs';
 import {ammonPin, runAmmon, setupAmmon} from './ammon.mjs';
-import {canonicalUses, checkUses, parseResolved, parseUses, placeUses, resolveUses, server, usesFile} from './uses.mjs';
+import {canonicalUses, checkUses, parseResolved, parseUses, placeUses, readUses, resolveUses, server, usesFile} from './uses.mjs';
+import {worldComponent, worldOwners} from './list.mjs';
 import {parseCompanions} from '../companions.mjs';
 import {buildChecker, checkerArgs, checkerHome, checkerPin, checkerSource, componentFiles} from './checker.mjs';
 
@@ -71,11 +73,11 @@ export function ownSources(commands, root) {
 // repository without one is refused rather than slipping the prefix rule by leaving it out.
 // Returns why it fails, or null.
 export const prefixFile = 'prefix';
-// A world component is a repository of the world's owner (ix). Only a world component carries a
-// prefix file and is held to the house checker (kb c-world-zones-and-rules); C past the fence
-// (romaine-life/ammon, romaine-life/c-checker, anvil) keeps clang-tidy and the sanitizers.
-export const worldOwners = ['ix'];
-export const worldComponent = repository => worldOwners.includes(repository.split('/')[0].toLowerCase());
+// A world component is a repository of the world's owner (ix, list.mjs worldComponent). Only a
+// world component carries a prefix file and is held to the house checker (kb
+// c-world-zones-and-rules); C past the fence (romaine-life/ammon, romaine-life/c-checker, anvil)
+// keeps clang-tidy and the sanitizers.
+export {worldOwners, worldComponent};
 export function prefixProblem(repository, root) {
   if (!worldComponent(repository)) return null;
   const file = path.join(root, prefixFile);
@@ -188,19 +190,19 @@ async function main() {
     // The components it uses (uses.mjs): as the scope job resolved them, or resolved here when
     // it didn't (a planned run, pull-request check), each put where Ammon reads it.
     const usesText = fs.existsSync(path.join(root, usesFile)) ? fs.readFileSync(path.join(root, usesFile), 'utf8') : '';
-    const declared = parseUses(usesText);
+    const declared = parseUses(usesText), libraries = readUses(usesText).libraries;
     let resolved = [];
     const withUses = await phase('fetch', 'uses', async () => {
-      if (!declared.length) return [];
+      if (!declared.length && !libraries.length) return [];
       const token = process.env.PRIVATE_GIT_TOKEN;
       const uses = resolved = parseResolved(process.env.USES) ?? await resolveUses({repo: repository, text: usesText, companions: parseCompanions(), token});
-      console.log(`\n== uses: ${uses.map(use => `${use.repo} (${use.from === 'list' ? use.version : `${use.from} ${use.sha.slice(0, 12)}`})`).join(', ')}`);
+      console.log(`\n== uses: ${uses.map(use => use.from === 'outside' ? `the world's outside list (${use.repo} ${use.sha.slice(0, 12)})` : `${use.repo} (${use.from === 'list' ? use.version : `${use.from} ${use.sha.slice(0, 12)}`})`).join(', ') || 'none'}${libraries.length ? `; libraries: ${libraries.join(', ')}` : ''}`);
       const folder = usesFolder = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'c-uses-'));
       const pull = async (list, into) => {
         const pulled = await runAmmon(ammon, ['pull', list, '--into', into, '--registry', server()], {cwd: root, env: {...env, AMMON_REGISTRY_TOKEN: token || ''}});
         if (pulled.status !== 0) throw new Error(`ammon pull of the listed uses exited ${pulled.status}`);
       };
-      return placeUses(uses, {folder, token, pull});
+      return placeUses(uses, {folder, token, pull, get: request});
     });
     const common = ['.', '--name', name, ...withUses, '-j', String(jobs)];
     const built = await ammonRun(linux ? 'build, and tests under ASan, LSan and UBSan' : 'build, and tests under ASan and UBSan', common);

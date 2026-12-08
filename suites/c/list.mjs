@@ -19,3 +19,22 @@ export function parseComponents(text) {
   }
   return components;
 }
+
+// The world's outside code (kb c-world-outside-code, ORD-154): every library from outside the
+// world its build reads, one pin each, in ix/ix's release/outside.pin (Ammon's pin format). A
+// world component names the libraries it uses in its uses file, by name, and Ammon builds them
+// from this list alone (`--outside <file>`), refusing a component's own outside.pin and a name the
+// list doesn't pin. The list is read from the root's c-ixexe branch until that lands; then
+// `branch` is main. A pull request of the root that a component's depends on (a new pin, a new
+// version) is read at its head instead.
+export const outsideFile = 'release/outside.pin';
+export const outsideList = {repository: 'ix/ix', branch: 'c-ixexe'};
+
+// The world's owners: a repository of one is a world component, held to the house rules and
+// built from the world's outside list. C past the fence (romaine-life/ammon, c-checker, anvil)
+// carries its own outside.pin and keeps clang-tidy and the sanitizers.
+export const worldOwners = ['ix'];
+export const worldComponent = repository => worldOwners.includes(String(repository).split('/')[0].toLowerCase());
+// A library's name in a uses file: a line without a slash (a component is <owner/repo>), as Ammon
+// reads it.
+export const libraryPattern = /^[\w.-]+$/;

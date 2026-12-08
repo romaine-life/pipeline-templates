@@ -95,6 +95,8 @@ test('the cost against what changed: what moved reaches its users, and a test be
 
 test("Ammon builds the root with every pulled component", () => {
   assert.deepEqual(worldArgs({name: 'ix', folder: '/kept/c/world/ix.ix/test', jobs: 8}), ['.', '--name', 'ix', '--components', '/kept/c/world/ix.ix/test', '-j', '8']);
+  // A root carrying the world's outside list builds every library from it.
+  assert.deepEqual(worldArgs({name: 'ix', folder: '/f', jobs: 8, outside: '/root/release/outside.pin'}), ['.', '--name', 'ix', '--components', '/f', '--outside', '/root/release/outside.pin', '-j', '8']);
 });
 
 test('a C release (release-c) is one part, built on Windows', () => {

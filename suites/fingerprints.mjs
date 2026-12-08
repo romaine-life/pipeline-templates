@@ -75,7 +75,7 @@ export async function fingerprint(check,variant,cfg,suite,entries=tree(),reposit
   if(companions.length && (check==='go.test' || check==='rust.test' || check==='c.test' || check==='release.package'))configuration={...configuration,companions:companions.map(({repo,sha})=>({repo,sha}))};
   // A C component's uses, resolved (c/uses.mjs): each one's commit or digest, so a pass is never
   // reused once a use moves. With none, a fingerprint is what it was before uses existed.
-  if(uses.length && check==='c.test')configuration={...configuration,uses:uses.map(({repo,from,sha,version,digest})=>from==='list'?{repo,version,digest}:{repo,sha})};
+  if(uses.length && check==='c.test')configuration={...configuration,uses:uses.map(({repo,from,sha,version,digest})=>from==='list'?{repo,version,digest}:from==='outside'?{outside:repo,sha}:{repo,sha})};
   if(variant==='services' || check==='web-app.test' || check.endsWith('.image') || check==='release.package' && cfg.release?.image)configuration={...configuration,services:cfg.service || {}};
   const read=file=>{const entry=entries.find(entry=>entry.path===file);return entry?capture('git',['show',entry.oid],{maxBuffer:1<<30}):null;};
   const paths=entries.map(entry=>entry.path);

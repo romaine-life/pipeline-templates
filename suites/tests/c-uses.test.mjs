@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import YAML from 'yaml';
-import {canonicalUses, checkUses, hasC, parseResolved, parseUses, placeUses, resolveUses, rootOf} from '../c/uses.mjs';
+import {canonicalUses, checkUses, hasC, parseResolved, parseUses, placeUses, readUses, resolveUses, rootOf} from '../c/uses.mjs';
+import {outsideList} from '../c/list.mjs';
 import {fingerprint} from '../fingerprints.mjs';
 import {relevant} from '../input-patterns.mjs';
 import {prefixProblem, worldComponent} from '../c/test.mjs';
@@ -21,13 +22,18 @@ test('a uses file names repositories alone, one a line', () => {
   assert.deepEqual(parseUses(''), []);
   assert.deepEqual(parseUses(null), []);
   assert.throws(() => parseUses('ix/alloc v0.1.0\n'), /line 1 isn't <owner\/repo>/);
-  assert.throws(() => parseUses('alloc\n'), /isn't <owner\/repo>/);
+  assert.throws(() => parseUses('ix/alloc/x\n'), /isn't <owner\/repo> or a library's name/);
+  // A line without a slash is a library of the world's outside list, by name.
+  assert.deepEqual(readUses('ix/alloc\npcre2  # regex\n'), {components: ['ix/alloc'], libraries: ['pcre2']});
+  assert.deepEqual(parseUses('ix/alloc\npcre2\n'), ['ix/alloc']);
+  assert.throws(() => readUses('pcre2\nPCRE2\n'), /names PCRE2 twice/);
   assert.throws(() => parseUses('ix/alloc\nix/Alloc\n'), /names ix\/Alloc twice/);
   assert.equal(rootOf('ix/platform'), 'ix/ix');
 });
 
-// A fake Forgejo: repositories with a main and files at refs, and the root's list.
-function forge({list = null, repos = {}}) {
+// A fake Forgejo: repositories with a main and files at refs, the root's list, and the root's
+// outside-list branch (outsideBranch, its commit) with its release/outside.pin (outside).
+function forge({list = null, repos = {}, outsideBranch = null, outside = null}) {
   const calls = [];
   const get = async (url, {allow404} = {}) => {
     calls.push(url);
@@ -35,6 +41,8 @@ function forge({list = null, repos = {}}) {
     const parts = decodeURIComponent(pathname).replace('/api/v1/repos/', '').split('/');
     const name = `${parts[0]}/${parts[1]}`, rest = parts.slice(2);
     if (name === 'ix/ix' && rest.join('/') === 'raw/release/components') return list;
+    if (name === 'ix/ix' && rest.join('/') === `branches/${outsideList.branch}`) return outsideBranch && {commit: {id: outsideBranch}};
+    if (name === 'ix/ix' && rest.join('/') === 'raw/release/outside.pin') return searchParams.get('ref') === outsideBranch ? outside : null;
     const repo = repos[name.toLowerCase()];
     if (!repo) { if (allow404) return null; throw new Error(`GET ${pathname}: HTTP 404`); }
     if (!rest.length) return {full_name: repo.name, default_branch: 'main'};
@@ -84,6 +92,33 @@ test('before the birth the root has no list, and every use is its main', async (
   assert.equal(quiet.calls.length, 0);
 });
 
+test("a world component naming a library, itself or through a use, builds from the world's outside list", async () => {
+  const repos = {'ix/logline': {name: 'ix/logline', main: sha(2), uses: {[sha(2)]: 'ix/alloc\npcre2\n'}}, 'ix/alloc': {name: 'ix/alloc', main: sha(1)}};
+  const {get} = forge({repos, outsideBranch: sha(6), outside: 'pcre2 url https://artifacts.test/pcre2.tar.gz\n'});
+  const lines = [];
+  // Its own uses file names the library alone.
+  assert.deepEqual(await resolveUses({repo: 'ix/composer', text: 'pcre2\n', token: 't', get, base, log: line => lines.push(line)}), [{repo: 'ix/ix', from: 'outside', sha: sha(6)}]);
+  assert.match(lines.join('\n'), new RegExp(`ix/ix's release/outside.pin at its ${outsideList.branch} \\(666666666666\\)`));
+  // A use names it.
+  assert.deepEqual(await resolveUses({repo: 'ix/composer', text: 'ix/logline\n', token: 't', get, base, log: () => {}}), [
+    {repo: 'ix/alloc', from: 'main', sha: sha(1)},
+    {repo: 'ix/logline', from: 'main', sha: sha(2)},
+    {repo: 'ix/ix', from: 'outside', sha: sha(6)},
+  ]);
+  // A pull request of the root this one depends on (a new pin) is read at its head.
+  const proposed = await resolveUses({repo: 'ix/composer', text: 'pcre2\n', companions: [{repo: 'ix/ix', number: 30, sha: sha(8)}], token: 't', get, base, log: line => lines.push(line)});
+  assert.deepEqual(proposed, [{repo: 'ix/ix', from: 'outside', sha: sha(8)}]);
+  assert.match(lines.at(-1), /at its pull request #30/);
+  // C past the fence carries its own outside.pin: no list.
+  assert.deepEqual(await resolveUses({repo: 'romaine-life/ammon', text: 'pcre2\n', token: 't', get, base, log: () => {}}), []);
+  // Naming no library reads no list.
+  assert.deepEqual(await resolveUses({repo: 'ix/composer', text: 'ix/alloc\n', token: 't', get, base, log: () => {}}), [{repo: 'ix/alloc', from: 'main', sha: sha(1)}]);
+  // The resolution round-trips as the scope job's output.
+  assert.deepEqual(parseResolved(JSON.stringify(proposed)), proposed);
+  // No branch to read the list from fails, saying so.
+  await assert.rejects(resolveUses({repo: 'ix/composer', text: 'pcre2\n', token: 't', get: forge({}).get, base, log: () => {}}), new RegExp(`ix/ix has no branch ${outsideList.branch}`));
+});
+
 test('a use that is no repository, or the component itself, is refused', async () => {
   const {get} = forge({repos: {'ix/alloc': {name: 'ix/alloc', main: sha(1), uses: {[sha(1)]: 'ix/platform\n'}}}});
   await assert.rejects(resolveUses({repo: 'ix/platform', text: 'ix/nothing\n', token: 't', get, base, log: () => {}}), /names ix\/nothing, which isn't a repository the job can read/);
@@ -114,6 +149,12 @@ test('each use is put where Ammon reads it, cloned or pulled, and named to Ammon
     // A main with no C yet (a port not landed) fails, saying what to do.
     const bare = async (repos, root) => { for (const {repo} of repos) fs.mkdirSync(path.join(root, ...repo.split('/'), 'rust'), {recursive: true}); };
     await assert.rejects(placeUses([{repo: 'ix/uniseg', from: 'main', sha: sha(3)}], {folder, clone: bare, pull}), /ix\/uniseg's main \(333333333333\) has no C yet.*--depends-on/s);
+    // The world's outside list is read at its commit and named to Ammon by --outside.
+    const {get} = forge({outsideBranch: sha(6), outside: 'pcre2 url https://artifacts.test/pcre2.tar.gz\n'});
+    const withList = await placeUses([{repo: 'ix/alloc', from: 'main', sha: sha(1)}, {repo: 'ix/ix', from: 'outside', sha: sha(6)}], {folder, clone, pull, get, base});
+    assert.deepEqual(withList, ['--outside', path.join(folder, 'outside.pin'), '--with', `ix/alloc=${path.join(folder, 'git', 'ix', 'alloc')}`]);
+    assert.equal(fs.readFileSync(path.join(folder, 'outside.pin'), 'utf8'), 'pcre2 url https://artifacts.test/pcre2.tar.gz\n');
+    await assert.rejects(placeUses([{repo: 'ix/ix', from: 'outside', sha: sha(7)}], {folder, clone, pull, get, base}), /ix\/ix at 777777777777 has no release\/outside.pin/);
   } finally { fs.rmSync(folder, {recursive: true, force: true}); }
 });
 
@@ -137,6 +178,10 @@ test("the resolved uses are in c.test's fingerprint, so a pass isn't reused once
   assert.notEqual(await at([{repo: 'ix/alloc', from: 'main', sha: sha(2)}]), main);
   assert.notEqual(await at([{repo: 'ix/alloc', from: 'list', version: 'v0.1.0', digest: digest(1)}]), main);
   assert.equal(await at([{repo: 'ix/alloc', from: 'main', sha: sha(1)}]), main);
+  // The world's outside list moving is a new fingerprint too.
+  const listed = await at([{repo: 'ix/ix', from: 'outside', sha: sha(6)}]);
+  assert.notEqual(listed, none);
+  assert.notEqual(await at([{repo: 'ix/ix', from: 'outside', sha: sha(7)}]), listed);
 });
 
 test('the C suite resolves the uses in its scope job and builds each test job with them', () => {

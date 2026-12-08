@@ -18,15 +18,19 @@ import {tar} from '../tools.mjs';
 import {waitingFetch} from '../../actions/waiting-fetch.js';
 
 // The Ammon every C job builds with: a commit of romaine-life/ammon. It moves in a commit here.
-// 8c9a2ef (romaine-life/ammon#15, stacked on #14 to #1) builds outside code a component pins in
+// 2ea5bf2 (romaine-life/ammon#19, stacked on #18 to #1) builds outside code a component pins in
 // its outside.pin (kb c-world-outside-code), unpacking only what the pin names, keeping a file
-// under another name by `as`, its include folders also embed folders; names a sanitizer
-// finding's file and line; builds a world (ammon pull, --components, --test-all, keys in
-// --report, --stamp); the nightly's --lto thin and --fuzz (and Ammon's own fuzz target); a
-// program's res/*.rc on Windows; generators with their component's include paths; libm in every
-// link on Linux; the test harness, <ammon_test.h> on test programs' include path (ORD-160); and a
-// component's links file for the system libraries its code needs.
-export const ammonPin = {repository: 'romaine-life/ammon', commit: '8c9a2ef402482a0bcab4d7442680b2aa47fe7eb9'};
+// under another name by `as`, its include folders also embed folders, a line given for one OS,
+// a library's `link` and `uses`; or, with --outside <file>, from the world's list alone, each
+// component naming its libraries in its uses file (ORD-154); names a sanitizer finding's file and
+// line; builds a world (ammon pull, --components, --test-all, keys in --report, --stamp); the
+// nightly's --lto thin and --fuzz (and Ammon's own fuzz target); a program's res/*.rc on Windows;
+// generators with their component's include paths, and a used component's generated folder on
+// its consumers' include path; libm in every link on Linux; the test harness, <ammon_test.h> on
+// test programs' include path (ORD-160); a component's links file for the system libraries its
+// code needs; a component's dll/<name>.c as <name>.dll on Windows; response files for long clang
+// commands; and a no-op build that reads no object or program to hash it (ORD-185).
+export const ammonPin = {repository: 'romaine-life/ammon', commit: '2ea5bf2374c467adb8adcc05ba10ff3a7ab34311'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
 

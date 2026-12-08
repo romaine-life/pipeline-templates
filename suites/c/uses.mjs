@@ -15,37 +15,48 @@
 // The resolution is in c.test's fingerprint, so a pass is never reused after a use moves. The
 // test job puts each use where Ammon reads it and builds with `--with owner/repo=<folder>`, Ammon's
 // overlay, so only the closure is compiled and only the pull request's own tests run.
+//
+// A line without a slash names a library from outside the world (pcre2), which the world's list
+// pins (list.mjs outsideList, ix/ix's release/outside.pin). When a world component or any of its
+// uses names one, the list is resolved too, to a companion pull request of the root at its head or
+// else the branch outsideList names, and the test job builds with `--outside <that file>`: Ammon
+// builds each named library once from the list's pin and refuses a name it doesn't pin.
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {childEnvironment, request} from '../lib.mjs';
-import {parseComponents, listFile} from './list.mjs';
+import {libraryPattern, listFile, outsideFile, outsideList, parseComponents, worldComponent} from './list.mjs';
 
 export const usesFile = 'uses';
 const repoPattern = /^[\w.-]+\/[\w.-]+$/, shaPattern = /^[0-9a-f]{40,64}$/;
 export const server = (env = process.env) => (env.GITHUB_SERVER_URL || 'https://forgejo.romaine.life').replace(/\/$/, '');
 
-// A `uses` file: the repositories named, one a line, blank lines and # comments aside. A name
-// given twice, or one that isn't owner/repo, is refused.
-export function parseUses(text, where = usesFile) {
-  const uses = [], seen = new Set();
+// A `uses` file: one name a line, blank lines and # comments aside: a component as <owner/repo>,
+// a library from outside the world by its name on the world's list (no slash). A name given
+// twice, or one that is neither, is refused. Returns {components, libraries}.
+export function readUses(text, where = usesFile) {
+  const components = [], libraries = [], seen = new Set();
   for (const [n, raw] of String(text ?? '').split(/\r?\n/).entries()) {
     const line = raw.replace(/#.*$/, '').trim();
     if (!line) continue;
-    if (!repoPattern.test(line)) throw new Error(`${where} line ${n + 1} isn't <owner/repo>: ${raw.trim()}`);
+    const component = repoPattern.test(line);
+    if (!component && !libraryPattern.test(line)) throw new Error(`${where} line ${n + 1} isn't <owner/repo> or a library's name: ${raw.trim()}`);
     if (seen.has(line.toLowerCase())) throw new Error(`${where} names ${line} twice`);
     seen.add(line.toLowerCase());
-    uses.push(line);
+    (component ? components : libraries).push(line);
   }
-  return uses;
+  return {components, libraries};
 }
+// The components a uses file names.
+export const parseUses = (text, where = usesFile) => readUses(text, where).components;
 
 // The world a component is in: its owner's root, named as the owner (ix/ix for ix/platform), the
 // one repository a world's list lives in (kb world-root-holds-no-code).
 export const rootOf = repo => `${repo.split('/')[0]}/${repo.split('/')[0]}`;
 
-// The resolved uses as the scope job hands them on (JSON): [{repo, from: companion|list|main,
-// sha (companion, main) or version and digest (list)}], checked.
+// The resolved uses as the scope job hands them on (JSON): [{repo, from: companion|list|main|
+// outside, sha (companion, main, outside: the root's commit whose outside list is read) or version
+// and digest (list)}], checked.
 export function parseResolved(text) {
   if (text === undefined || text === '') return null;
   let list;
@@ -53,7 +64,7 @@ export function parseResolved(text) {
   if (!Array.isArray(list)) throw new Error('uses must be a list');
   for (const [i, use] of list.entries()) {
     const ok = repoPattern.test(use?.repo || '') && (
-      (['companion', 'main'].includes(use.from) && shaPattern.test(use.sha || '')) ||
+      (['companion', 'main', 'outside'].includes(use.from) && shaPattern.test(use.sha || '')) ||
       (use.from === 'list' && /^[\w.+-]+$/.test(use.version || '') && /^sha256:[0-9a-f]{64}$/.test(use.digest || '')));
     if (!ok) throw new Error(`uses[${i}] can't be read: ${JSON.stringify(use)}`);
   }
@@ -62,10 +73,13 @@ export function parseResolved(text) {
 
 // Each use of repo's `uses` text, and theirs in turn, resolved: a companion's head first, then the
 // world's list, then the use's main. companions are the pull request's ([{repo, number, sha}]).
-// get is lib.mjs request with the job's read token. Sorted by repository.
+// get is lib.mjs request with the job's read token. Sorted by repository, and last, when a world
+// component or a use names a library, the world's outside list: {repo: the root, from: outside,
+// sha}.
 export async function resolveUses({repo, text, companions = [], token, get = request, base = server(), log = console.log}) {
-  const own = parseUses(text);
-  if (!own.length) return [];
+  const named = readUses(text), own = named.components;
+  if (!own.length && !named.libraries.length) return [];
+  let libraries = named.libraries.length > 0;
   const api = name => `${base}/api/v1/repos/${name}`;
   const root = rootOf(repo);
   const listText = await get(`${api(root)}/raw/${listFile}`, {token, allow404: true, text: true});
@@ -104,10 +118,29 @@ export async function resolveUses({repo, text, companions = [], token, get = req
     resolved.set(key, use);
     if (use.repo.toLowerCase() !== key) resolved.set(use.repo.toLowerCase(), null);
     log(`uses ${use.repo}: ${use.from === 'list' ? `${use.version} from ${root}'s list` : `${use.from === 'companion' ? `its pull request #${companion.number}` : 'its main'} at ${use.sha.slice(0, 12)}`}${by === repo ? '' : ` (through ${by})`}`);
-    const theirs = await get(`${api(use.repo)}/raw/${usesFile}?ref=${encodeURIComponent(ref)}`, {token, allow404: true, text: true});
-    for (const next of parseUses(theirs, `${use.repo}'s ${usesFile}`)) queue.push({name: next, by: use.repo});
+    const theirs = readUses(await get(`${api(use.repo)}/raw/${usesFile}?ref=${encodeURIComponent(ref)}`, {token, allow404: true, text: true}), `${use.repo}'s ${usesFile}`);
+    for (const next of theirs.components) queue.push({name: next, by: use.repo});
+    if (theirs.libraries.length) libraries = true;
   }
-  return [...resolved.values()].filter(Boolean).sort((a, b) => a.repo.localeCompare(b.repo));
+  const uses = [...resolved.values()].filter(Boolean).sort((a, b) => a.repo.localeCompare(b.repo));
+  if (libraries && worldComponent(repo)) uses.push(await resolveOutside({companions, token, get, base, log}));
+  return uses;
+}
+
+// The world's outside list a build reads: a companion pull request of the root at its head (a
+// new pin proposed with the component needing it), else the root's outsideList.branch.
+async function resolveOutside({companions, token, get, base, log}) {
+  const root = outsideList.repository;
+  const companion = companions.find(each => each.repo.toLowerCase() === root.toLowerCase());
+  if (companion) {
+    log(`outside: ${root}'s ${outsideFile} at its pull request #${companion.number} (${companion.sha.slice(0, 12)})`);
+    return {repo: root, from: 'outside', sha: companion.sha};
+  }
+  const branch = await get(`${base}/api/v1/repos/${root}/branches/${encodeURIComponent(outsideList.branch)}`, {token, allow404: true});
+  const sha = branch?.commit?.id;
+  if (!shaPattern.test(sha || '')) throw new Error(`a library is named in a uses file, and ${root} has no branch ${outsideList.branch} to read the world's ${outsideFile} from`);
+  log(`outside: ${root}'s ${outsideFile} at its ${outsideList.branch} (${sha.slice(0, 12)})`);
+  return {repo: root, from: 'outside', sha};
 }
 
 // The uses file's names as the repositories they resolved to (a renamed one by its own name).
@@ -153,10 +186,21 @@ export const hasC = dir => fs.existsSync(path.join(dir, 'include')) || (fs.exist
 
 // Each use put in folder: a companion or main cloned at its commit (folder/git/<owner>/<repo>), a
 // listed one pulled by digest (folder/pulled/<owner>/<repo>) by pull(listPath, intoFolder), which
-// runs `ammon pull`. clone(repo, sha, dir) stands in for git in a test. Returns Ammon's --with
-// arguments. A use with no C yet fails, naming what to do.
-export async function placeUses(uses, {folder, token, clone, pull, base = server()}) {
+// runs `ammon pull`, and the world's outside list read at its commit into folder/outside.pin.
+// clone(repo, sha, dir) stands in for git in a test, get for lib.mjs request. Returns Ammon's
+// --with arguments, and --outside <file> for the list. A use with no C yet fails, naming what to
+// do.
+export async function placeUses(all, {folder, token, clone, pull, get = request, base = server()}) {
+  const outside = all.find(use => use.from === 'outside'), uses = all.filter(use => use.from !== 'outside');
   const args = [], listed = uses.filter(use => use.from === 'list');
+  if (outside) {
+    const text = await get(`${base}/api/v1/repos/${outside.repo}/raw/${outsideFile}?ref=${outside.sha}`, {token, allow404: true, text: true});
+    if (text === null) throw new Error(`${outside.repo} at ${outside.sha.slice(0, 12)} has no ${outsideFile}, the world's outside list`);
+    const file = path.join(folder, 'outside.pin');
+    fs.mkdirSync(folder, {recursive: true});
+    fs.writeFileSync(file, text);
+    args.push('--outside', file);
+  }
   if (!clone) {
     if (!token) throw new Error("a component's uses are fetched with the job's read token (actions/forgejo-token): PRIVATE_GIT_TOKEN");
     const access = gitAccess(token, base);

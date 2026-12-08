@@ -34,7 +34,7 @@ import {buildJobs, currentRepository, hash, kept, output, request, suiteCommit, 
 import {measureFile, note, readRecords, span, startMeasure} from '../rust/measure.mjs';
 import {runAmmon, setupAmmon} from './ammon.mjs';
 import {costLines, costReport, phase, sanitizerEnv} from './test.mjs';
-import {digestPattern, listFile, parseComponents, repoPattern, versionPattern} from './list.mjs';
+import {digestPattern, listFile, outsideFile, parseComponents, repoPattern, versionPattern} from './list.mjs';
 
 // The role record the release carries, and what a batch that compiled nothing keeps instead.
 export const recordName = 'record.json';
@@ -87,7 +87,10 @@ const registryToken = (env = process.env) => env.PRIVATE_GIT_TOKEN || env.DEPEND
 export async function pullComponents(ammon, {folder, env, cwd = process.cwd(), server = process.env.GITHUB_SERVER_URL || forgejo}) {
   return runAmmon(ammon, ['pull', listFile, '--into', folder, '--registry', server], {cwd, env: {...env, AMMON_REGISTRY_TOKEN: registryToken()}});
 }
-export const worldArgs = ({name, folder, jobs}) => ['.', '--name', name, '--components', folder, '-j', String(jobs)];
+// A root carrying the world's outside list (release/outside.pin) builds every component's
+// libraries from it alone (`--outside`, ORD-154): worldOutside is its full path, or null.
+export const worldArgs = ({name, folder, jobs, outside = null}) => ['.', '--name', name, '--components', folder, ...(outside ? ['--outside', outside] : []), '-j', String(jobs)];
+export const worldOutside = (cwd = process.cwd()) => fs.existsSync(path.join(cwd, outsideFile)) ? path.resolve(cwd, outsideFile) : null;
 
 // The role record (kb move-decides-role-needs-moving): each component's key from Ammon's step
 // hashes (its own units and those of every component it includes), and the program's link inputs
@@ -207,7 +210,7 @@ export async function test({platform = process.platform} = {}) {
     };
     const pulled = await ammonRun('pull the components', ['pull', listFile, '--into', folder], {pull: true});
     if (pulled.status !== 0) return;
-    const args = [...worldArgs({name, folder, jobs: buildJobs()}), '--test-all'];
+    const args = [...worldArgs({name, folder, jobs: buildJobs(), outside: worldOutside()}), '--test-all'];
     await ammonRun(linux ? 'build, and tests under ASan, LSan and UBSan' : 'build, and tests under ASan and UBSan', args);
     if (linux) await ammonRun('tests under TSan', [...args, '--sanitize', 'thread']);
   });

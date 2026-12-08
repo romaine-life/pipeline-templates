@@ -16,7 +16,7 @@ import {buildJobs, currentRepository, kept} from '../lib.mjs';
 import {note, span} from '../rust/measure.mjs';
 import {runAmmon, setupAmmon} from './ammon.mjs';
 import {phase} from './test.mjs';
-import {lastRecord, listFile, pullComponents, recordName, roleRecord, unchanged, unchangedFile, worldArgs, worldFolder} from './world.mjs';
+import {lastRecord, listFile, pullComponents, recordName, roleRecord, unchanged, unchangedFile, worldArgs, worldFolder, worldOutside} from './world.mjs';
 
 const repository = currentRepository(), name = repository.split('/').pop();
 const version = process.env.VERSION, sha = process.env.GITHUB_SHA;
@@ -37,7 +37,7 @@ if (world) {
   if (pulled.status !== 0) throw new Error(`Ammon's pull of ${listFile} exited ${pulled.status}`);
 }
 const stamps = [`VERSION=${version}`, `BUILD_TIME=${process.env.BUILD_TIME}`, `SOURCE_SHA=${sha}`].flatMap(stamp => ['--stamp', stamp]);
-const args = [...(world ? worldArgs({name, folder, jobs: buildJobs()}) : ['.', '--name', name, '-j', buildJobs()]), '--profile', 'release', '--no-tests', ...stamps];
+const args = [...(world ? worldArgs({name, folder, jobs: buildJobs(), outside: worldOutside()}) : ['.', '--name', name, '-j', buildJobs()]), '--profile', 'release', '--no-tests', ...stamps];
 console.log(`ammon ${args.join(' ')}`);
 const built = await measured('release build', 'compile', () => runAmmon(ammon, args, {env}));
 if (built.status !== 0) throw new Error(`Ammon's release build exited ${built.status}`);
