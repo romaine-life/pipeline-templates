@@ -1,0 +1,98 @@
+name: C nightly
+
+# The C world's nightly run (ORD-133; suites/c/nightly.mjs). Each night, on Linux and Windows,
+# over every repository carrying ci-c at its main, it runs:
+# - the sped-up build (ThinLTO) beside the everyday build (one unity per component), with
+#   their speeds compared and the full tests run on both;
+# - the sped-up build's tests under the sanitizers;
+# - libFuzzer, with each target's corpus kept on the runner (Linux);
+# - clang's analyzer across translation units;
+# - GCC 15 -fanalyzer, the second opinion.
+# The report job posts one summary a night to OpenProject's ORD-137 and files each new
+# undefined-behaviour finding under it. It signs in through OpenBao's c-nightly role, which
+# takes this workflow on main only (nelsong6/openbao, BAO-17).
+#
+# It reruns only what Ammon's keys say changed, and fuzzing explores new inputs every night, so
+# this schedule is not the "scheduled checks rerun unchanged code" that suites/default/rules.mjs
+# refuses in a repository's own workflows. A dispatch can name repositories
+# (owner/name,owner/name) and the fuzzing budget.
+on:
+  schedule:
+    # 03:00 Pacific standard time.
+    - cron: '0 11 * * *'
+  workflow_dispatch:
+    inputs:
+      repositories:
+        description: The repositories to run over (owner/name, comma-separated); empty for every one carrying ci-c.
+        default: ''
+      fuzz-seconds:
+        description: The fuzzing budget, in seconds, shared by a component's targets.
+        default: '1800'
+
+concurrency:
+  group: c-nightly-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    enable-openid-connect: true
+    timeout-minutes: 300
+    outputs:
+      result: ${{ steps.night.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./actions/suite
+      - id: forgejo-read
+        uses: ./actions/forgejo-token
+        with:
+          access: read
+      - id: night
+        run: node suites/c/nightly.mjs
+        env:
+          PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+          C_NIGHTLY_REPOS: ${{ github.event.inputs.repositories }}
+          C_NIGHTLY_FUZZ_SECONDS: ${{ github.event.inputs.fuzz-seconds || '1800' }}
+
+  windows:
+    runs-on: windows-latest
+    enable-openid-connect: true
+    timeout-minutes: 300
+    outputs:
+      result: ${{ steps.night.outputs.result }}
+    defaults:
+      run:
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./actions/suite
+      - id: forgejo-read
+        uses: ./actions/forgejo-token
+        with:
+          access: read
+      - id: night
+        run: node suites/c/nightly.mjs
+        env:
+          PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+          C_NIGHTLY_REPOS: ${{ github.event.inputs.repositories }}
+
+  report:
+    needs: [linux, windows]
+    if: always()
+    runs-on: ubuntu-latest
+    enable-openid-connect: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./actions/suite
+      - run: node suites/c/nightly.mjs report
+        env:
+          LINUX_RESULT: ${{ needs.linux.outputs.result }}
+          LINUX_STATUS: ${{ needs.linux.result }}
+          WINDOWS_RESULT: ${{ needs.windows.outputs.result }}
+          WINDOWS_STATUS: ${{ needs.windows.result }}

@@ -987,6 +987,43 @@ signing (`release/sign-linux.mjs`), and delivers through at-update as every app 
 
 Every job ends with its `C_COST_V1` line.
 
+### The C world's nightly (ORD-133)
+
+`.forgejo/workflows/c-nightly.yml` runs `c/nightly.mjs` each night at 03:00 Pacific, on Linux and
+on Windows. It covers every repository carrying `ci-c`, at its main (kb c-world-verification,
+c-world-build). A dispatch can name repositories, `owner/name` or `owner/name@branch`, and set
+the fuzzing budget. Ammon, its toolchain and Ammon's step cache are the C suite's, kept on the
+runner. For each component it runs:
+
+- **The everyday build and the sped-up build.** The everyday build is one unity per component
+  at -O2 (`--profile release`). The sped-up build is the same with ThinLTO (`--lto thin`). Both
+  build the full tests and run them. The run compares build time and each test's time. A test
+  that passes in the everyday build and fails in the sped-up one is a finding: likely undefined
+  behaviour that heavier optimisation exposed. A test that was a cache hit keeps the time it
+  took when it last ran.
+- **The sped-up build's tests under ASan and UBSan**, with LeakSanitizer as well on Linux.
+- **libFuzzer, on Linux.** Each `fuzz/<target>.c` is built by `ammon --fuzz`. `fuzz/<target>/`
+  holds that target's seeds. Each target's corpus is kept on the runner (`c/fuzz/<repository>/<target>`)
+  and grows every night, then `-merge` minimises it. A crash's input is kept beside the corpus.
+- **clang's static analyzer across translation units.** It uses an external definition map of
+  every file in Ammon's `out/compile_commands.json`, with each file parsed on demand. Where the
+  toolchain has no `clang-extdef-mapping`, it analyses one file at a time.
+- **GCC 15 with `-fanalyzer`**, the second opinion that ships nothing (kb c-world-compiler-clang).
+  It is xPack's build on Linux and WinLibs' UCRT build on Windows, pinned in `tools.mjs`. A
+  file GCC can't compile is a failure: a construct only clang accepts. GCC's warnings are
+  findings. It is GCC 15 because Ammon's code uses `#embed`; GCC 13 lacks `<stdckdint.h>`.
+  The two analyzers rerun only when the commit, Ammon, the toolchain, GCC or the script
+  changed. Otherwise the last night's results stand (kb ci-suite-rules: no scheduled re-runs of
+  unchanged code; `default/rules.mjs` allows this one schedule, by name).
+
+Until the pinned Ammon takes `--lto` and `--fuzz`, the summary says what it skipped. The
+`report` job posts one summary a night on OpenProject's ORD-137. It files each new finding
+(sanitizer and fuzz reports, sped-up divergences, analyzer warnings) as its own work package
+under ORD-137, with its reproducer and report, to be written up with its cause and fix. A
+finding is known by a signature that leaves out line numbers. The job signs in through
+OpenBao's `c-nightly` role (nelsong6/openbao, BAO-17). Until that role and its client exist,
+the summary stays in the run's log. The run fails when a step failed or a finding is new.
+
 ## What a change needs, decided in one pass
 
 `suites/decide.mjs` decides, for a checkout with a change's head checked out, its base and the

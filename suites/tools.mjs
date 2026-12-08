@@ -18,6 +18,14 @@ export const tools = {
     linux:['0.10.0',`${mirror}/github/mozilla/sccache/releases/download/v0.10.0/sccache-v0.10.0-x86_64-unknown-linux-musl.tar.gz`,'1fbb35e135660d04a2d5e42b59c7874d39b3deb17de56330b25b713ec59f849b','sccache-v0.10.0-x86_64-unknown-linux-musl/sccache'],
     win32:['0.10.0',`${mirror}/github/mozilla/sccache/releases/download/v0.10.0/sccache-v0.10.0-x86_64-pc-windows-msvc.zip`,'6d8823b5c13e0dba776d88c537229256ecb2f01a1d775b507fd141cb55d30578','sccache-v0.10.0-x86_64-pc-windows-msvc/sccache.exe']
   },
+  // The C world's second opinion (suites/c/nightly.mjs, ORD-133; kb c-world-compiler-clang): GCC
+  // 15 with -fanalyzer, which ships nothing. 15, not 14: Ammon's code uses #embed, and GCC 13
+  // has no <stdckdint.h>. Linux is xPack's relocatable build; Windows is WinLibs' UCRT build,
+  // the C runtime of the pinned llvm-mingw.
+  gcc: {
+    linux:['15.2.0', `${mirror}/github/xpack-dev-tools/gcc-xpack/releases/download/v15.2.0-1/xpack-gcc-15.2.0-1-linux-x64.tar.gz`, 'f6dcc3815299a23b2b4372223c4ca5f1b5a0543ed097d57eb67e0753b7c484e0', 'package/xpack-gcc-15.2.0-1/bin/gcc', true],
+    win32:['15.2.0', `${mirror}/github/brechtsanders/winlibs_mingw/releases/download/15.2.0posix-13.0.0-ucrt-r1/winlibs-x86_64-posix-seh-gcc-15.2.0-mingw-w64ucrt-13.0.0-r1.zip`, 'a90aa2449c5214dda0bcb8b6e1ab7d1d83af389c200ca5838639bab4e14c3f08', 'package/mingw64/bin/gcc.exe', true]
+  },
   // Windows builds too, so pull-request check renders a repository's manifests on a home PC. Helm and
   // kustomize are the versions the home cluster's Argo CD (v3.6.1) bundles, so a check renders
   // a chart as Argo CD does (argo-cd hack/tool-versions.sh); they move with an Argo CD upgrade.
