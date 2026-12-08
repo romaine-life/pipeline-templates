@@ -9,7 +9,7 @@ import YAML from 'yaml';
 import {canonicalUses, checkUses, hasC, parseResolved, parseUses, placeUses, resolveUses, rootOf} from '../c/uses.mjs';
 import {fingerprint} from '../fingerprints.mjs';
 import {relevant} from '../input-patterns.mjs';
-import {prefixProblem} from '../c/test.mjs';
+import {prefixProblem, worldComponent} from '../c/test.mjs';
 
 const suites = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sha = n => String(n).repeat(40).slice(0, 40);
@@ -171,6 +171,10 @@ test('a world component carries a one-line prefix file; a repository outside the
     assert.match(prefixProblem('ix/base', dir), /one line.*has 2/);
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
   assert.equal(relevant(['prefix'], 'c.test'), true);
+});
+test('the house checker holds a world component (the ix organization) alone; C past the fence skips it', () => {
+  for (const repository of ['ix/base', 'ix/guitar-tabs', 'IX/platform']) assert.equal(worldComponent(repository), true, repository);
+  for (const repository of ['romaine-life/ammon', 'romaine-life/c-checker', 'romaine-life/anvil', 'nelson/ix', 'six/base']) assert.equal(worldComponent(repository), false, repository);
 });
 test('a use named by a repository\'s old name is built under its new one, and said', async () => {
   const {get} = forge({repos: {'ix/alloc': {name: 'ix/base', main: sha(1)}, 'ix/base': {name: 'ix/base', main: sha(1)}}});
