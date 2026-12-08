@@ -75,16 +75,13 @@ jobs:
         LIST: ${{ inputs.list }}
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
     # A batch that has failed stops: its other jobs end now, rather than build for a batch that
-    # can't land (stop-run.mjs, PIPT-124).
-    - id: forgejo-stop
-      if: failure()
-      uses: ./_ci/actions/forgejo-token
-      with:
-        access: write
+    # can't land (stop-run.mjs, PIPT-124). It cancels with the run's own token, which Forgejo lets
+    # write its own repository's runs (a batch is never a fork's); the suites' write integration
+    # admits only main, and a batch runs on anvil/world (ORD-135).
     - if: failure()
       run: node _ci/suites/stop-run.mjs
       env:
-        TOKEN: ${{ steps.forgejo-stop.outputs.token }}
+        TOKEN: ${{ github.token }}
     outputs:
       cost: ${{ steps.test.outputs.cost }}
   test-windows:
@@ -116,15 +113,10 @@ jobs:
       env:
         LIST: ${{ inputs.list }}
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
-    - id: forgejo-stop
-      if: failure()
-      uses: ./_ci/actions/forgejo-token
-      with:
-        access: write
     - if: failure()
       run: node _ci/suites/stop-run.mjs
       env:
-        TOKEN: ${{ steps.forgejo-stop.outputs.token }}
+        TOKEN: ${{ github.token }}
     outputs:
       cost: ${{ steps.test.outputs.cost }}
   # The root's release, built once here at the commit and tag the batch lands (release/build.mjs,
@@ -167,14 +159,9 @@ jobs:
         path: dist/*
         retention-days: 3
         if-no-files-found: error
-    - id: forgejo-stop
-      if: failure()
-      uses: ./_ci/actions/forgejo-token
-      with:
-        access: write
     - if: failure()
       run: node _ci/suites/stop-run.mjs
       env:
-        TOKEN: ${{ steps.forgejo-stop.outputs.token }}
+        TOKEN: ${{ github.token }}
     outputs:
       unchanged: ${{ steps.build.outputs.unchanged }}

@@ -126,3 +126,19 @@ test("c/world.yml: the two inputs, a plan that attests, tests on both platforms,
     if (String(step.run || '').includes('_ci/suites/c/world.mjs') && step.run !== 'node _ci/suites/c/world.mjs plan') assert.equal(step.env.LIST, '${{ inputs.list }}');
   }
 });
+
+// A failed batch stops its other jobs (PIPT-124) with the run's own token: the suites' write
+// integration admits only main, and refused anvil-proof/ix's batch on anvil/world (ORD-135), so a
+// failed batch's other jobs ran on.
+test("c/world.yml: each building job, on failure, cancels its own run with the run's own token", () => {
+  const workflow = YAML.parse(fs.readFileSync(path.join(suites, 'c', 'world.yml'), 'utf8'));
+  for (const name of ['test-linux', 'test-windows', 'release']) {
+    const steps = workflow.jobs[name].steps;
+    const stop = steps.filter(step => step.run === 'node _ci/suites/stop-run.mjs');
+    assert.equal(stop.length, 1, `${name} has one stop step`);
+    assert.equal(stop[0].if, 'failure()', `${name} stops only on failure`);
+    assert.equal(stop[0].env.TOKEN, '${{ github.token }}', `${name} stops with the run's own token`);
+    assert.ok(steps.indexOf(stop[0]) === steps.length - 1, `${name} stops after everything that can fail`);
+    assert.ok(!steps.some(step => String(step.uses).endsWith('forgejo-token') && step.with?.access === 'write'), `${name} takes no write integration token`);
+  }
+});
