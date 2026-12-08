@@ -97,21 +97,27 @@ export function buildAmmon(source, toolchain, pin = ammonPin) {
 }
 
 
-// Ammon's --report: a JSON line a step ({"kind": compile, link, generate or test, "label", "ms",
-// "hit", "exit"}) and a last summary line ({"summary": true, "ok", "steps", "hits", "ran",
-// "failed", "ms", "key_ms"}). Returns {steps: [{how: ran, hit or FAIL, ms, step, label}],
-// summary}; a line cut short is dropped.
+// Ammon's --report: a JSON line a step ({"kind": compile, link, generate, test or pull, "label",
+// "ms", "hit", "exit", and on later Ammons "key" and "component"), a line a component of a run
+// over several ({"kind": "component", "name", "key", "uses"}: key covers its own units and those
+// of every component it uses), and a last summary line ({"summary": true, "ok", "steps", "hits",
+// "ran", "failed", "ms", "key_ms", and "program_inputs_key": the program's link inputs with the
+// stamp unit left out}). Returns {steps: [{how: ran, hit or FAIL, ms, step, label}], components:
+// [{name, key, uses}], summary}; a line cut short is dropped.
 export function readReport(text) {
-  const steps = [];
+  const steps = [], components = [];
   let summary = null;
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
     let record;
     try { record = JSON.parse(line); } catch { continue; }
-    if (record.summary) summary = {ok: record.ok, steps: record.steps, hits: record.hits, ran: record.ran, failed: record.failed, ms: Math.round(record.ms), keyMs: record.key_ms};
+    if (record.summary) {
+      summary = {ok: record.ok, steps: record.steps, hits: record.hits, ran: record.ran, failed: record.failed, ms: Math.round(record.ms), keyMs: record.key_ms};
+      if (record.program_inputs_key) summary.programInputsKey = record.program_inputs_key;
+    } else if (record.kind === 'component') components.push({name: record.name, key: record.key, uses: record.uses || []});
     else steps.push({how: record.hit ? 'hit' : record.exit === 0 ? 'ran' : 'FAIL', ms: record.ms, step: record.kind, label: record.label});
   }
-  return {steps, summary};
+  return {steps, components, summary};
 }
 
 // One Ammon run, its output passed through as it comes, and its report read: {status, steps,
@@ -122,7 +128,7 @@ export function runAmmon(ammon, args, {cwd = process.cwd(), env = {}} = {}) {
     const child = spawn(ammon, [...args, '--report', report], {cwd, env: childEnvironment(env), stdio: 'inherit', windowsHide: true});
     child.on('error', reject);
     child.on('close', status => {
-      let read = {steps: [], summary: null};
+      let read = {steps: [], components: [], summary: null};
       try { read = readReport(fs.readFileSync(report, 'utf8')); } catch { /* no report: Ammon stopped before writing one */ }
       fs.rmSync(path.dirname(report), {recursive: true, force: true});
       resolve({status, ...read});
@@ -131,3 +137,17 @@ export function runAmmon(ammon, args, {cwd = process.cwd(), env = {}} = {}) {
 }
 // The version line the job prints first: which Ammon and which toolchain.
 export const describe = (pin, toolchain) => `Ammon ${pin.repository}@${pin.commit.slice(0, 12)}, toolchain ${toolchain.name} (sha256 ${toolchain.sha256.slice(0, 16)}...)`;
+
+// Ammon ready to run on this runner: its source at the pin, the pinned toolchain, and Ammon
+// built, each kept. phase(name, label, fn) times each (test.mjs's phase). Returns {ammon, home,
+// toolchain}.
+export async function setupAmmon({phase = (name, label, fn) => fn(), home = process.env.AMMON_HOME || kept('ammon'), log = console.log} = {}) {
+  const source = await phase('fetch', 'Ammon source', () => ammonSource());
+  const pin = toolchainPin(fs.readFileSync(path.join(source, 'toolchain.pin'), 'utf8'));
+  log(describe(ammonPin, pin));
+  const toolchain = await phase('fetch', 'toolchain', () => installToolchain(home, pin));
+  log(toolchain.fetched ? `toolchain: fetched and unpacked into ${toolchain.dir}` : `toolchain: kept in ${toolchain.dir}`);
+  const {ammon, built} = await phase('compile', 'Ammon', () => buildAmmon(source, toolchain.dir));
+  log(built ? `Ammon: built ${ammon}` : `Ammon: kept ${ammon}`);
+  return {ammon, home, toolchain};
+}

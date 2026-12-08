@@ -1,0 +1,64 @@
+// A C release's build (the c release toolchain, release-c; release/build.mjs runs it after the
+// pinned files are in dist): the program built by Ammon in release, with its PDB on Windows,
+// stamped with the release's VERSION, BUILD_TIME and SOURCE_SHA through one generated unit
+// (`--stamp`), so a new stamp recompiles that unit and relinks, and nothing else.
+//
+// A world's root (it holds release/components, c/world.mjs) builds with its components, pulled
+// by their digests into a warm folder, and leaves the role record (record.json) beside the
+// program. In a world batch (C_WORLD_BATCH, from c/world.mjs release), a build whose program link
+// inputs are the root's last release's leaves world-unchanged.json alone in dist: nothing
+// compiled changed, so no release follows (ORD-127's rule, ORD-136).
+//
+// Signing is the release's (release/sign-linux.mjs), on the files it publishes.
+import fs from 'node:fs';
+import path from 'node:path';
+import {buildJobs, currentRepository, kept} from '../lib.mjs';
+import {note, span} from '../rust/measure.mjs';
+import {runAmmon, setupAmmon} from './ammon.mjs';
+import {phase} from './test.mjs';
+import {lastRecord, listFile, pullComponents, recordName, roleRecord, unchanged, unchangedFile, worldArgs, worldFolder} from './world.mjs';
+
+const repository = currentRepository(), name = repository.split('/').pop();
+const version = process.env.VERSION, sha = process.env.GITHUB_SHA;
+if (!/^[\w.+-]+$/.test(version || '')) throw new Error('a C release build stamps VERSION, the tag it releases as');
+const home = process.env.AMMON_HOME || kept('ammon'), env = {AMMON_HOME: home};
+const {ammon} = await setupAmmon({phase, home});
+// Each Ammon run into the job's measure (CI_MEASURE, c/world.mjs release's), for its cost report.
+const measured = async (label, kind, run) => {
+  const at = Date.now(), result = await run(), end = Date.now();
+  span(kind, label, at, end);
+  note({kind: 'ammon', label, start: at, end, status: result.status, steps: result.steps, summary: result.summary});
+  return result;
+};
+const world = fs.existsSync(listFile);
+const folder = world ? worldFolder(repository, 'release') : null;
+if (world) {
+  const pulled = await measured('pull the components', 'fetch', () => pullComponents(ammon, {folder, env}));
+  if (pulled.status !== 0) throw new Error(`Ammon's pull of ${listFile} exited ${pulled.status}`);
+}
+const stamps = [`VERSION=${version}`, `BUILD_TIME=${process.env.BUILD_TIME}`, `SOURCE_SHA=${sha}`].flatMap(stamp => ['--stamp', stamp]);
+const args = [...(world ? worldArgs({name, folder, jobs: buildJobs()}) : ['.', '--name', name, '-j', buildJobs()]), '--profile', 'release', '--no-tests', ...stamps];
+console.log(`ammon ${args.join(' ')}`);
+const built = await measured('release build', 'compile', () => runAmmon(ammon, args, {env}));
+if (built.status !== 0) throw new Error(`Ammon's release build exited ${built.status}`);
+
+// The program and its PDB, from Ammon's out/release/bin (its .log files aside).
+const bin = path.join('out', 'release', 'bin');
+const files = fs.existsSync(bin) ? fs.readdirSync(bin).filter(file => !file.endsWith('.log')) : [];
+if (!files.length) throw new Error(`Ammon's release build left nothing in ${bin}`);
+for (const file of files) fs.copyFileSync(path.join(bin, file), path.join('dist', file));
+console.log(`dist: ${files.join(', ')}`);
+
+if (world) {
+  const record = roleRecord({root: repository, commit: sha, tag: version, components: built.components, programInputsKey: built.summary?.programInputsKey});
+  fs.writeFileSync(path.join('dist', recordName), `${JSON.stringify(record, null, 2)}\n`);
+  if (process.env.C_WORLD_BATCH) {
+    const last = await lastRecord(repository);
+    if (unchanged(record, last)) {
+      console.log(`The program's link inputs are ${last.release}'s (${record.inputs.slice(0, 16)}...): nothing compiled changed, so no release`);
+      fs.rmSync('dist', {recursive: true, force: true});
+      fs.mkdirSync('dist');
+      fs.writeFileSync(path.join('dist', unchangedFile), `${JSON.stringify({inputs: record.inputs, as: last.release})}\n`);
+    } else console.log(last ? `The program's link inputs moved from ${last.release}'s: this batch releases` : 'The root has no released record yet: this batch releases');
+  }
+}

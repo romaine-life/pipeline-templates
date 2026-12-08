@@ -397,6 +397,9 @@ export async function findAnvil({source,fingerprint,inputs,parts,version=process
 // A commit a world batch landed names the batch in its trailer `Anvil-World: <root>#<batch>`.
 export const worldTrailer='Anvil-World';
 export const groupWorkflow='default/group.yml';
+// The workflows a world batch runs in its root: a Rust world's group, a C world's batch (c/world.yml,
+// ORD-136), which attests its release with the same marker and keeps it under the same names.
+export const worldWorkflows=[groupWorkflow,'c/world.yml'];
 export const worldReleaseMarker='CI_WORLD_RELEASE_V1 ';
 // The group workflow's release job; a matrix job's name is `release (<its values>)`.
 export const worldReleaseJob='release';
@@ -425,7 +428,7 @@ export async function findWorldRelease({source,fingerprint,parts,repository=proc
   const refused=[];
   for(let page=1;page<=pages;page++) {
     const listing=await get(`${url}/actions/runs?limit=50&page=${page}`);
-    const runs=(listing.workflow_runs || []).filter(run=>run.workflow_id===groupWorkflow && dispatchedRun(run) && isAnvilUser(run.trigger_user?.login) && run.commit_sha===sha).sort((a,b)=>b.id-a.id);
+    const runs=(listing.workflow_runs || []).filter(run=>worldWorkflows.includes(run.workflow_id) && dispatchedRun(run) && isAnvilUser(run.trigger_user?.login) && run.commit_sha===sha).sort((a,b)=>b.id-a.id);
     for(const run of runs) {
       const refuse=why=>refused.push(`run ${run.id}: ${why}`);
       const jobs=await get(`${url}/actions/runs/${run.id}/jobs`),plan=jobs.find(job=>job.name==='plan');

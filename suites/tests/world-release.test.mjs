@@ -181,6 +181,15 @@ test("the root's release builds when its batch's run didn't build exactly this, 
   await assert.rejects(find(fakeRoot({runs, proofs: {5: [proof()]}, artifacts: {5: kept(55)}}), {probe: async () => false}), /can't be downloaded with a read token/);
 });
 
+test("a C world's root publishes what its batch's c/world.yml run built, as a Rust world's publishes its group's (ORD-136)", async () => {
+  const cPart = ['c'], cKept = id => [{id, name: 'prebuilt-ordos.ordos-c', expired: false, expires_at: new Date(Date.now() + 3 * 86400e3).toISOString()}];
+  const cJobs = run => [{id: run * 10, name: 'plan', status: 'success'}, {id: run * 10 + 1, name: 'release', status: 'success'}, {id: run * 10 + 2, name: 'test-windows', status: 'success'}];
+  const fake = fakeRoot({runs: [dispatched(5, {workflow_id: 'c/world.yml'}), dispatched(6, {workflow_id: 'c/other.yml'})], proofs: {5: [proof({parts: cPart})], 6: [proof({parts: cPart})]}, artifacts: {5: cKept(55), 6: cKept(66)}, jobs: {5: cJobs(5), 6: cJobs(6)}});
+  const found = await find(fake, {parts: cPart});
+  assert.deepEqual([found.run, found.artifacts.map(artifact => artifact.id)], [5, [55]]);
+  assert.ok(!fake.seen.some(address => address.includes('/runs/6/')), 'only the world workflows are read');
+});
+
 test("the group workflow's release job builds each planned part and keeps it under its prebuilt name", () => {
   const workflow = YAML.parse(fs.readFileSync(path.join(suites, 'default', 'group.yml'), 'utf8'));
   assert.equal(workflow.jobs.plan.outputs.release, '${{ steps.plan.outputs.release }}');

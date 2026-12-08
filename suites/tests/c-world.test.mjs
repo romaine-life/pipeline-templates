@@ -1,0 +1,126 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import YAML from 'yaml';
+import {suites} from '../lib.mjs';
+import {changeCost, checkMoved, lastRecord, parseBatch, parseComponents, plan, reached, recordName, roleRecord, testedComponents, unchanged, worldArgs} from '../c/world.mjs';
+import {releasePlan} from '../release/plan.mjs';
+import {resolve} from '../topics.mjs';
+
+const sha = n => String(n).repeat(40).slice(0, 40);
+const digest = n => `sha256:${String(n).repeat(64).slice(0, 64)}`;
+const listText = `# The world's components.
+ix/platform v0.1.4 ${digest(1)}
+ix/tuner v0.1.32 ${digest(2)}
+
+ix/looper v0.2.0 ${digest(3)}
+`;
+const batch = (change = {}) => ({version: 1, root: 'ix/ix', commit: sha(1), parent: sha(2), tag: 'v0.2.14',
+  moved: [{repo: 'ix/tuner', from: {version: 'v0.1.31', digest: digest(4)}, to: {version: 'v0.1.32', digest: digest(2)}}], ...change});
+const read = (change, options = {repository: 'ix/ix', sha: sha(1)}) => parseBatch(JSON.stringify(batch(change)), options);
+
+test('release/components is a line a component: owner/repo, version and build-layer digest', () => {
+  assert.deepEqual(parseComponents(listText), [
+    {repo: 'ix/platform', version: 'v0.1.4', digest: digest(1)}, {repo: 'ix/tuner', version: 'v0.1.32', digest: digest(2)}, {repo: 'ix/looper', version: 'v0.2.0', digest: digest(3)}]);
+  assert.throws(() => parseComponents('ix/tuner v0.1.32'), /line 1 isn't <owner\/repo> <version> sha256:<digest>/);
+  assert.throws(() => parseComponents(`ix/tuner v0.1.32 ${digest(2)} extra`), /line 1/);
+  assert.throws(() => parseComponents(`tuner v0.1.32 ${digest(2)}`), /line 1/);
+  assert.throws(() => parseComponents(`ix/tuner v0.1.32 sha256:abc`), /line 1/);
+  assert.throws(() => parseComponents(`ix/tuner v1 ${digest(2)}\nIX/Tuner v2 ${digest(3)}`), /lists IX\/Tuner twice/);
+});
+
+test("the list input names this root, this run's commit and the tag; every move is readable", () => {
+  assert.equal(read().tag, 'v0.2.14');
+  assert.equal(read({moved: [{repo: 'ix/new', from: null, to: {version: 'v0.1.0', digest: digest(5)}}]}).moved[0].from, null, 'a new component moves from null');
+  assert.throws(() => parseBatch('{', {repository: 'ix/ix', sha: sha(1)}), /isn't JSON/);
+  assert.throws(() => read({version: 2}), /version 2, not 1/);
+  assert.throws(() => read({extra: 1}), /unknown field extra/);
+  assert.throws(() => read({root: 'ix/other'}), /names the root ix\/other, not ix\/ix/);
+  assert.throws(() => read({commit: sha(3)}), /not this run's/);
+  assert.throws(() => read({parent: 'main'}), /no parent commit/);
+  assert.throws(() => read({tag: 'v 1'}), /no tag/);
+  assert.throws(() => read({moved: {}}), /no moved list/);
+  assert.throws(() => read({moved: [{repo: 'ix/tuner', from: null, to: null}]}), /a move it can't read/);
+  assert.throws(() => read({moved: [{repo: 'ix/tuner', from: null, to: {version: 'v1', digest: 'sha256:x'}}]}), /a move it can't read/);
+});
+
+test("every move in the input is what the commit's list holds", () => {
+  const components = parseComponents(listText);
+  checkMoved(read(), components);
+  assert.throws(() => checkMoved(read({moved: [{repo: 'ix/tuner', from: null, to: {version: 'v0.1.33', digest: digest(2)}}]}), components), /doesn't list these moves.*ix\/tuner v0\.1\.33/);
+  assert.throws(() => checkMoved(read({moved: [{repo: 'ix/absent', from: null, to: {version: 'v1', digest: digest(2)}}]}), components), /ix\/absent/);
+});
+
+test('the plan refuses a batch that is no number before it reads anything', async () => {
+  await assert.rejects(plan({number: 'seven', text: JSON.stringify(batch()), repository: 'ix/ix', sha: sha(1), log: () => {}}), /not a batch number/);
+  await assert.rejects(plan({number: '7', text: JSON.stringify(batch({tag: 'v0.2.15', moved: [{repo: 'ix/tuner', from: null, to: {version: 'v9', digest: digest(2)}}]})), repository: 'ix/ix', sha: sha(1), log: () => {}, readList: () => listText}), /doesn't list these moves/);
+});
+
+test("the role record: each component's key and uses from Ammon's lines, the program's inputs, sorted", () => {
+  const record = roleRecord({root: 'ix/ix', commit: sha(1), tag: 'v0.2.14', programInputsKey: 'p1',
+    components: [{name: 'tuner', key: 't', uses: ['platform', 'audio']}, {name: 'platform', key: 'p', uses: []}]});
+  assert.deepEqual(record, {version: 1, root: 'ix/ix', commit: sha(1), tag: 'v0.2.14', inputs: 'p1', components: {platform: {key: 'p', uses: []}, tuner: {key: 't', uses: ['audio', 'platform']}}});
+  assert.deepEqual(Object.keys(record.components), ['platform', 'tuner']);
+  assert.throws(() => roleRecord({root: 'ix/ix', commit: sha(1), tag: 'v1', components: []}), /no program_inputs_key/);
+});
+
+test("no release when the program's link inputs are the last release's, and a release when there is none", async () => {
+  assert.equal(unchanged({inputs: 'a'}, {inputs: 'a'}), true);
+  assert.equal(unchanged({inputs: 'a'}, {inputs: 'b'}), false);
+  assert.equal(unchanged({inputs: 'a'}, null), false);
+  assert.equal(unchanged({inputs: 'a'}, {}), false);
+  const seen = [];
+  const get = async (address, options) => {
+    seen.push([address, options]);
+    if (address.endsWith('/releases/latest')) return {tag_name: 'v0.2.13', assets: [{name: 'ix.exe', browser_download_url: 'x'}, {name: recordName, browser_download_url: 'https://forgejo.example/ix/ix/releases/download/v0.2.13/record.json'}]};
+    return JSON.stringify({inputs: 'a'});
+  };
+  assert.deepEqual(await lastRecord('ix/ix', {server: 'https://forgejo.example', get}), {inputs: 'a', release: 'v0.2.13'});
+  assert.deepEqual(seen.map(([, options]) => options), [{allow404: true}, {text: true}]);
+  assert.equal(await lastRecord('ix/ix', {server: 'https://forgejo.example', get: async () => null}), null, 'no release yet');
+  assert.equal(await lastRecord('ix/ix', {server: 'https://forgejo.example', get: async () => ({tag_name: 'v0.1.0', assets: []})}), null, 'a release before records');
+});
+
+test('the cost against what changed: what moved reaches its users, and a test beyond them is named', () => {
+  const components = [{name: 'platform', uses: []}, {name: 'audio', uses: ['platform']}, {name: 'tuner', uses: ['audio']}, {name: 'looper', uses: ['platform']}];
+  assert.deepEqual([...reached([{repo: 'ix/audio'}], components)].sort(), ['audio', 'tuner']);
+  assert.deepEqual([...reached([{repo: 'ix/platform'}], components)].sort(), ['audio', 'looper', 'platform', 'tuner']);
+  const steps = [{step: 'test', how: 'ran', label: 'audio/test/mix_test [address]'}, {step: 'test', how: 'hit', label: 'platform/test/fs_test [address]'},
+    {step: 'test', how: 'FAIL', label: 'looper/test/loop_test [address]'}, {step: 'compile', how: 'ran', label: 'tuner [unity]'}];
+  assert.deepEqual(testedComponents(steps), ['audio', 'looper']);
+  assert.deepEqual(changeCost(batch({moved: [{repo: 'ix/audio', from: null, to: {version: 'v1', digest: digest(1)}}]}), {steps, components}),
+    {moved: ['ix/audio'], reached: ['audio', 'tuner'], tested: ['audio', 'looper'], beyond: ['looper']});
+});
+
+test("Ammon builds the root with every pulled component", () => {
+  assert.deepEqual(worldArgs({name: 'ix', folder: '/kept/c/world/ix.ix/test', jobs: 8}), ['.', '--name', 'ix', '--components', '/kept/c/world/ix.ix/test', '-j', '8']);
+});
+
+test('a C release (release-c) is one part, built on Windows', () => {
+  const cfg = resolve({suites: ['c', 'release']}, ['release-c', 'app'], 'ix/ix');
+  assert.deepEqual(cfg.release.toolchains, ['c']);
+  assert.deepEqual(releasePlan(cfg).matrix.include, [{id: 'c', toolchain: 'c', target: '', features: '', noDefault: false, runner: 'windows-latest'}]);
+});
+
+test("c/world.yml: the two inputs, a plan that attests, tests on both platforms, and the release kept as the root's release finds it", () => {
+  const workflow = YAML.parse(fs.readFileSync(path.join(suites, 'c', 'world.yml'), 'utf8'));
+  assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ['batch', 'list']);
+  assert.equal(workflow.concurrency['cancel-in-progress'], false, 'anvil never cancels a batch, and nor does a newer one');
+  assert.deepEqual(Object.keys(workflow.jobs), ['plan', 'test-linux', 'test-windows', 'release']);
+  const runs = job => workflow.jobs[job].steps.filter(step => step.run).map(step => step.run);
+  assert.ok(runs('plan').includes('node _ci/suites/c/world.mjs plan'));
+  assert.equal(workflow.jobs['test-linux']['runs-on'], 'ubuntu-latest');
+  assert.equal(workflow.jobs['test-windows']['runs-on'], 'windows-latest');
+  for (const job of ['test-linux', 'test-windows']) assert.ok(runs(job).includes('node _ci/suites/c/world.mjs test'));
+  // findWorldRelease counts the jobs named release, and reads the plan job's log.
+  const release = workflow.jobs.release;
+  assert.equal(release['runs-on'], 'windows-latest');
+  assert.match(release.if, /needs\.plan\.outputs\.release == 'true'/);
+  const upload = release.steps.find(step => String(step.uses).startsWith('forgejo/upload-artifact'));
+  assert.equal(upload.with.name, '${{ steps.build.outputs.artifact }}');
+  assert.equal(upload.with.path, 'dist/*');
+  for (const job of Object.values(workflow.jobs)) for (const step of job.steps) {
+    if (String(step.run || '').includes('_ci/suites/c/world.mjs') && step.run !== 'node _ci/suites/c/world.mjs plan') assert.equal(step.env.LIST, '${{ inputs.list }}');
+  }
+});

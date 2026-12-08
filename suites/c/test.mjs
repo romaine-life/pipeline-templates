@@ -27,7 +27,7 @@ import {spawn} from 'node:child_process';
 import {buildJobs, childEnvironment, currentRepository, kept} from '../lib.mjs';
 import {elapsed} from '../progress.mjs';
 import {machineSummary, phaseTimes, readRecords, span, startMeasure, note, measureFile} from '../rust/measure.mjs';
-import {ammonPin, ammonSource, buildAmmon, describe, installToolchain, runAmmon, toolchainPin} from './ammon.mjs';
+import {ammonPin, runAmmon, setupAmmon} from './ammon.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const linux = process.platform === 'linux';
@@ -120,7 +120,7 @@ export function costLines(r) {
   return lines;
 }
 
-async function phase(name, label, fn) {
+export async function phase(name, label, fn) {
   const start = Date.now();
   try { return await fn(); } finally { span(name, label, start, Date.now()); }
 }
@@ -134,14 +134,7 @@ async function main() {
     const home = process.env.AMMON_HOME || kept('ammon');
     const env = {AMMON_HOME: home, ...sanitizerEnv()};
     const jobs = buildJobs();
-    const source = await phase('fetch', 'Ammon source', () => ammonSource());
-    const pin = toolchainPin(fs.readFileSync(path.join(source, 'toolchain.pin'), 'utf8'));
-    console.log(describe(ammonPin, pin));
-    const toolchain = await phase('fetch', 'toolchain', () => installToolchain(home, pin));
-    console.log(toolchain.fetched ? `toolchain: fetched and unpacked into ${toolchain.dir}` : `toolchain: kept in ${toolchain.dir}`);
-    const {ammon, built} = await phase('compile', 'Ammon', () => buildAmmon(source, toolchain.dir));
-    console.log(built ? `Ammon: built ${ammon}` : `Ammon: kept ${ammon}`);
-
+    const {ammon, toolchain} = await setupAmmon({phase, home});
     const ammonRun = async (label, args) => {
       console.log(`\n== ${label}: ammon ${args.join(' ')}`);
       const at = Date.now();

@@ -940,6 +940,53 @@ The job ends with where its time went: each phase, each Ammon run with its steps
 printed as a `C_COST_V1 <json>` line and written to the step's `cost` output (ORD-125's bar,
 as `rust/measure.mjs` does for a world batch).
 
+### A C world's batch and release (ORD-136)
+
+`c/world.yml` is a C world's batch: the C counterpart of `default/group.yml`'s world part and
+`release/world-release.mjs`. anvil (ORD-135) makes the root's batch commit, moves its lines in
+`release/components` (one per component: `<owner/repo> <version> sha256:<build-layer digest>`),
+pushes it to `anvil/world` and dispatches the workflow there with two inputs:
+
+- `batch`: the batch's number.
+- `list`: the batch as JSON, `{"version":1,"root","commit","parent","tag","moved":[...]}`, each
+  move `{"repo","from","to"}`, where `from` and `to` are `{"version","digest"}` and a new
+  component's `from` is null.
+
+The run passing lands the batch as one event; anything else evicts it whole. `c/world.mjs` runs
+each job:
+
+- **plan** checks the input against the commit (this root, this commit, every move on the
+  commit's list). It then attests the release it builds in a `CI_WORLD_RELEASE_V1` line, as the
+  Rust world's plan does, when the root releases with `release-c`.
+- **test-linux** and **test-windows**:
+  - Ammon pulls each listed digest into a warm folder kept on the runner, writing only the
+    files whose content changed.
+  - It builds every component, and runs the tests of those whose compiled inputs changed under
+    ASan and UBSan, plus LeakSanitizer on Linux, then TSan on Linux.
+  - A test whose program didn't change is a hit in Ammon's step cache. A program's key covers
+    its component's unit and every unit it includes, so exactly the moved components and their
+    users are tested.
+  - The job's cost line adds what moved, what that reaches, what was tested, and any test
+    beyond it, which is named as a defect.
+- **release** (Windows) builds the root's release once: `release/build.mjs` with the `c`
+  toolchain (`c/build.mjs`).
+  - It is stamped with the batch's tag. VERSION, BUILD_TIME and SOURCE_SHA go in through
+    Ammon's `--stamp`, one generated unit, so only that unit and the link rebuild.
+  - It carries the PDB, the pinned files (`release/dependencies.json`) and the role record
+    (`record.json`: each component's key from Ammon's step hashes, and the program's link
+    inputs).
+  - Its files are kept as `prebuilt-<owner>.<repo>-c`.
+  - When the program's link inputs are the root's last release's, nothing compiled changed:
+    the files are `world-unchanged.json` alone, kept as `world-unchanged`, and anvil lands the
+    batch untagged with no release.
+
+The root's release, which the landed commit's push starts, finds that run as it finds a Rust
+world's (`findWorldRelease`, through the commit's `Anvil-World` trailer and the plan's
+attestation). It publishes those files with no new build, signs them with the release's own
+signing (`release/sign-linux.mjs`), and delivers through at-update as every app release does.
+
+Every job ends with its `C_COST_V1` line.
+
 ## What a change needs, decided in one pass
 
 `suites/decide.mjs` decides, for a checkout with a change's head checked out, its base and the

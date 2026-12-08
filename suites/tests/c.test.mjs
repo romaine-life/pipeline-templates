@@ -51,8 +51,22 @@ test("Ammon's report: a step a line and a summary; a line cut short is dropped",
   assert.deepEqual(readReport(text), {
     steps: [{how: 'ran', ms: 12.3, step: 'compile', label: 'trial [unity]'}, {how: 'hit', ms: 0.1, step: 'link', label: 'trial.exe'},
       {how: 'FAIL', ms: 401, step: 'test', label: 'trial/test/trial_test [address]'}],
+    components: [],
     summary: {ok: false, steps: 9, hits: 2, ran: 7, failed: 1, ms: 1234, keyMs: 3.4}});
-  assert.deepEqual(readReport(''), {steps: [], summary: null});
+  assert.deepEqual(readReport(''), {steps: [], components: [], summary: null});
+});
+
+test("Ammon's report over several components: a line a component, and the program's link inputs without the stamp", () => {
+  const text = [
+    '{"kind":"pull","label":"ix/tuner","ms":20.0,"hit":true,"exit":0}',
+    '{"kind":"component","name":"tuner","key":"aa","uses":["platform"]}',
+    '{"kind":"component","name":"platform","key":"bb"}',
+    '{"summary":true,"ok":true,"steps":4,"hits":3,"ran":1,"failed":0,"ms":50.0,"key_ms":1.0,"program_inputs_key":"cc"}',
+  ].join('\n');
+  const read = readReport(text);
+  assert.deepEqual(read.steps, [{how: 'hit', ms: 20, step: 'pull', label: 'ix/tuner'}]);
+  assert.deepEqual(read.components, [{name: 'tuner', key: 'aa', uses: ['platform']}, {name: 'platform', key: 'bb', uses: []}]);
+  assert.equal(read.summary.programInputsKey, 'cc');
 });
 test('LeakSanitizer is asked for on Linux and never on Windows, whose ASan refuses it', () => {
   assert.match(sanitizerEnv('linux').ASAN_OPTIONS, /detect_leaks=1/);

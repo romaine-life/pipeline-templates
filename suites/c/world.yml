@@ -1,0 +1,180 @@
+name: Suite c world
+# A C world's batch (ORD-136; c/world.mjs): anvil (ORD-135) dispatches this on the root's batch
+# commit (anvil/world), and lands the batch as one event when it passes or evicts it whole when it
+# doesn't. Ammon pulls each component's digest, tests what changed under the sanitizers on Linux
+# and Windows, and prebuilds the root's release once, stamped with the tag the batch takes; the
+# root's release publishes that build (release/prior-build.mjs findWorldRelease).
+'on':
+  workflow_dispatch:
+    inputs:
+      batch:
+        description: The batch's number
+        type: string
+        required: true
+      list:
+        description: 'The batch as JSON: {"version":1,"root","commit","parent","tag","moved":[{"repo","from":{"version","digest"} or null,"to":{"version","digest"}}]} (c/world.mjs parseBatch)'
+        type: string
+        required: true
+# One batch of a root at a time; anvil never cancels one, and neither does a newer dispatch.
+concurrency:
+  group: suite-c-world-${{ github.repository }}
+  cancel-in-progress: false
+env:
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+jobs:
+  plan:
+    enable-openid-connect: true
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ vars.CI_SUITES_REF || 'main' }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+      with:
+        token: ${{ github.token }}
+    # Checks the batch against this commit's list and attests the release it builds, which the
+    # root's release reads from this job's log.
+    - run: node _ci/suites/c/world.mjs plan
+      id: plan
+      env:
+        BATCH: ${{ inputs.batch }}
+        LIST: ${{ inputs.list }}
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      suite-sha: ${{ steps.plan.outputs.suite-sha }}
+  test-linux:
+    enable-openid-connect: true
+    runs-on: ubuntu-latest
+    needs: plan
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ needs.plan.outputs.suite-sha }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+      with:
+        token: ${{ github.token }}
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/c/world.mjs test
+      id: test
+      env:
+        LIST: ${{ inputs.list }}
+        PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+    # A batch that has failed stops: its other jobs end now, rather than build for a batch that
+    # can't land (stop-run.mjs, PIPT-124).
+    - id: forgejo-stop
+      if: failure()
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: write
+    - if: failure()
+      run: node _ci/suites/stop-run.mjs
+      env:
+        TOKEN: ${{ steps.forgejo-stop.outputs.token }}
+    outputs:
+      cost: ${{ steps.test.outputs.cost }}
+  test-windows:
+    enable-openid-connect: true
+    runs-on: windows-latest
+    needs: plan
+    defaults:
+      run:
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ needs.plan.outputs.suite-sha }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+      with:
+        token: ${{ github.token }}
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/c/world.mjs test
+      id: test
+      env:
+        LIST: ${{ inputs.list }}
+        PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+    - id: forgejo-stop
+      if: failure()
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: write
+    - if: failure()
+      run: node _ci/suites/stop-run.mjs
+      env:
+        TOKEN: ${{ steps.forgejo-stop.outputs.token }}
+    outputs:
+      cost: ${{ steps.test.outputs.cost }}
+  # The root's release, built once here at the commit and tag the batch lands (release/build.mjs,
+  # c/build.mjs), and kept under the name the root's release downloads it by; or, when nothing
+  # compiled changed, world-unchanged, and anvil lands the batch with no release.
+  release:
+    enable-openid-connect: true
+    runs-on: windows-latest
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    defaults:
+      run:
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ needs.plan.outputs.suite-sha }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+      with:
+        token: ${{ github.token }}
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/c/world.mjs release
+      id: build
+      env:
+        LIST: ${{ inputs.list }}
+        PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+        DEPENDENCY_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+    - uses: forgejo/upload-artifact@v4
+      with:
+        name: ${{ steps.build.outputs.artifact }}
+        path: dist/*
+        retention-days: 3
+        if-no-files-found: error
+    - id: forgejo-stop
+      if: failure()
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: write
+    - if: failure()
+      run: node _ci/suites/stop-run.mjs
+      env:
+        TOKEN: ${{ steps.forgejo-stop.outputs.token }}
+    outputs:
+      unchanged: ${{ steps.build.outputs.unchanged }}
