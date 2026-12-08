@@ -10,7 +10,7 @@ import {kept, run} from '../lib.mjs';
 import {runAmmon} from './ammon.mjs';
 
 // The c-checker every C job checks with: a commit of romaine-life/c-checker. It moves in a commit
-// here. d686236 (main, #8) has every rule recorded so far (the first eleven, STATUS, the prefix from a
+// here. 061d7df (main, #9) has every rule recorded so far (the first eleven, STATUS, the prefix from a
 // component's ./prefix, OS calls only in ix/platform, no Windows A calls, the licence, the ways
 // around ix/platform refused, counter-signed-bitwise, _POSIX_C_SOURCE), allows [[gnu::format]],
 // which ix/base's base.h uses, and reads a header with its own commands, so src/*.h's relative
@@ -18,8 +18,9 @@ import {runAmmon} from './ammon.mjs';
 // its includers use (ix/decl's src/internal.h), and STATIC_STATUS satisfies the status rule
 // (ORD-172). The escape-code rule allows ix/language's split_escape in src/words.c, which
 // decodes a typed \e (that one site only, ORD-172). An outside library's union, the settings its
-// headers read and the callback signatures they fix aren't the world's to shape (ORD-172).
-export const checkerPin = {repository: 'romaine-life/c-checker', commit: 'd6862363408f47fef829d09a96a6b628587efbce'};
+// headers read and the callback signatures they fix aren't the world's to shape (ORD-172). Its own
+// WIN32_LEAN_AND_MEAN is guarded, so it builds before and after Ammon passes it (c-world-platforms).
+export const checkerPin = {repository: 'romaine-life/c-checker', commit: '061d7df428fde2ea95ac6bf0f740038892d77c84'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
 
