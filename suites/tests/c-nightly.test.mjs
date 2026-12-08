@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import {ammonTakes, analysisKey, bareArgs, cComponents, compareBuilds, definitionMap, filedSignatures, findingBody, fuzzStats, gccArgs, gccDiagnostics,
+import {ammonTakes, analysisKey, bareArgs, refusalsByCause, cComponents, compareBuilds, definitionMap, filedSignatures, findingBody, fuzzStats, gccArgs, gccDiagnostics,
   invocationList, nightFindings, nightLines, openProjectToken, pack, pool, sanitizerReports, sarifFindings, signature, splitLabel, stepTimes, unpack} from '../c/nightly.mjs';
 import {tools} from '../tools.mjs';
 
@@ -190,4 +190,12 @@ test("the analyzers' results are keyed on what they read: a new commit, Ammon, t
   const parts = {commit: 'a', ammon: 'b', toolchain: 'LLVM-23.1.6-Linux-X64', gcc: 'gcc 15.2.0'};
   assert.equal(analysisKey(parts), analysisKey({...parts}));
   for (const field of Object.keys(parts)) assert.notEqual(analysisKey({...parts, [field]: 'changed'}), analysisKey(parts));
+});
+
+test("GCC leaves out clang's debug and coverage folders, and a driver's refusal is said once for every file it stops", () => {
+  const e = {...entry, arguments: [...entry.arguments.slice(0, 3), '-fdebug-compilation-dir=.', '-fcoverage-compilation-dir=.', ...entry.arguments.slice(3)]};
+  assert.ok(!gccArgs(e, '/t/0.s', 'linux').some(a => /compilation-dir/.test(a)));
+  const refused = ['src/a.c', 'src/b.c', 'src/c.c', 'src/d.c'].map(file => ({file, errors: [{message: "GCC's driver: unrecognized command-line option '-fx'"}]}));
+  refused.push({file: 'src/e.c', errors: [{message: 'initializer element is not constant'}]});
+  assert.deepEqual([...refusalsByCause(refused)], [["GCC's driver: unrecognized command-line option '-fx'", ['src/a.c', 'src/b.c', 'src/c.c', 'src/d.c']], ['initializer element is not constant', ['src/e.c']]]);
 });

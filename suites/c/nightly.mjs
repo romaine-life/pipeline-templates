@@ -284,7 +284,8 @@ async function clangAnalyzer({entries, toolchain, root, work, jobs}) {
 }
 
 // GCC's arguments for a clang compile_commands entry: the same standard, warnings, defines and
-// include paths, without what is clang's own (CodeView, the sanitizers) and without -Werror, so
+// include paths, without what is clang's own (CodeView, the sanitizers, its debug and coverage
+// compilation folders, which change only debug information) and without -Werror, so
 // a warning only GCC gives is a finding and a refusal is GCC failing to compile. -fanalyzer runs
 // during compilation proper, so it stops at assembly (-S), into a work file.
 //
@@ -292,7 +293,7 @@ async function clangAnalyzer({entries, toolchain, root, work, jobs}) {
 // is UCRT, which has it: every %zu would be a warning. Formats are checked by clang everywhere
 // and by GCC on Linux, so GCC on Windows leaves them out.
 export function gccArgs(entry, output, platform = process.platform) {
-  const args = bareArgs(entry).filter(a => !/^-gcodeview$|^-fsanitize|^-fno-sanitize|^-Werror$|^--target=|^-fcolor-diagnostics$/.test(a));
+  const args = bareArgs(entry).filter(a => !/^-gcodeview$|^-fsanitize|^-fno-sanitize|^-Werror$|^--target=|^-fcolor-diagnostics$|^-f(?:debug|coverage)-compilation-dir=/.test(a));
   return [...args, ...(platform === 'win32' ? ['-Wno-format'] : []), '-fanalyzer', '-fdiagnostics-color=never', '-S', path.resolve(entry.directory, entry.file), '-o', output];
 }
 // GCC's diagnostics: {severity, option, message, file, line}.
@@ -311,8 +312,22 @@ async function gccAnalyzer({entries, gcc, root, work, jobs}) {
     return {file: relativeTo(path.resolve(e.directory, e.file), root), status: r.status, out: r.out, diagnostics: gccDiagnostics(r.out, root)};
   });
   return {files: results.length,
-    refused: results.filter(r => r.status !== 0).map(r => ({file: r.file, errors: r.diagnostics.filter(d => d.severity === 'error'), out: r.out.slice(0, 4000)})),
+    // A refusal with no file:line error is the driver's (an option it doesn't know), said as such.
+    refused: results.filter(r => r.status !== 0).map(r => {
+      const errors = r.diagnostics.filter(d => d.severity === 'error');
+      const driver = r.out.match(/^\S*gcc\S*: (?:fatal )?error: (.*)$/m)?.[1];
+      return {file: r.file, errors: errors.length || !driver ? errors : [{severity: 'error', option: null, message: `GCC's driver: ${driver}`, file: r.file, line: null}], out: r.out.slice(0, 4000)};
+    }),
     findings: dedupe(results.flatMap(r => r.diagnostics.filter(d => d.severity === 'warning')).map(d => ({tool: 'GCC', rule: d.option ?? 'warning', message: d.message, file: d.file, line: d.line})))};
+}
+// GCC's refusals grouped by their first error, so one cause shared by every file is one line.
+export function refusalsByCause(refused) {
+  const causes = new Map();
+  for (const r of refused) {
+    const why = r.errors[0]?.message ?? 'see the log';
+    causes.set(why, [...(causes.get(why) ?? []), r.file]);
+  }
+  return causes;
 }
 function dedupe(findings) {
   const seen = new Map();
@@ -422,11 +437,15 @@ async function component({repository: spec, ammon, takes, toolchain, gcc, gccVer
     sanitizerFindings('sped-up build under sanitizers', sanitized.steps);
   } else result.skipped.push(`the sped-up build: Ammon ${ammonPin.commit.slice(0, 12)} has no --lto yet`);
 
-  if (linux && takes.fuzz) {
+  // Ammon's --fuzz is Linux only (clang has no libFuzzer for the MinGW target) and refuses a
+  // component with no fuzz/*.c, so a component without targets is said to have none.
+  const fuzzSources = fs.existsSync(path.join(root, 'fuzz')) ? fs.readdirSync(path.join(root, 'fuzz')).filter(f => f.endsWith('.c')) : [];
+  if (linux && takes.fuzz && !fuzzSources.length) result.skipped.push('fuzzing: no fuzz/*.c (every counter-zone parser wants a target, kb c-world-zones-and-rules)');
+  else if (linux && takes.fuzz) {
     await timed('fuzzing', async () => {
       const built = await ammonRun('fuzz targets', ['.', '--name', name, '--fuzz', '-j', String(jobs)]);
       const bin = path.join(root, 'out', 'fuzz', 'bin');
-      const targets = fs.existsSync(bin) ? fs.readdirSync(bin).filter(f => !f.endsWith('.pdb') && !f.endsWith('.log')).sort() : [];
+      const targets = fuzzSources.map(f => f.slice(0, -2)).filter(t => fs.existsSync(path.join(bin, t))).sort();
       if (built.status !== 0) return;
       const parallel = Math.min(4, targets.length);
       const seconds = targets.length ? Math.max(60, Math.floor(fuzzSeconds * parallel / targets.length)) : 0;
@@ -459,7 +478,10 @@ async function component({repository: spec, ammon, takes, toolchain, gcc, gccVer
       fs.writeFileSync(analysisFile, JSON.stringify({key, date: new Date().toISOString().slice(0, 10), analyzer: result.analyzer, gcc: result.gcc}));
     }
     for (const e of result.analyzer.errors) result.failures.push(`clang's analyzer failed on ${e.file}`);
-    for (const r of result.gcc.refused) result.failures.push(`GCC 15 can't compile ${r.file}: ${r.errors[0]?.message ?? 'see the log'}`);
+    for (const [why, files] of refusalsByCause(result.gcc.refused)) {
+      const which = files.length === 1 ? files[0] : files.length + ' files (' + files.slice(0, 3).join(', ') + (files.length > 3 ? ', ...' : '') + ')';
+      result.failures.push(`GCC 15 can't compile ${which}: ${why}`);
+    }
   }
   fs.writeFileSync(timesFile, JSON.stringify(times));
   return result;
