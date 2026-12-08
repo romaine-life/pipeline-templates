@@ -236,6 +236,10 @@ test("the house checker reads the component's own files, then each test alone", 
   const {checkerArgs, checkerHome} = await import('../c/checker.mjs');
   assert.deepEqual(checkerArgs(['src/b.c', 'src/a.h', 'src/main.c', 'test/x_test.c', 'test/check.h', 'test/cases/y.c', 'README.md']),
     ['--commands', 'out', 'src/a.h', 'src/b.c', 'src/main.c', '--alone', 'test/x_test.c']);
+  // A component's public headers are checked too, each alone as its src/ is compiled (ORD-197).
+  assert.deepEqual(checkerArgs(['src/a.c', 'include/thing.h', 'include/sub/deep.h', 'include/notes.txt']),
+    ['--commands', 'out', 'include/thing.h', 'src/a.c']);
+  assert.deepEqual(checkerArgs(['include/thing.h']), ['--commands', 'out', 'include/thing.h']);
   assert.deepEqual(checkerArgs(['src/a.c']), ['--commands', 'out', 'src/a.c']);
   assert.deepEqual(checkerArgs([]), []);
   assert.equal(checkerHome({C_CHECKER_HOME: 'X:/kept'}), 'X:/kept');

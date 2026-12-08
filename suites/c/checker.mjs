@@ -10,7 +10,7 @@ import {kept, run} from '../lib.mjs';
 import {runAmmon} from './ammon.mjs';
 
 // The c-checker every C job checks with: a commit of romaine-life/c-checker. It moves in a commit
-// here. 061d7df (main, #9) has every rule recorded so far (the first eleven, STATUS, the prefix from a
+// here. 320f39d (main, #12) has every rule recorded so far (the first eleven, STATUS, the prefix from a
 // component's ./prefix, OS calls only in ix/platform, no Windows A calls, the licence, the ways
 // around ix/platform refused, counter-signed-bitwise, _POSIX_C_SOURCE), allows [[gnu::format]],
 // which ix/base's base.h uses, and reads a header with its own commands, so src/*.h's relative
@@ -18,9 +18,13 @@ import {runAmmon} from './ammon.mjs';
 // its includers use (ix/decl's src/internal.h), and STATIC_STATUS satisfies the status rule
 // (ORD-172). The escape-code rule allows ix/language's split_escape in src/words.c, which
 // decodes a typed \e (that one site only, ORD-172). An outside library's union, the settings its
-// headers read and the callback signatures they fix aren't the world's to shape (ORD-172). Its own
-// WIN32_LEAN_AND_MEAN is guarded, so it builds before and after Ammon passes it (c-world-platforms).
-export const checkerPin = {repository: 'romaine-life/c-checker', commit: '061d7df428fde2ea95ac6bf0f740038892d77c84'};
+// headers read and the callback signatures they fix aren't the world's to shape (ORD-172). The
+// build's feature macros (_WIN32_WINNT, WIN32_LEAN_AND_MEAN, _DEFAULT_SOURCE, _GNU_SOURCE) aren't
+// defined in source, and only ix/platform and a component with os files declare _GNU_SOURCE, in its
+// features file (ORD-191). A forward-declared tag an outside library defines takes no prefix
+// (ORD-196, ORD-198). A public header (include/) is parsed with its component's src/ command,
+// enumerators take the prefix in either case, and [[gnu::returns_nonnull]] is allowed (ORD-198).
+export const checkerPin = {repository: 'romaine-life/c-checker', commit: '320f39dc66ac60766206ccf77c32bfe842cc67e5'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
 
@@ -61,9 +65,10 @@ export async function buildChecker(ammon, source, {env, toolchain, pin = checker
 }
 
 // The arguments of a component's check, from its files (repository-relative, forward slashes):
-// its own sources and headers, which share a unity build, then each test, checked alone.
+// its public headers (include/, each parsed alone as its src/ is compiled, ORD-197), its own
+// sources and headers, which share a unity build, then each test, checked alone.
 export function checkerArgs(files) {
-  const own = files.filter(file => /^src\/[^/]+\.[ch]$/.test(file)).sort();
+  const own = files.filter(file => /^include\/[^/]+\.h$/.test(file) || /^src\/[^/]+\.[ch]$/.test(file)).sort();
   const tests = files.filter(file => /^test\/[^/]+\.c$/.test(file)).sort();
   return [...(own.length || tests.length ? ['--commands', 'out', ...own] : []), ...(tests.length ? ['--alone', ...tests] : [])];
 }
@@ -71,5 +76,5 @@ export function checkerArgs(files) {
 // The component's files c-checker reads, from its folder.
 export function componentFiles(root) {
   const list = dir => fs.existsSync(path.join(root, dir)) ? fs.readdirSync(path.join(root, dir), {withFileTypes: true}).filter(entry => entry.isFile()).map(entry => `${dir}/${entry.name}`) : [];
-  return [...list('src'), ...list('test')];
+  return [...list('include'), ...list('src'), ...list('test')];
 }

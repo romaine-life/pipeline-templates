@@ -256,7 +256,7 @@ async function main() {
         const result = spawnSync(checker, args, {cwd: root, stdio: 'inherit', env: childEnvironment(checkerEnv), windowsHide: true});
         const status = result.error ? 'failed' : result.status === 0 ? 'passed' : 'failed';
         if (status === 'failed') failures.push(`house checker (c-checker ${checkerPin.commit.slice(0, 12)} exited ${result.error ? result.error.message : result.status}${result.status === 2 ? ': a file couldn\'t be checked' : ''})`);
-        note({kind: 'check', name: 'house checker', status, files: args.filter(arg => /^(src|test)\//.test(arg)).length, failed: []});
+        note({kind: 'check', name: 'house checker', status, files: args.filter(arg => /^(include|src|test)\//.test(arg)).length, failed: []});
       });
     }
 
