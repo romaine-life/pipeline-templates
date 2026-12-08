@@ -18,7 +18,7 @@ import {tar} from '../tools.mjs';
 import {waitingFetch} from '../../actions/waiting-fetch.js';
 
 // The Ammon every C job builds with: a commit of romaine-life/ammon. It moves in a commit here.
-// aa6a774 (romaine-life/ammon#20, on main's 40427e0) builds outside code a component pins in
+// 4364594 (romaine-life/ammon#21, on main's c74f7b8) builds outside code a component pins in
 // its outside.pin (kb c-world-outside-code), unpacking only what the pin names, keeping a file
 // under another name by `as`, its include folders also embed folders, a line given for one OS,
 // a library's `link` and `uses`; or, with --outside <file>, from the world's list alone, each
@@ -32,8 +32,9 @@ import {waitingFetch} from '../../actions/waiting-fetch.js';
 // commands; a no-op build that reads no object or program to hash it (ORD-185); and one OS
 // level for every compile, Windows 10 (-D_WIN32_WINNT=0x0A00 -DWIN32_LEAN_AND_MEAN=) and Linux's
 // -D_DEFAULT_SOURCE=, with -D_GNU_SOURCE= for a component whose features file declares it
-// (ORD-193, kb c-world-platforms).
-export const ammonPin = {repository: 'romaine-life/ammon', commit: 'aa6a774f9845082d57db94e575a641e894fce2c6'};
+// (ORD-193, kb c-world-platforms); and a library's world-owned config folder, which the world's
+// list names (`<library> config <folder>`) and only that library's compiles see (ORD-199).
+export const ammonPin = {repository: 'romaine-life/ammon', commit: '4364594774edcd0918d697c984a8965ff6c5ad1c'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
 

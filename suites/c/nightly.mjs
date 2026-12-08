@@ -30,7 +30,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import {spawn, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {childEnvironment, buildJobs, hash, kept, output, run} from '../lib.mjs';
+import {childEnvironment, buildJobs, hash, kept, output, request, run} from '../lib.mjs';
 import {tool} from '../tools.mjs';
 import {elapsed} from '../progress.mjs';
 import {readSecret} from '../openbao.mjs';
@@ -38,6 +38,7 @@ import {waitingFetch} from '../../actions/waiting-fetch.js';
 import {ammonPin, ammonSource, buildAmmon, describe, installToolchain, runAmmon, toolchainPin} from './ammon.mjs';
 import {sanitizerEnv} from './test.mjs';
 import {outsideFile, outsideList, worldComponent} from './list.mjs';
+import {writeOutsideList} from './uses.mjs';
 
 export const forgejo = 'https://forgejo.romaine.life';
 export const openProject = 'https://openproject.home.romaine.life';
@@ -64,20 +65,18 @@ export async function cComponents({token, only = process.env.C_NIGHTLY_REPOS, fe
   return [...found].sort();
 }
 
-// The world's outside list (list.mjs outsideList) at its branch's head, written to file, for every
+// The world's outside list (list.mjs outsideList) at its branch's head, written into folder with the
+// config folders it names (outside.pin beside them, uses.mjs writeOutsideList), for every
 // world component's builds (`--outside`, ORD-154). Returns {file, sha}, or null when the root has
 // no such branch or list yet.
-export async function fetchOutside(file, {token, fetch = waitingFetch} = {}) {
-  const api = `${forgejo}/api/v1/repos/${outsideList.repository}`, headers = token ? {Authorization: `token ${token}`} : {};
-  const branch = await fetch(`${api}/branches/${encodeURIComponent(outsideList.branch)}`, {headers, timeout: 30000});
-  if (branch.status === 404) return null;
-  if (!branch.ok) throw new Error(`${outsideList.repository}'s ${outsideList.branch}: HTTP ${branch.status}`);
-  const sha = (await branch.json())?.commit?.id;
-  const list = await fetch(`${api}/raw/${outsideFile}?ref=${sha}`, {headers, timeout: 30000});
-  if (list.status === 404) return null;
-  if (!list.ok) throw new Error(`${outsideList.repository}'s ${outsideFile} at ${sha}: HTTP ${list.status}`);
-  fs.writeFileSync(file, await list.text());
-  return {file, sha};
+export async function fetchOutside(folder, {token, get = request} = {}) {
+  const repo = outsideList.repository;
+  const branch = await get(`${forgejo}/api/v1/repos/${repo}/branches/${encodeURIComponent(outsideList.branch)}`, {token, allow404: true});
+  const sha = branch?.commit?.id;
+  if (!sha) return null;
+  fs.rmSync(folder, {recursive: true, force: true});
+  const file = await writeOutsideList({repo, sha, folder, token, get, base: forgejo});
+  return file && {file, sha};
 }
 
 // A repository's main (its default branch), or the branch a dispatch names (owner/name@branch),
@@ -529,7 +528,7 @@ async function platformRun() {
     const repositories = await cComponents({token: process.env.PRIVATE_GIT_TOKEN});
     console.log(`C components: ${repositories.join(', ') || 'none'}`);
     const work = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'c-nightly-'));
-    const outside = repositories.some(worldComponent) ? await fetchOutside(path.join(work, 'outside.pin'), {token: process.env.PRIVATE_GIT_TOKEN}) : null;
+    const outside = repositories.some(worldComponent) ? await fetchOutside(path.join(work, 'outside-list'), {token: process.env.PRIVATE_GIT_TOKEN}) : null;
     if (outside) console.log(`the world's outside list: ${outsideList.repository}'s ${outsideFile} at ${outsideList.branch} (${outside.sha.slice(0, 12)})`);
     else if (repositories.some(worldComponent)) console.log(`the world's outside list: ${outsideList.repository} has no ${outsideFile} on ${outsideList.branch}, so world components build without --outside`);
     const jobs = Number(buildJobs());

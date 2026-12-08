@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import YAML from 'yaml';
-import {canonicalUses, checkUses, hasC, parseResolved, parseUses, placeUses, readUses, resolveUses, rootOf} from '../c/uses.mjs';
+import {canonicalUses, checkUses, hasC, outsideConfigs, parseResolved, parseUses, placeUses, readUses, resolveUses, rootOf} from '../c/uses.mjs';
 import {outsideList} from '../c/list.mjs';
 import {fingerprint} from '../fingerprints.mjs';
 import {relevant} from '../input-patterns.mjs';
@@ -32,8 +32,9 @@ test('a uses file names repositories alone, one a line', () => {
 });
 
 // A fake Forgejo: repositories with a main and files at refs, the root's list, and the root's
-// outside-list branch (outsideBranch, its commit) with its release/outside.pin (outside).
-function forge({list = null, repos = {}, outsideBranch = null, outside = null}) {
+// outside-list branch (outsideBranch, its commit) with its release/outside.pin (outside) and other
+// files of the root there (rootFiles, path to text).
+function forge({list = null, repos = {}, outsideBranch = null, outside = null, rootFiles = {}}) {
   const calls = [];
   const get = async (url, {allow404} = {}) => {
     calls.push(url);
@@ -43,6 +44,15 @@ function forge({list = null, repos = {}, outsideBranch = null, outside = null}) 
     if (name === 'ix/ix' && rest.join('/') === 'raw/release/components') return list;
     if (name === 'ix/ix' && rest.join('/') === `branches/${outsideList.branch}`) return outsideBranch && {commit: {id: outsideBranch}};
     if (name === 'ix/ix' && rest.join('/') === 'raw/release/outside.pin') return searchParams.get('ref') === outsideBranch ? outside : null;
+    if (name === 'ix/ix' && searchParams.get('ref') === outsideBranch && rest[0] === 'raw') return rootFiles[rest.slice(1).join('/')] ?? null;
+    if (name === 'ix/ix' && searchParams.get('ref') === outsideBranch && rest[0] === 'contents') {
+      const dir = rest.slice(1).join('/'), entries = new Map();
+      for (const file of Object.keys(rootFiles).filter(file => file.startsWith(`${dir}/`))) {
+        const step = file.slice(dir.length + 1).split('/')[0], at = `${dir}/${step}`;
+        entries.set(at, {name: step, path: at, type: at === file ? 'file' : 'dir'});
+      }
+      return entries.size ? [...entries.values()] : null;
+    }
     const repo = repos[name.toLowerCase()];
     if (!repo) { if (allow404) return null; throw new Error(`GET ${pathname}: HTTP 404`); }
     if (!rest.length) return {full_name: repo.name, default_branch: 'main'};
@@ -155,6 +165,20 @@ test('each use is put where Ammon reads it, cloned or pulled, and named to Ammon
     assert.deepEqual(withList, ['--outside', path.join(folder, 'outside.pin'), '--with', `ix/alloc=${path.join(folder, 'git', 'ix', 'alloc')}`]);
     assert.equal(fs.readFileSync(path.join(folder, 'outside.pin'), 'utf8'), 'pcre2 url https://artifacts.test/pcre2.tar.gz\n');
     await assert.rejects(placeUses([{repo: 'ix/ix', from: 'outside', sha: sha(7)}], {folder, clone, pull, get, base}), /ix\/ix at 777777777777 has no release\/outside.pin/);
+    // The config folders the list names are written beside it, as in the root's release/ (ORD-199).
+    const configured = 'mbedtls url https://artifacts.test/mbedtls.tar.gz\n# the world\'s config\nmbedtls config outside/mbedtls\n';
+    const rootFiles = {'release/outside/mbedtls/world_config.h': '#undef MBEDTLS_SELF_TEST\n', 'release/outside/mbedtls/more/extra.h': '// extra\n',
+      'release/outside/curl/curl_config.h': '// not named\n'};
+    const configuredGet = forge({outsideBranch: sha(6), outside: configured, rootFiles}).get;
+    fs.rmSync(folder, {recursive: true, force: true});
+    assert.deepEqual(await placeUses([{repo: 'ix/ix', from: 'outside', sha: sha(6)}], {folder, clone, pull, get: configuredGet, base}), ['--outside', path.join(folder, 'outside.pin')]);
+    assert.equal(fs.readFileSync(path.join(folder, 'outside', 'mbedtls', 'world_config.h'), 'utf8'), '#undef MBEDTLS_SELF_TEST\n');
+    assert.equal(fs.readFileSync(path.join(folder, 'outside', 'mbedtls', 'more', 'extra.h'), 'utf8'), '// extra\n');
+    assert.equal(fs.existsSync(path.join(folder, 'outside', 'curl')), false);
+    const missing = forge({outsideBranch: sha(6), outside: 'mbedtls config outside/nothere\n', rootFiles}).get;
+    await assert.rejects(placeUses([{repo: 'ix/ix', from: 'outside', sha: sha(6)}], {folder, clone, pull, get: missing, base}), /names the config folder outside\/nothere, which isn't a folder there/);
+    const leaving = forge({outsideBranch: sha(6), outside: 'mbedtls config ../src\n', rootFiles}).get;
+    await assert.rejects(placeUses([{repo: 'ix/ix', from: 'outside', sha: sha(6)}], {folder, clone, pull, get: leaving, base}), /config folder \.\.\/src leaves release\//);
   } finally { fs.rmSync(folder, {recursive: true, force: true}); }
 });
 
@@ -243,4 +267,9 @@ test("the house checker reads the component's own files, then each test alone", 
   assert.deepEqual(checkerArgs(['src/a.c']), ['--commands', 'out', 'src/a.c']);
   assert.deepEqual(checkerArgs([]), []);
   assert.equal(checkerHome({C_CHECKER_HOME: 'X:/kept'}), 'X:/kept');
+});
+
+test('the config folders a list of pins names', () => {
+  assert.deepEqual(outsideConfigs('# mbedtls config commented\nmbedtls url u\nmbedtls config outside/mbedtls\n  zlib config outside/zlib  \nmbedtls config outside/mbedtls\n'), ['outside/mbedtls', 'outside/zlib']);
+  assert.deepEqual(outsideConfigs('pcre2 url u\n'), []);
 });

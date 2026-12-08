@@ -184,9 +184,46 @@ async function cloneAt(repos, root, {url, env}) {
 // or units.
 export const hasC = dir => fs.existsSync(path.join(dir, 'include')) || (fs.existsSync(path.join(dir, 'src')) && fs.readdirSync(path.join(dir, 'src')).some(file => file.endsWith('.c')));
 
+// The config folders a list of pins names (`<library> config <folder>`, relative to the list's own
+// folder): world-owned headers Ammon puts on that library's compiles alone (ORD-199).
+export const outsideConfigs = text => [...new Set(String(text).split('\n').map(line => line.trim())
+  .filter(line => line && !line.startsWith('#')).map(line => line.split(/\s+/))
+  .filter(words => words[1] === 'config' && words[2]).map(words => words[2]))];
+
+// The world's outside list at a commit of the root, written as Ammon reads it: the list to
+// folder/outside.pin, and each config folder it names beside it, as in the root's release/ folder.
+// Returns the list's path, or null when the commit has no list. get is lib.mjs request's shape.
+export async function writeOutsideList({repo, sha, folder, token, get = request, base = server()}) {
+  const at = file => `${base}/api/v1/repos/${repo}/raw/${file.split('/').map(encodeURIComponent).join('/')}?ref=${sha}`;
+  const text = await get(at(outsideFile), {token, allow404: true, text: true});
+  if (text === null) return null;
+  const file = path.join(folder, 'outside.pin'), release = path.posix.dirname(outsideFile);
+  fs.mkdirSync(folder, {recursive: true});
+  fs.writeFileSync(file, text);
+  const copy = async dir => {
+    const entries = await get(`${base}/api/v1/repos/${repo}/contents/${dir.split('/').map(encodeURIComponent).join('/')}?ref=${sha}`, {token, allow404: true});
+    if (!Array.isArray(entries)) throw new Error(`${repo} at ${sha.slice(0, 12)}: ${outsideFile} names the config folder ${path.posix.relative(release, dir)}, which isn't a folder there`);
+    for (const entry of entries) {
+      if (entry.type === 'dir') await copy(entry.path);
+      else if (entry.type === 'file') {
+        const target = path.join(folder, ...path.posix.relative(release, entry.path).split('/'));
+        fs.mkdirSync(path.dirname(target), {recursive: true});
+        fs.writeFileSync(target, await get(at(entry.path), {token, text: true}));
+      }
+    }
+  };
+  for (const config of outsideConfigs(text)) {
+    const dir = path.posix.normalize(path.posix.join(release, config));
+    if (dir !== release && !dir.startsWith(`${release}/`)) throw new Error(`${repo} at ${sha.slice(0, 12)}: ${outsideFile}'s config folder ${config} leaves ${release}/`);
+    await copy(dir);
+  }
+  return file;
+}
+
 // Each use put in folder: a companion or main cloned at its commit (folder/git/<owner>/<repo>), a
 // listed one pulled by digest (folder/pulled/<owner>/<repo>) by pull(listPath, intoFolder), which
-// runs `ammon pull`, and the world's outside list read at its commit into folder/outside.pin.
+// runs `ammon pull`, and the world's outside list read at its commit into folder/outside.pin, with
+// the config folders it names beside it.
 // clone(repo, sha, dir) stands in for git in a test, get for lib.mjs request. Returns Ammon's
 // --with arguments, and --outside <file> for the list. A use with no C yet fails, naming what to
 // do.
@@ -194,11 +231,8 @@ export async function placeUses(all, {folder, token, clone, pull, get = request,
   const outside = all.find(use => use.from === 'outside'), uses = all.filter(use => use.from !== 'outside');
   const args = [], listed = uses.filter(use => use.from === 'list');
   if (outside) {
-    const text = await get(`${base}/api/v1/repos/${outside.repo}/raw/${outsideFile}?ref=${outside.sha}`, {token, allow404: true, text: true});
-    if (text === null) throw new Error(`${outside.repo} at ${outside.sha.slice(0, 12)} has no ${outsideFile}, the world's outside list`);
-    const file = path.join(folder, 'outside.pin');
-    fs.mkdirSync(folder, {recursive: true});
-    fs.writeFileSync(file, text);
+    const file = await writeOutsideList({repo: outside.repo, sha: outside.sha, folder, token, get, base});
+    if (file === null) throw new Error(`${outside.repo} at ${outside.sha.slice(0, 12)} has no ${outsideFile}, the world's outside list`);
     args.push('--outside', file);
   }
   if (!clone) {
