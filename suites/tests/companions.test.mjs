@@ -13,7 +13,7 @@ import {companionModules, goCompanions} from '../go/companions.mjs';
 import {cargoCompanions, cargoNodes, companionPatch} from '../rust/companions.mjs';
 import {decide, parseArguments} from '../decide.mjs';
 import {config} from '../config.mjs';
-import {inSets} from '../inputs.mjs';
+import {cCompanions, inSets} from '../inputs.mjs';
 import {settingTopics, setsTopic} from '../topics.mjs';
 import {plan} from '../reuse.mjs';
 
@@ -330,4 +330,36 @@ test("a dependency in a repository without anvil-sets is no companion, and the j
     // Its links and head are never read.
     assert.ok(!seen.some(call => call.path.includes('/lib2/issues/') || call.path.includes('/lib2/pulls/')));
   });
+});
+
+// The C suite's held ports (ORD-186; kb c-world-birth-playbook): a C port of a member of the
+// frozen Rust world opens held, carrying ci-c alone, and builds against the held ports it uses.
+// With sameOwner a dependency on a pull request of the same owner's repository is a companion
+// without anvil-sets, and its own links are followed; one of another owner still needs it.
+test("with sameOwner, a dependency in a repository of the pull request's owner is a companion without anvil-sets", async () => {
+  await fakeForgejo({
+    dependencies: {'ix/platform#3': [pr('ix/logline', 17), pr('romaine-life/lib2', 1)], 'ix/logline#17': [pr('ix/base', 2)]},
+    pulls: {'ix/logline#17': sha(1), 'ix/base#2': sha(2), 'romaine-life/lib2#1': sha(5)},
+    topics: {'ix/logline': ['ci-c'], 'ix/base': ['ci-c'], 'ix/platform': ['ci-c'], 'romaine-life/lib2': ['ci-go']},
+  }, async (base, seen) => {
+    const logs = [];
+    const found = await readCompanions({repo: 'ix/platform', number: 3, token: 't', base, log: line => logs.push(line), sameOwner: true});
+    assert.deepEqual(found, [{repo: 'ix/base', number: 2, sha: sha(2)}, {repo: 'ix/logline', number: 17, sha: sha(1)}]);
+    assert.ok(logs.includes('::warning::ix/platform#3 depends on romaine-life/lib2#1, whose repository lacks anvil-sets: no companion, so Forgejo holds it until romaine-life/lib2#1 lands or closes'), logs.join(' | '));
+    // The owner's repositories' topics are never asked.
+    assert.ok(!seen.some(call => call.path.includes('/ix/') && call.path.endsWith('/topics?limit=50')));
+  });
+  // Without it, as every suite but C reads them, neither is a companion.
+  await fakeForgejo({
+    dependencies: {'ix/platform#3': [pr('ix/logline', 17)]},
+    pulls: {'ix/logline#17': sha(1)},
+    topics: {'ix/logline': ['ci-c']},
+  }, async base => {
+    assert.deepEqual(await readCompanions({repo: 'ix/platform', number: 3, token: 't', base, log: () => {}}), []);
+  });
+});
+
+test('the C suite reads companions without anvil-sets; no other suite does', () => {
+  assert.equal(cCompanions('c'), true);
+  for (const suite of ['go', 'rust', 'release']) assert.equal(cCompanions(suite), false);
 });

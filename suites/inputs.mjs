@@ -22,6 +22,10 @@ export const companionReaders = [...companionSuites, 'release'];
 // Whether the repository takes part in sets (topics.mjs setsTopic): only then are its pull
 // requests' companions read, and the scope job gets the read token it reads them with.
 export const inSets = cfg => (cfg.topics || []).includes(setsTopic);
+// Whether a suite reads a pull request's companions without anvil-sets, following a dependency
+// on any repository of its own owner (companions.mjs sameOwner): the C suite's, whose held ports
+// of the frozen Rust world's members carry ci-c alone (ORD-186; kb c-world-birth-playbook).
+export const cCompanions = suite => suite === 'c';
 // The suites whose scope reads, on a pull request, whether the repository is in a world
 // (world.mjs): a member's rust suite builds and tests nothing of its own, its release suite
 // builds no release on the pull request, and its cluster-service suite builds no image
@@ -189,10 +193,12 @@ export async function scope(suite) {
     // The go and rust suites' tests and the release suite's build use the pull request's companions, read once here with
     // the job's read token (READ_TOKEN), so the fingerprints and the test jobs name the same heads;
     // only in a repository that takes part in sets (topics.mjs setsTopic), which no other reads.
-    if(companionReaders.includes(suite) && inSets(cfg)) {
+    // The C suite reads them everywhere, following its own owner's repositories without it
+    // (cCompanions, ORD-186), so a held port builds against the held ports it uses.
+    if(companionReaders.includes(suite) && (inSets(cfg) || cCompanions(suite))) {
       if(!process.env.READ_TOKEN)throw new Error("a pull request's companions are read with the job's read token (actions/forgejo-token): READ_TOKEN");
       const {readCompanions}=await import('./companions.mjs');
-      companions=await readCompanions({repo: currentRepository(), number: Number(process.env.PR), token: process.env.READ_TOKEN});
+      companions=await readCompanions({repo: currentRepository(), number: Number(process.env.PR), token: process.env.READ_TOKEN, sameOwner: cCompanions(suite)});
     }
     // Whether the repository is in a world (world.mjs), read as anvil reads it, with the same token.
     if(worldReaders.includes(suite)) {

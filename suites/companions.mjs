@@ -22,6 +22,12 @@
 // pull request of a repository without it is no companion: the pull request is tested without
 // it, and Forgejo's dependency block holds it until that one lands or closes. The job says so as
 // a warning, in the words merge-queue's held status and log use.
+//
+// The C suite reads them with sameOwner (ORD-186): a C port of a repository in the frozen Rust
+// world opens held, outside every queue, until the C anvil takes over (kb c-world-birth-playbook),
+// and C ports carry ci-c alone, so a dependency on a pull request of a repository of the pull
+// request's own owner (ix) is a companion whether or not it carries anvil-sets: a held port builds
+// against the held ports it uses (c/uses.mjs). A dependency of another owner still needs it.
 import os from 'node:os';
 import path from 'node:path';
 import {request} from './lib.mjs';
@@ -59,13 +65,15 @@ async function pages(get, url, token) {
 // The pull request's companions, from the Forgejo API with the job's read token (repository and
 // issue reads): each open pull request in another repository it depends on, and theirs in turn,
 // at its head. Sorted by repository.
-export async function readCompanions({repo, number, token, get = request, base = server(), log = console.log}) {
+export async function readCompanions({repo, number, token, get = request, base = server(), log = console.log, sameOwner = false}) {
   if (!repoName.test(repo || '')) throw new Error(`the pull request's repository must be owner/name, not ${repo}`);
   if (!Number.isSafeInteger(number) || number < 1) throw new Error(`the pull request's number must be a number, not ${number}`);
   const api = name => `${base}/api/v1/repos/${name}`;
   const key = (name, n) => `${name.toLowerCase()}#${n}`;
   const seen = new Set([key(repo, number)]), queue = [{repo, number}], found = new Map(), inSets = new Map();
+  const owner = repo.split('/')[0].toLowerCase();
   const takesPart = async name => {
+    if (sameOwner && name.split('/')[0].toLowerCase() === owner) return true;
     if (!inSets.has(name.toLowerCase())) inSets.set(name.toLowerCase(), Boolean((await get(`${api(name)}/topics?limit=50`, {token}))?.topics?.includes(setsTopic)));
     return inSets.get(name.toLowerCase());
   };
