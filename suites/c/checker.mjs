@@ -10,7 +10,7 @@ import {kept, run} from '../lib.mjs';
 import {runAmmon} from './ammon.mjs';
 
 // The c-checker every C job checks with: a commit of romaine-life/c-checker. It moves in a commit
-// here. 04f6c25 (main, #17) has every rule recorded so far (the first eleven, STATUS, the prefix from a
+// here. 8912444 (main, #18) has every rule recorded so far (the first eleven, STATUS, the prefix from a
 // component's ./prefix, OS calls only in ix/platform, no Windows A calls, the licence, the ways
 // around ix/platform refused, counter-signed-bitwise, _POSIX_C_SOURCE), allows [[gnu::format]],
 // which ix/base's base.h uses, and reads a header with its own commands, so src/*.h's relative
@@ -30,7 +30,8 @@ import {runAmmon} from './ammon.mjs';
 // allowed only at window-shot's and site-login's listed sites, bw-grant's bw.exe and romaine-auth
 // calls join platform_run_outsider's list, and a tagged union's accessors in the header that
 // declares it read it straight (ix/platform's reactor.h) (ORD-286).
-export const checkerPin = {repository: 'romaine-life/c-checker', commit: '04f6c25fa5d5299a54249a1399e650b34a3df3e7'};
+// ix/window (window_) is on the escape-code list, for the escapes its key bindings type (ORD-299).
+export const checkerPin = {repository: 'romaine-life/c-checker', commit: '891244407e85038b2c9965ae7c6f86d892479fa6'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
 
