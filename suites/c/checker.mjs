@@ -10,7 +10,7 @@ import {kept, run} from '../lib.mjs';
 import {runAmmon} from './ammon.mjs';
 
 // The c-checker every C job checks with: a commit of romaine-life/c-checker. It moves in a commit
-// here. ef542df (main, #13) has every rule recorded so far (the first eleven, STATUS, the prefix from a
+// here. 84c0d24 (main, #16) has every rule recorded so far (the first eleven, STATUS, the prefix from a
 // component's ./prefix, OS calls only in ix/platform, no Windows A calls, the licence, the ways
 // around ix/platform refused, counter-signed-bitwise, _POSIX_C_SOURCE), allows [[gnu::format]],
 // which ix/base's base.h uses, and reads a header with its own commands, so src/*.h's relative
@@ -24,8 +24,10 @@ import {runAmmon} from './ammon.mjs';
 // features file (ORD-191). A forward-declared tag an outside library defines takes no prefix
 // (ORD-196, ORD-198). A public header (include/) is parsed with its component's src/ command,
 // enumerators take the prefix in either case, and [[gnu::returns_nonnull]] is allowed (ORD-198).
-// ix/sessions (sessions_) is on the escape-code list (ORD-257).
-export const checkerPin = {repository: 'romaine-life/c-checker', commit: 'ef542df755bac19920ee1787088db355c6322693'};
+// ix/sessions (sessions_) is on the escape-code list (ORD-257). A header in a folder under
+// include/ (ix/sessions' include/sessions/) is parsed with its component's src/ command too, and
+// the suite lists it (ORD-282).
+export const checkerPin = {repository: 'romaine-life/c-checker', commit: '84c0d24128d9e507ad4f6c75fb2c608dd6908e51'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
 
