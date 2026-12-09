@@ -66,16 +66,18 @@ export async function buildChecker(ammon, source, {env, toolchain, pin = checker
 }
 
 // The arguments of a component's check, from its files (repository-relative, forward slashes):
-// its public headers (include/, each parsed alone as its src/ is compiled, ORD-197), its own
-// sources and headers, which share a unity build, then each test, checked alone.
+// its public headers (include/ and the folders under it, as ix/sessions' include/sessions/, each
+// parsed alone as its src/ is compiled, ORD-197, ORD-282), its own sources and headers, which
+// share a unity build, then each test, checked alone.
 export function checkerArgs(files) {
-  const own = files.filter(file => /^include\/[^/]+\.h$/.test(file) || /^src\/[^/]+\.[ch]$/.test(file)).sort();
+  const own = files.filter(file => /^include\/(?:[^/]+\/)*[^/]+\.h$/.test(file) || /^src\/[^/]+\.[ch]$/.test(file)).sort();
   const tests = files.filter(file => /^test\/[^/]+\.c$/.test(file)).sort();
   return [...(own.length || tests.length ? ['--commands', 'out', ...own] : []), ...(tests.length ? ['--alone', ...tests] : [])];
 }
 
-// The component's files c-checker reads, from its folder.
+// The component's files c-checker reads, from its folder: include/ with the folders under it.
 export function componentFiles(root) {
-  const list = dir => fs.existsSync(path.join(root, dir)) ? fs.readdirSync(path.join(root, dir), {withFileTypes: true}).filter(entry => entry.isFile()).map(entry => `${dir}/${entry.name}`) : [];
-  return [...list('include'), ...list('src'), ...list('test')];
+  const list = (dir, deep = false) => fs.existsSync(path.join(root, dir)) ? fs.readdirSync(path.join(root, dir), {withFileTypes: true}).flatMap(entry =>
+    entry.isFile() ? [`${dir}/${entry.name}`] : deep && entry.isDirectory() ? list(`${dir}/${entry.name}`, true) : []) : [];
+  return [...list('include', true), ...list('src'), ...list('test')];
 }
