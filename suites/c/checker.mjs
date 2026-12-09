@@ -10,7 +10,7 @@ import {kept, run} from '../lib.mjs';
 import {runAmmon} from './ammon.mjs';
 
 // The c-checker every C job checks with: a commit of romaine-life/c-checker. It moves in a commit
-// here. 311b0f7 (main, #23) has every rule recorded so far (the first eleven, STATUS, the prefix from a
+// here. 82f3fe5 (main, #24) has every rule recorded so far (the first eleven, STATUS, the prefix from a
 // component's ./prefix, OS calls only in ix/platform, no Windows A calls, the licence, the ways
 // around ix/platform refused, counter-signed-bitwise, _POSIX_C_SOURCE), allows [[gnu::format]],
 // which ix/base's base.h uses, and reads a header with its own commands, so src/*.h's relative
@@ -36,8 +36,9 @@ import {runAmmon} from './ammon.mjs';
 // pull-request check's node and npm join platform_run_outsider's list, at src/check.c's two sites (ORD-324).
 // romaine-auth's ssh, az, tailscale, sshd and systemctl join it, at five sites (ORD-369). Claude Code
 // is started only by ix/claude-call, at src/launch.c's launch_start; at-claude reaches it through
-// there, so its outsider-prefix slot is gone (ORD-374).
-export const checkerPin = {repository: 'romaine-life/c-checker', commit: '311b0f78e34cad71b72b7f28d305bc9f7047cbbf'};
+// there, so its outsider-prefix slot is gone (ORD-374). fisch's trainer asks through it too, so its
+// trainer_run_claude site is off the list (ORD-374).
+export const checkerPin = {repository: 'romaine-life/c-checker', commit: '82f3fe5f28807ec60ffffd00c5fbb62a9117006f'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
 
