@@ -41,6 +41,9 @@ import {canonicalUses, checkUses, parseResolved, parseUses, placeUses, readUses,
 import {worldComponent, worldOwners} from './list.mjs';
 import {parseCompanions} from '../companions.mjs';
 import {buildChecker, checkerArgs, checkerHome, checkerPin, checkerSource, componentFiles} from './checker.mjs';
+import {config} from '../config.mjs';
+import {testToolDefs} from '../conventions.mjs';
+import {testToolEnvironment} from '../rust/tools.mjs';
 
 export {checkerPin};
 
@@ -161,8 +164,12 @@ export async function phase(name, label, fn) {
 // by its inputs, not the environment, so a pass cached without the services (check-test-linux,
 // whose live tests skip) would stand in for a run with them: check-services, whose services set
 // CI_SERVICE_NETWORK (services.mjs serviceEnvironment), keeps a home of its own, where every
-// cached test run had the services (ORD-550).
-export const ammonHomeName = (env = process.env) => env.CI_SERVICE_NETWORK ? 'ammon-services' : 'ammon';
+// cached test run had the services (ORD-550). So does a job whose test tools are set up
+// (rust/tools.mjs), named by each tool and its version: a pass cached with no BASH_PATH, whose
+// bash-comparison cases are refused, never stands in for one judged against bash (ORD-859).
+const toolTag = name => `${name}${testToolDefs[name]?.version ? `-${testToolDefs[name].version}` : ''}`;
+export const ammonHomeName = (env = process.env, tools = []) =>
+  ['ammon', ...(env.CI_SERVICE_NETWORK ? ['services'] : []), ...tools.map(toolTag)].join('-');
 
 async function main() {
   // The component is named owner/repo, as the world's build names it (world.mjs worldArgs), so its
@@ -174,8 +181,10 @@ async function main() {
   // Where the uses are put for this job's builds, removed when it ends.
   let usesFolder = null;
   try {
-    const home = process.env.AMMON_HOME || kept(ammonHomeName());
-    const env = {AMMON_HOME: home, ...sanitizerEnv()};
+    // The tools its test-tool- topics select, for its tests on Linux (rust/tools.mjs).
+    const tools = linux ? config().c?.testTools || [] : [];
+    const home = process.env.AMMON_HOME || kept(ammonHomeName(process.env, tools));
+    const env = {AMMON_HOME: home, ...sanitizerEnv(), ...testToolEnvironment(tools)};
     const jobs = buildJobs();
     const {ammon, toolchain} = await setupAmmon({phase, home});
     const ammonRun = async (label, args) => {

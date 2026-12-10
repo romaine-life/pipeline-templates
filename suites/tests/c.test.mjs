@@ -11,6 +11,7 @@ import {resolve} from '../topics.mjs';
 import {checkVariants, nativeJob} from '../fingerprints.mjs';
 import {testJobs} from '../inputs.mjs';
 import {suites} from '../lib.mjs';
+import {testToolDefs} from '../conventions.mjs';
 
 // Ammon's toolchain.pin as it holds the pin (romaine-life/ammon 594e09b), shortened.
 const pinText = `# Ammon's pinned toolchain.
@@ -116,6 +117,9 @@ test('a C component with a service- topic runs its Linux tests with the services
   // Its Ammon home is its own: a test run cached without the services never stands in for one with them.
   assert.equal(ammonHomeName({CI_SERVICE_NETWORK: 'ci-services-0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'}), 'ammon-services');
   assert.equal(ammonHomeName({}), 'ammon');
+  // So is a job's with test tools, by each tool and its version (ORD-859).
+  assert.equal(ammonHomeName({}, ['bash', 'hexdump']), `ammon-bash-${testToolDefs.bash.version}-hexdump`);
+  assert.equal(ammonHomeName({CI_SERVICE_NETWORK: 'x'}, ['hexdump']), 'ammon-services-hexdump');
   // Without one, nothing changes: both platforms' own jobs.
   assert.deepEqual(testJobs('c', resolve({suites: ['c']}, [], 'ix/trial'), () => true), {platforms: ['ubuntu-latest', 'windows-latest'], linux: true, windows: true, services: false});
 });

@@ -192,6 +192,10 @@ test("upkeep and take-ups act on the ix organization's repositories as on romain
 test("the Rust tests' tools are the convention's, as the topics select them", () => {
   assert.equal(resolve({suites: ['rust']}, []).rust?.testTools, undefined);
   assert.deepEqual(resolve({suites: ['rust']}, ['test-tool-hexdump', 'test-tool-bash']).rust.testTools, ['hexdump', 'bash']);
+  // A C component's tests get them too (c/test.mjs, ORD-859); a C component without one gets none.
+  assert.deepEqual(resolve({suites: ['c']}, ['test-tool-bash', 'test-tool-hexdump']).c.testTools, ['hexdump', 'bash']);
+  assert.equal(resolve({suites: ['c']}, []).c.testTools, undefined);
+  assert.equal(resolve({suites: ['rust']}, ['test-tool-bash']).c, undefined);
   assert.ok(isSettingTopic('test-tool-bash') && validTopic('test-tool-hexdump'));
   for (const tool of Object.values(testToolDefs)) {
     assert.ok(tool.apt || tool.deb, 'each tool is apt packages or a prebuilt package');
