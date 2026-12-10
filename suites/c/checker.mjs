@@ -10,7 +10,7 @@ import {kept, run} from '../lib.mjs';
 import {runAmmon} from './ammon.mjs';
 
 // The c-checker every C job checks with: a commit of romaine-life/c-checker. It moves in a commit
-// here. c0cd066 (main, #35) has every rule recorded so far (the first eleven, STATUS, the prefix from a
+// here. 59768d2 (main, #36) has every rule recorded so far (the first eleven, STATUS, the prefix from a
 // component's ./prefix, OS calls only in ix/platform, no Windows A calls, the licence, the ways
 // around ix/platform refused, counter-signed-bitwise, _POSIX_C_SOURCE), allows [[gnu::format]],
 // which ix/base's base.h uses, and reads a header with its own commands, so src/*.h's relative
@@ -49,8 +49,9 @@ import {runAmmon} from './ammon.mjs';
 // ix/vt (vt_), sessions' terminal-reading code taken out for ix/shell, is on the escape-code list
 // (ORD-539). romaine-auth's tailscale site goes, as it speaks to tailscaled's local API (ORD-510).
 // The status rule lexes a file from its start, so a // comment holding /* can't hide a STATUS
-// (ORD-551).
-export const checkerPin = {repository: 'romaine-life/c-checker', commit: 'c0cd066b0a16f50bc38fc0d89f503e937e1a754e'};
+// (ORD-551). fzt-automate's desktop built-ins reach ix/platform's desktop doors at six functions in
+// src/desktop.c: the taskbar's windows, a switch to one, the Start menu's apps (ORD-590).
+export const checkerPin = {repository: 'romaine-life/c-checker', commit: '59768d21503b546748ea492aaef1617af51de382'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
 
