@@ -18,6 +18,11 @@ export const serviceImages = {
   forgejo: 'artifacts.home.romaine.life/data-forgejo/forgejo/forgejo:17.0.1-rootless@sha256:5ef02fbcf22beef56b8c844952ffad58cfe177b6f98e46e6abb5df90b88dc8d3',
 };
 
+// The suites whose tests run with a repository's services: with any service- topic, their Linux
+// tests run in check-services, on the job's network with the services started, in
+// check-test-linux's place. The C suite's since tuimail's live tests (ORD-550).
+export const serviceSuites = ['go', 'rust', 'c'];
+
 // Tools a repository's Linux tests need beyond the runner's image, each selected by a
 // test-tool-<name> topic (topics.mjs) and set up before its tests (rust/tools.mjs): apt packages
 // of the runner's Ubuntu, or a prebuilt package pinned by its path in Artifact Keeper's Ubuntu

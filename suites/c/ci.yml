@@ -50,6 +50,8 @@ jobs:
       uses: ${{ steps.scope.outputs.uses }}
       test-linux: ${{ steps.scope.outputs.test-linux }}
       test-windows: ${{ steps.scope.outputs.test-windows }}
+      has-services: ${{ steps.scope.outputs.has-services }}
+      service-test: ${{ steps.scope.outputs.service-test }}
   check-test-linux:
     enable-openid-connect: true
     runs-on: ubuntu-latest
@@ -107,11 +109,46 @@ jobs:
     defaults:
       run:
         shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
+  check-services:
+    enable-openid-connect: true
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ github.event.plan.suites_sha || needs.scope.outputs.suite-sha }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+      with:
+        token: ${{ github.token }}
+    # The repository's services (service- topics) on the job's own network, their addresses in the
+    # tests' environment (services.mjs): check-test-linux's tests with them (ORD-550).
+    - run: node _ci/suites/services.mjs start
+      if: (github.event.plan.outputs.has-services == 'true' || needs.scope.outputs.has-services == 'true')
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/c/test.mjs
+      env:
+        PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+        COMPANIONS: ${{ github.event.plan.outputs.companions || needs.scope.outputs.companions }}
+        USES: ${{ github.event.plan.outputs.uses || needs.scope.outputs.uses }}
+    - name: Remove job services
+      if: always()
+      run: node _ci/suites/services.mjs stop
+    needs: scope
+    if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.service-test == 'true' || needs.scope.outputs.service-test == 'true') && (github.event.plan.outputs.has-services == 'true' || needs.scope.outputs.has-services == 'true')
   reused-checks:
     needs:
     - scope
     - check-test-linux
     - check-test-windows
+    - check-services
     if: always() && github.event_name == 'pull_request' && needs.scope.result == 'success' && needs.scope.outputs.fingerprints != '{}' && !github.event.plan
     runs-on: ubuntu-latest
     steps:

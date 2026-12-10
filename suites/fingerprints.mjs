@@ -7,7 +7,7 @@ import {testToolchains,toolchainsInputs} from './build-inputs.mjs';
 import {downloadsFile} from './layout.mjs';
 import {embedded,imageInputs,docLinks,packageReferences} from './dependencies.mjs';
 import {packagingInputs,packagingMetadata,releaseInputs,releaseOwn,settings} from './release/inputs.mjs';
-import {pythonProjects,requiredDocs,tofuVersion} from './conventions.mjs';
+import {pythonProjects,requiredDocs,serviceSuites,tofuVersion} from './conventions.mjs';
 import {smokeReads} from './layout.mjs';
 
 export const canonical=value=>JSON.stringify(value,(_,item)=>item && typeof item==='object' && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b))) : item);
@@ -96,7 +96,7 @@ export function checkVariants(suite,cfg) {
     let variants=check==='web-app.test'?[...(cfg.web?.packages || ['.'])]:['ubuntu-latest'];
     if(name==='test' && ['go','rust','c','cmake','dotnet','python','android'].includes(suite)) {
       variants=[...(cfg[suite]?.platforms || ['ubuntu-latest'])];
-      if(['go','rust'].includes(suite) && Object.keys(cfg.service || {}).length){variants=variants.filter(variant=>variant!=='ubuntu-latest');variants.push('services');}
+      if(serviceSuites.includes(suite) && Object.keys(cfg.service || {}).length){variants=variants.filter(variant=>variant!=='ubuntu-latest');variants.push('services');}
     }
     if(check==='powershell.parse' && cfg.powershell?.windowsPowerShell)variants.push('windows-legacy');
     for(const variant of variants)result.push({check,variant,key:`${check}/${variant}`});

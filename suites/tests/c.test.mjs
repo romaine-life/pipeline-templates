@@ -5,8 +5,12 @@ import {readReport, toolchainPin} from '../c/ammon.mjs';
 import {costLines, costReport, ownSources, sanitizerEnv} from '../c/test.mjs';
 import {buildInputs} from '../build-inputs.mjs';
 import {relevant} from '../input-patterns.mjs';
+import fs from 'node:fs';
+import YAML from 'yaml';
 import {resolve} from '../topics.mjs';
 import {checkVariants, nativeJob} from '../fingerprints.mjs';
+import {testJobs} from '../inputs.mjs';
+import {suites} from '../lib.mjs';
 
 // Ammon's toolchain.pin as it holds the pin (romaine-life/ammon 594e09b), shortened.
 const pinText = `# Ammon's pinned toolchain.
@@ -90,6 +94,27 @@ test('a C component is tested on both platforms, with no topic to choose them', 
   assert.deepEqual(checkVariants('c', cfg).map(v => v.key), ['c.test/ubuntu-latest', 'c.test/windows-latest']);
   assert.equal(nativeJob('c.test', 'ubuntu-latest'), 'check-test-linux');
   assert.equal(nativeJob('c.test', 'windows-latest'), 'check-test-windows');
+});
+
+// tuimail's live tests run against GreenMail (ORD-550): with a service- topic, a C component's
+// Linux tests run in check-services, with the services started on the job's network and their
+// addresses in the tests' environment, in check-test-linux's place, as the go and rust suites'.
+test('a C component with a service- topic runs its Linux tests with the services, in check-test-linux\'s place', () => {
+  const cfg = resolve({suites: ['c']}, ['service-greenmail'], 'ix/tuimail');
+  assert.ok(cfg.service.greenmail);
+  assert.deepEqual(checkVariants('c', cfg).map(v => v.key), ['c.test/windows-latest', 'c.test/services']);
+  assert.equal(nativeJob('c.test', 'services'), 'check-services');
+  assert.deepEqual(testJobs('c', cfg, () => true), {platforms: ['ubuntu-latest', 'windows-latest'], linux: false, windows: true, services: true});
+  const workflow = YAML.parse(fs.readFileSync(path.join(suites, 'c', 'ci.yml'), 'utf8'));
+  const job = workflow.jobs['check-services'], runs = job.steps.map(step => step.run).filter(Boolean);
+  assert.equal(job['runs-on'], 'ubuntu-latest');
+  assert.deepEqual(runs, ['node _ci/suites/services.mjs start', 'node _ci/suites/c/test.mjs', 'node _ci/suites/services.mjs stop']);
+  assert.equal(job.steps.find(step => step.run === 'node _ci/suites/services.mjs stop').if, 'always()');
+  assert.equal(workflow.jobs.scope.outputs['has-services'], '${{ steps.scope.outputs.has-services }}');
+  assert.equal(workflow.jobs.scope.outputs['service-test'], '${{ steps.scope.outputs.service-test }}');
+  assert.ok(workflow.jobs['reused-checks'].needs.includes('check-services'));
+  // Without one, nothing changes: both platforms' own jobs.
+  assert.deepEqual(testJobs('c', resolve({suites: ['c']}, [], 'ix/trial'), () => true), {platforms: ['ubuntu-latest', 'windows-latest'], linux: true, windows: true, services: false});
 });
 
 test('a C program outside the world that runs on Linux alone is tested on Linux alone (c-test-linux)', () => {
