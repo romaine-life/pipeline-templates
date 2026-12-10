@@ -33,12 +33,14 @@ import {waitingFetch} from '../../actions/waiting-fetch.js';
 // level for every compile, Windows 10 (-D_WIN32_WINNT=0x0A00 -DWIN32_LEAN_AND_MEAN=) and Linux's
 // -D_DEFAULT_SOURCE=, with -D_GNU_SOURCE= for a component whose features file declares it
 // (ORD-193, kb c-world-platforms); a library's world-owned config folder, which the world's
-// list names (`<library> config <folder>`) and only that library's compiles see (ORD-199); a
+// list names (`<library> config <folder>`), first on that library's compiles (ORD-199) and last
+// on its users', after every library's own headers, for a header they read too (ORD-523); a
 // UTF-8 manifest in every Windows program and test it links (romaine-life/ammon#22); and a
 // bounded cache: a hit marks its entry used, a build that takes the cache past its cap
 // (AMMON_CACHE_CAP, runnerCacheCap below) removes the least recently used entries, never one
 // another build is reading, and `ammon cache prune` (romaine-life/ammon#23, 7fd7931, ORD-411).
-export const ammonPin = {repository: 'romaine-life/ammon', commit: '7fd7931deaf3f598aa90f2a43d0fc4e8f638c427'};
+// b3ae7c1 (romaine-life/ammon#24) is the config folders on users' compiles.
+export const ammonPin = {repository: 'romaine-life/ammon', commit: 'b3ae7c118a371427a9f2daa4c4e5fc2bf4d2a119'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
 
