@@ -10,7 +10,7 @@ import {kept, run} from '../lib.mjs';
 import {runAmmon} from './ammon.mjs';
 
 // The c-checker every C job checks with: a commit of romaine-life/c-checker. It moves in a commit
-// here. 9bf2840 (main, #26) has every rule recorded so far (the first eleven, STATUS, the prefix from a
+// here. 9d90368 (main, #29) has every rule recorded so far (the first eleven, STATUS, the prefix from a
 // component's ./prefix, OS calls only in ix/platform, no Windows A calls, the licence, the ways
 // around ix/platform refused, counter-signed-bitwise, _POSIX_C_SOURCE), allows [[gnu::format]],
 // which ix/base's base.h uses, and reads a header with its own commands, so src/*.h's relative
@@ -41,8 +41,9 @@ import {runAmmon} from './ammon.mjs';
 // platform_run_outsider's list, at src/agent_program.c's router_agent_local (ORD-389). homesvc's
 // six join it: its acl drop and argument-list commands (src/apply.c), az for Key Vault and the
 // machine account (src/deploy.c, src/opmachine.c), journalctl (src/script_logs.c) and systemctl
-// (src/units.c) (ORD-390).
-export const checkerPin = {repository: 'romaine-life/c-checker', commit: '9bf2840903c017d17c32ce67a75d4ec22d55f77c'};
+// (src/units.c) (ORD-390). fzt-automate's two join it: a quick pick's program (src/popup.c's
+// fzta_quick_start) and a command folder's program (src/folders.c's fzta_folder_program) (ORD-429).
+export const checkerPin = {repository: 'romaine-life/c-checker', commit: '9d903688de62559da88e61d93572d73cc206ce12'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
 
