@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {readReport, toolchainPin} from '../c/ammon.mjs';
-import {costLines, costReport, ownSources, sanitizerEnv} from '../c/test.mjs';
+import {ammonHomeName, costLines, costReport, ownSources, sanitizerEnv} from '../c/test.mjs';
 import {buildInputs} from '../build-inputs.mjs';
 import {relevant} from '../input-patterns.mjs';
 import fs from 'node:fs';
@@ -113,6 +113,9 @@ test('a C component with a service- topic runs its Linux tests with the services
   assert.equal(workflow.jobs.scope.outputs['has-services'], '${{ steps.scope.outputs.has-services }}');
   assert.equal(workflow.jobs.scope.outputs['service-test'], '${{ steps.scope.outputs.service-test }}');
   assert.ok(workflow.jobs['reused-checks'].needs.includes('check-services'));
+  // Its Ammon home is its own: a test run cached without the services never stands in for one with them.
+  assert.equal(ammonHomeName({CI_SERVICE_NETWORK: 'ci-services-0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'}), 'ammon-services');
+  assert.equal(ammonHomeName({}), 'ammon');
   // Without one, nothing changes: both platforms' own jobs.
   assert.deepEqual(testJobs('c', resolve({suites: ['c']}, [], 'ix/trial'), () => true), {platforms: ['ubuntu-latest', 'windows-latest'], linux: true, windows: true, services: false});
 });

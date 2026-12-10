@@ -911,7 +911,9 @@ c-world-birth-playbook). Its topic is `ci-c`, with no platform topics: a C compo
 Windows and Linux alike, always (kb c-world-platforms). Each platform's `check-test-<platform>`
 job runs `c/test.mjs`. With a `service-` topic, the Linux tests run in `check-services` in
 `check-test-linux`'s place, as the go and rust suites' do: the services start on the job's own
-network and the tests get their addresses (`services.mjs`). tuimail's live tests are the first
+network and the tests get their addresses (`services.mjs`). Its Ammon home is its own
+(`ammon-services`): Ammon keys a test run by its inputs, not the environment, so a pass cached
+without the services never stands in for a run with them. tuimail's live tests are the first
 (ORD-550):
 
 - **Ammon and the pinned toolchain** (`c/ammon.mjs`). Ammon, the C build engine
