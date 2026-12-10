@@ -157,6 +157,13 @@ export async function phase(name, label, fn) {
   try { return await fn(); } finally { span(name, label, start, Date.now()); }
 }
 
+// The runner's kept folder for Ammon's home (its toolchain and step cache). Ammon keys a test run
+// by its inputs, not the environment, so a pass cached without the services (check-test-linux,
+// whose live tests skip) would stand in for a run with them: check-services, whose services set
+// CI_SERVICE_NETWORK (services.mjs serviceEnvironment), keeps a home of its own, where every
+// cached test run had the services (ORD-550).
+export const ammonHomeName = (env = process.env) => env.CI_SERVICE_NETWORK ? 'ammon-services' : 'ammon';
+
 async function main() {
   // The component is named owner/repo, as the world's build names it (world.mjs worldArgs), so its
   // keys are the batch's and a batch hits what its pull requests compiled.
@@ -167,7 +174,7 @@ async function main() {
   // Where the uses are put for this job's builds, removed when it ends.
   let usesFolder = null;
   try {
-    const home = process.env.AMMON_HOME || kept('ammon');
+    const home = process.env.AMMON_HOME || kept(ammonHomeName());
     const env = {AMMON_HOME: home, ...sanitizerEnv()};
     const jobs = buildJobs();
     const {ammon, toolchain} = await setupAmmon({phase, home});

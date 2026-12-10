@@ -219,7 +219,7 @@ test('the C suite resolves the uses in its scope job and builds each test job wi
   assert.equal(scope.outputs.uses, '${{ steps.scope.outputs.uses }}');
   assert.equal(scope.outputs.companions, '${{ steps.scope.outputs.companions }}');
   const tests = Object.values(workflow.jobs).flatMap(job => job.steps.filter(each => each.run === 'node _ci/suites/c/test.mjs'));
-  assert.equal(tests.length, 2);
+  assert.equal(tests.length, 3); // Linux, Windows, and Linux with the services (check-services)
   for (const each of tests) assert.deepEqual(each.env, {
     PRIVATE_GIT_TOKEN: '${{ steps.forgejo-read.outputs.token }}',
     COMPANIONS: '${{ github.event.plan.outputs.companions || needs.scope.outputs.companions }}',

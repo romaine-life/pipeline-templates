@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import {capture, output, suiteCommit} from './lib.mjs';
 import {config, currentRepository} from './config.mjs';
-import {nodeVersion,pythonVersion,releaseManifest,tofuVersion} from './conventions.mjs';
+import {nodeVersion,pythonVersion,releaseManifest,serviceSuites,tofuVersion} from './conventions.mjs';
 import {inputs,relevant} from './input-patterns.mjs';
 import {changedFor} from './comments.mjs';
 import {checkVariants,found,ownPatterns,packageCheck} from './fingerprints.mjs';
@@ -42,12 +42,12 @@ export function pushFiles(before = process.env.BEFORE, head = process.env.GITHUB
 }
 export function testPlatforms(suite,cfg,needed) {
   const platforms=cfg[suite]?.platforms || ['ubuntu-latest'];
-  const services=['go','rust'].includes(suite) && Object.keys(cfg.service || {}).length>0;
+  const services=serviceSuites.includes(suite) && Object.keys(cfg.service || {}).length>0;
   return {platforms,run:Object.fromEntries(platforms.map(platform=>[platform,!(services && platform==='ubuntu-latest') && needed(platform)]))};
 }
 // Which of a suite's test jobs run, needed(variant) saying whether each would: check-test-<platform>
 // on each platform its topics name, and with service- topics check-services, on Linux with the
-// services started, which takes check-test-linux's place (go and rust). The go group job
+// services started, which takes check-test-linux's place (go, rust and c). The go group job
 // (go/group.mjs) tests each member where these say its own pull request would.
 export function testJobs(suite,cfg,needed) {
   const {platforms,run}=testPlatforms(suite,cfg,needed);
