@@ -10,7 +10,7 @@ import {kept, run} from '../lib.mjs';
 import {runAmmon} from './ammon.mjs';
 
 // The c-checker every C job checks with: a commit of romaine-life/c-checker. It moves in a commit
-// here. 9d90368 (main, #29) has every rule recorded so far (the first eleven, STATUS, the prefix from a
+// here. 82078ba (main, #30) has every rule recorded so far (the first eleven, STATUS, the prefix from a
 // component's ./prefix, OS calls only in ix/platform, no Windows A calls, the licence, the ways
 // around ix/platform refused, counter-signed-bitwise, _POSIX_C_SOURCE), allows [[gnu::format]],
 // which ix/base's base.h uses, and reads a header with its own commands, so src/*.h's relative
@@ -42,8 +42,9 @@ import {runAmmon} from './ammon.mjs';
 // six join it: its acl drop and argument-list commands (src/apply.c), az for Key Vault and the
 // machine account (src/deploy.c, src/opmachine.c), journalctl (src/script_logs.c) and systemctl
 // (src/units.c) (ORD-390). fzt-automate's two join it: a quick pick's program (src/popup.c's
-// fzta_quick_start) and a command folder's program (src/folders.c's fzta_folder_program) (ORD-429).
-export const checkerPin = {repository: 'romaine-life/c-checker', commit: '9d903688de62559da88e61d93572d73cc206ce12'};
+// fzta_quick_start) and a command folder's program (src/folders.c's fzta_folder_program) (ORD-429),
+// then git (src/git.c's fzta_git) and ollama ps (src/misc.c's fzta_ollama_rows) (ORD-440).
+export const checkerPin = {repository: 'romaine-life/c-checker', commit: '82078baf56299fb1c5b9c32d2e383d533cc47342'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
 
