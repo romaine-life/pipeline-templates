@@ -32,9 +32,13 @@ import {waitingFetch} from '../../actions/waiting-fetch.js';
 // commands; a no-op build that reads no object or program to hash it (ORD-185); and one OS
 // level for every compile, Windows 10 (-D_WIN32_WINNT=0x0A00 -DWIN32_LEAN_AND_MEAN=) and Linux's
 // -D_DEFAULT_SOURCE=, with -D_GNU_SOURCE= for a component whose features file declares it
-// (ORD-193, kb c-world-platforms); and a library's world-owned config folder, which the world's
-// list names (`<library> config <folder>`) and only that library's compiles see (ORD-199).
-export const ammonPin = {repository: 'romaine-life/ammon', commit: '4364594774edcd0918d697c984a8965ff6c5ad1c'};
+// (ORD-193, kb c-world-platforms); a library's world-owned config folder, which the world's
+// list names (`<library> config <folder>`) and only that library's compiles see (ORD-199); a
+// UTF-8 manifest in every Windows program and test it links (romaine-life/ammon#22); and a
+// bounded cache: a hit marks its entry used, a build that takes the cache past its cap
+// (AMMON_CACHE_CAP, runnerCacheCap below) removes the least recently used entries, never one
+// another build is reading, and `ammon cache prune` (romaine-life/ammon#23, 7fd7931, ORD-411).
+export const ammonPin = {repository: 'romaine-life/ammon', commit: '7fd7931deaf3f598aa90f2a43d0fc4e8f638c427'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
 
@@ -136,12 +140,20 @@ export function readReport(text) {
   return {steps, components, summary};
 }
 
+// The cap on a runner's Ammon cache (romaine-life/ammon's README, "The cache's size"): a build
+// that takes it past this removes the least recently used entries. One home serves every C
+// repository's jobs on the runner and the nightly's, so it is twice the 10G Ammon gives a PC's
+// home; without a cap the Linux runner's grew to 137 GB and filled its node (ORD-411,
+// 2026-12-09). AMMON_CACHE_CAP on the runner overrides it.
+export const runnerCacheCap = '20G';
+
 // One Ammon run, its output passed through as it comes, and its report read: {status, steps,
 // summary}.
 export function runAmmon(ammon, args, {cwd = process.cwd(), env = {}} = {}) {
   const report = path.join(fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'ammon-report-')), 'report.jsonl');
+  const capped = {AMMON_CACHE_CAP: process.env.AMMON_CACHE_CAP || runnerCacheCap, ...env};
   return new Promise((resolve, reject) => {
-    const child = spawn(ammon, [...args, '--report', report], {cwd, env: childEnvironment(env), stdio: 'inherit', windowsHide: true});
+    const child = spawn(ammon, [...args, '--report', report], {cwd, env: childEnvironment(capped), stdio: 'inherit', windowsHide: true});
     child.on('error', reject);
     child.on('close', status => {
       let read = {steps: [], components: [], summary: null};

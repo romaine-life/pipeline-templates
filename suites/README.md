@@ -918,7 +918,9 @@ job runs `c/test.mjs`:
   toolchain through Artifact Keeper and checks its SHA-256. It then builds Ammon with that
   clang in the one command Ammon's README gives. All three are kept on the runner: the
   toolchain is fetched once per runner, Ammon is built once per commit, and Ammon's step cache
-  (`AMMON_HOME`) stays warm between jobs.
+  (`AMMON_HOME`) stays warm between jobs. The cache is capped at 20G a runner
+  (`AMMON_CACHE_CAP`, `runnerCacheCap`): a build that takes it past the cap removes the least
+  recently used entries, so it stays warm without filling the runner's disk.
 - **The build and the tests**, `ammon . --name <repository>`:
   - The program is built with `-std=c23 -Wall -Wextra -Werror -Wswitch-enum -pedantic-errors`.
   - Each `test/*.c` runs under AddressSanitizer and UndefinedBehaviorSanitizer, which stops at
