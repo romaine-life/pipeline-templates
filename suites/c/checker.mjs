@@ -10,7 +10,7 @@ import {kept, run} from '../lib.mjs';
 import {runAmmon} from './ammon.mjs';
 
 // The c-checker every C job checks with: a commit of romaine-life/c-checker. It moves in a commit
-// here. 82078ba (main, #30) has every rule recorded so far (the first eleven, STATUS, the prefix from a
+// here. a0f7900 (main, #33) has every rule recorded so far (the first eleven, STATUS, the prefix from a
 // component's ./prefix, OS calls only in ix/platform, no Windows A calls, the licence, the ways
 // around ix/platform refused, counter-signed-bitwise, _POSIX_C_SOURCE), allows [[gnu::format]],
 // which ix/base's base.h uses, and reads a header with its own commands, so src/*.h's relative
@@ -44,7 +44,11 @@ import {runAmmon} from './ammon.mjs';
 // (src/units.c) (ORD-390). fzt-automate's two join it: a quick pick's program (src/popup.c's
 // fzta_quick_start) and a command folder's program (src/folders.c's fzta_folder_program) (ORD-429),
 // then git (src/git.c's fzta_git) and ollama ps (src/misc.c's fzta_ollama_rows) (ORD-440).
-export const checkerPin = {repository: 'romaine-life/c-checker', commit: '82078baf56299fb1c5b9c32d2e383d533cc47342'};
+// phone's captured site is adb's alone, its helper's commands going through ix/ssh-world (ORD-501),
+// and homesvc's two Key Vault sites go, since it reads Key Vault through its REST API (ORD-512).
+// ix/vt (vt_), sessions' terminal-reading code taken out for ix/shell, is on the escape-code list
+// (ORD-539).
+export const checkerPin = {repository: 'romaine-life/c-checker', commit: 'a0f79001d4f6e4693dd9605b7962fb7b2787ccc1'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
 
