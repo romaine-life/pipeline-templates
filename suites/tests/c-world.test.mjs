@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import {suites} from '../lib.mjs';
-import {changeCost, checkMoved, lastRecord, parseBatch, parseComponents, plan, reached, recordName, roleRecord, testedComponents, unchanged, worldArgs} from '../c/world.mjs';
+import {changeCost, checkMoved, lastRecord, memberTools, memberTopics, parseBatch, parseComponents, plan, reached, recordName, roleRecord, testedComponents, unchanged, worldArgs} from '../c/world.mjs';
 import {releasePlan} from '../release/plan.mjs';
 import {resolve} from '../topics.mjs';
 
@@ -141,4 +141,19 @@ test("c/world.yml: each building job, on failure, cancels its own run with the r
     assert.ok(steps.indexOf(stop[0]) === steps.length - 1, `${name} stops after everything that can fail`);
     assert.ok(!steps.some(step => String(step.uses).endsWith('forgejo-token') && step.with?.access === 'write'), `${name} takes no write integration token`);
   }
+});
+
+// A batch sets up every tool its members' test-tool- topics select, on the platform each is for
+// (ORD-1066: entry's move tests need IX_TEST_CONPTY on Windows).
+test("a batch's test tools are its members', each on its own platform", async () => {
+  const asked = [];
+  const topics = {'ix/entry': ['ci-c', 'test-tool-conpty'], 'ix/shell': ['ci-c', 'test-tool-bash', 'test-tool-hexdump'], 'ix/tuner': ['ci-c']};
+  const get = async address => { asked.push(address); const repo = address.match(/repos\/(.+)\/topics$/)[1]; return {topics: topics[repo]}; };
+  const members = await memberTopics(Object.keys(topics).map(repo => ({repo})), {server: 'https://f', get});
+  assert.deepEqual(asked.sort(), ['https://f/api/v1/repos/ix/entry/topics', 'https://f/api/v1/repos/ix/shell/topics', 'https://f/api/v1/repos/ix/tuner/topics']);
+  assert.deepEqual(members.map(member => member.repo), ['ix/entry', 'ix/shell', 'ix/tuner']);
+  assert.deepEqual(memberTools(members, 'linux'), ['bash', 'hexdump']);
+  assert.deepEqual(memberTools(members, 'win32'), ['conpty']);
+  assert.deepEqual(memberTools([{repo: 'ix/tuner', topics: ['ci-c']}], 'linux'), []);
+  await assert.rejects(memberTopics([{repo: 'ix/gone'}], {server: 'https://f', get: async () => null}), /ix\/gone: Forgejo returned no topic list/);
 });

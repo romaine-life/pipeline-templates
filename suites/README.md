@@ -1009,6 +1009,9 @@ each job:
     files whose content changed.
   - It builds every component, and runs the tests of those whose compiled inputs changed under
     ASan and UBSan, plus LeakSanitizer on Linux, then TSan on Linux.
+  - The tests run with every tool a listed member's `test-tool-` topics select, set up for the
+    job's platform as a member's own pull request sets up its own (ORD-1066). Ammon's home is
+    named by those tools, so a pass cached without one never stands in for a run with it.
   - A test whose program didn't change is a hit in Ammon's step cache. A program's key covers
     its component's unit and every unit it includes, so exactly the moved components and their
     users are tested.
