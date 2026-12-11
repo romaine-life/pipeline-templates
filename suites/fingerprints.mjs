@@ -53,7 +53,7 @@ export function packageCheck(dir,files,read) {
 // companions are the pull request's upstream companions its tests build with (companions.mjs),
 // [{repo, sha}]: their heads are inputs of go.test, rust.test and release.package (whose
 // check-build builds with them, MQ-31; and c.test), so a companion's push never reuses a pass. With none, a fingerprint is what it was before companions existed.
-export async function fingerprint(check,variant,cfg,suite,entries=tree(),repository=process.env.GITHUB_REPOSITORY,companions=[],uses=[]) {
+export async function fingerprint(check,variant,cfg,suite,entries=tree(),repository=process.env.GITHUB_REPOSITORY,companions=[],uses=[],ammon=null) {
   if(!inputs[check] || check==='release.build')throw new Error(`not a check: ${check}`);
   if(!/^[0-9a-f]{40,64}$/.test(suite))throw new Error('fingerprints require the exact suites commit');
   let configuration={},metadata=[];
@@ -76,6 +76,9 @@ export async function fingerprint(check,variant,cfg,suite,entries=tree(),reposit
   // A C component's uses, resolved (c/uses.mjs): each one's commit or digest, so a pass is never
   // reused once a use moves. With none, a fingerprint is what it was before uses existed.
   if(uses.length && check==='c.test')configuration={...configuration,uses:uses.map(({repo,from,sha,version,digest})=>from==='list'?{repo,version,digest}:from==='outside'?{outside:repo,sha}:{repo,sha})};
+  // The Ammon a C build uses (c/ammon.mjs ammonPinned): each OS's release by name and SHA-256, so
+  // a pass is never reused once ix/ix's release/ammon.pin moves. Without it, what it was before.
+  if(ammon && (check.startsWith('c.') || check==='release.package'))configuration={...configuration,ammon};
   if(variant==='services' || check==='web-app.test' || check.endsWith('.image') || check==='release.package' && cfg.release?.image)configuration={...configuration,services:cfg.service || {}};
   const read=file=>{const entry=entries.find(entry=>entry.path===file);return entry?capture('git',['show',entry.oid],{maxBuffer:1<<30}):null;};
   const paths=entries.map(entry=>entry.path);
@@ -132,10 +135,10 @@ export function producer(check,variant) {
 // Each check a suite runs, one per variant (checkVariants), with the fingerprint of its inputs
 // at the checkout's HEAD, the key a pass of it is recorded under and the job that runs it:
 // what a change decides before anything looks for a pass (reuse.mjs plan, decide.mjs).
-export async function checkEntries(suite,cfg,{suiteSHA,repository,entries=tree(),companions=[],uses=[]}) {
+export async function checkEntries(suite,cfg,{suiteSHA,repository,entries=tree(),companions=[],uses=[],ammon=null}) {
   const checks={};
   for(const check of checkVariants(suite,cfg)) {
-    const digest=await fingerprint(check.check,check.variant,cfg,suiteSHA,entries,repository,companions,uses);
+    const digest=await fingerprint(check.check,check.variant,cfg,suiteSHA,entries,repository,companions,uses,ammon);
     checks[check.key]={...check,fingerprint:digest,cacheKey:cacheKey(check.check,check.variant,digest),producer:producer(check.check,check.variant)};
   }
   return checks;

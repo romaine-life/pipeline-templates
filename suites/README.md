@@ -943,15 +943,27 @@ without the services never stands in for a run with them. tuimail's live tests a
 (ORD-550):
 
 - **Ammon and the pinned toolchain** (`c/ammon.mjs`). Ammon, the C build engine
-  (romaine-life/ammon, ORD-130), is pinned here by commit. The toolchain is the one Ammon pins in
-  its `toolchain.pin`: llvm-mingw on Windows, LLVM on Linux (kb c-world-compiler-clang,
-  c-world-windows-abi-mingw). The suite reads that same file at the same commit, fetches the
-  toolchain through Artifact Keeper and checks its SHA-256. It then builds Ammon with that
-  clang in the one command Ammon's README gives. All three are kept on the runner: the
-  toolchain is fetched once per runner, Ammon is built once per commit, and Ammon's step cache
-  (`AMMON_HOME`) stays warm between jobs. The cache is capped at 20G a runner
-  (`AMMON_CACHE_CAP`, `runnerCacheCap`): a build that takes it past the cap removes the least
-  recently used entries, so it stays warm without filling the runner's disk.
+  (romaine-life/ammon, ORD-130), is the released one ix/ix's `release/ammon.pin` names (ORD-926;
+  Ammon's README, "Which Ammon"):
+  - **The pin.** It is read from ix/ix's `c-ixexe` branch, as the outside list is (`c/list.mjs`).
+    A checkout that holds its own `release/ammon.pin`, the world's root, uses that one, as
+    Ammon's own guard requires. The suite carries no Ammon version of its own and never builds
+    Ammon from source: a new Ammon is a new pin in ix/ix.
+  - **Fetching it.** The pin names a zip for each OS in Artifact Keeper and its SHA-256 (the
+    `release-artifact-keeper` release, [Pinned toolchain pieces](#pinned-toolchain-pieces-on-artifact-keeper)).
+    The job fetches this OS's zip once per runner, checks it and keeps it under its release name.
+  - **Fingerprints.** The pin is in the C checks' fingerprints and a C release's, so a pass is
+    never reused once it moves.
+  - **The toolchain** is the one that Ammon pins in its `toolchain.pin` and prints for
+    `ammon toolchain --pin`: llvm-mingw on Windows, LLVM on Linux (kb c-world-compiler-clang,
+    c-world-windows-abi-mingw). The suite fetches it through Artifact Keeper once per runner and
+    checks its SHA-256.
+  - **The cache.** Ammon's step cache (`AMMON_HOME`) stays warm between jobs. It is capped at 20G
+    a runner (`AMMON_CACHE_CAP`, `runnerCacheCap`): a build that takes it past the cap removes the
+    least recently used entries, so it stays warm without filling the runner's disk.
+  - **A release** is built only by the pinned Ammon. Ammon's report names the Ammon that ran, and
+    a C release whose report names another, or `development` (built from source), is refused
+    (`c/build.mjs`).
 - **The build and the tests**, `ammon . --name <repository>`:
   - The program is built with `-std=c23 -Wall -Wextra -Werror -Wswitch-enum -pedantic-errors`.
   - Each `test/*.c` runs under AddressSanitizer and UndefinedBehaviorSanitizer, which stops at

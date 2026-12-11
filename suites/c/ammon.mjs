@@ -1,103 +1,115 @@
-// Ammon, the C build engine (romaine-life/ammon, ORD-130; kb c-world-build), on a runner: its
-// source at the commit pinned here, the toolchain it pins (kb c-world-compiler-clang,
-// c-world-windows-abi-mingw), and Ammon built from that source with that toolchain's clang in one
-// command, as its README builds it. Everything is kept on the runner (lib.mjs kept): the toolchain
-// is fetched once per runner, Ammon is built once per commit, and Ammon's own step cache
-// (AMMON_HOME/cache) stays warm between jobs, so no C job starts cold.
+// Ammon, the C build engine (romaine-life/ammon, ORD-130; kb c-world-build), on a runner: the
+// released Ammon the world pins, and the toolchain that Ammon pins (kb c-world-compiler-clang,
+// c-world-windows-abi-mingw). Everything is kept on the runner (lib.mjs kept): each pinned Ammon
+// and the toolchain are fetched once per runner, and Ammon's own step cache (AMMON_HOME/cache)
+// stays warm between jobs, so no C job starts cold.
+//
+// Which Ammon (ORD-926; romaine-life/ammon's README, "Which Ammon"): one pin, ix/ix's
+// release/ammon.pin, read as the outside list is (list.mjs ammonFile, outsideList), names a
+// released Ammon for each OS: a zip in Artifact Keeper and its SHA-256. A checkout that holds its
+// own release/ammon.pin (the world's root) builds with the Ammon it pins, as Ammon's own guard
+// requires; every other checkout builds with the root's. Nothing here builds Ammon from source,
+// and the suite carries no Ammon version of its own: a new Ammon is a new pin in ix/ix.
 //
 // The toolchain's pin lives in one place, Ammon's toolchain.pin, which Ammon takes into itself
-// when it is compiled: this file reads the same file at the same commit, and installs the
-// toolchain as Ammon does (AMMON_HOME/toolchain/<name>, its .ammon-sha256 naming the archive it
-// came from). A new pin is a new Ammon commit here.
+// when it is compiled and prints (`ammon toolchain --pin`): this file installs it as Ammon does
+// (AMMON_HOME/toolchain/<name>, its .ammon-sha256 naming the archive it came from).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {spawn} from 'node:child_process';
-import {childEnvironment, hash, kept, run} from '../lib.mjs';
+import {spawn, spawnSync} from 'node:child_process';
+import {unzipSync} from 'fflate';
+import {childEnvironment, hash, kept, request, run} from '../lib.mjs';
 import {tar} from '../tools.mjs';
 import {waitingFetch} from '../../actions/waiting-fetch.js';
+import {ammonFile, outsideList} from './list.mjs';
 
-// The Ammon every C job builds with: a commit of romaine-life/ammon. It moves in a commit here.
-// 4364594 (romaine-life/ammon#21, on main's c74f7b8) builds outside code a component pins in
-// its outside.pin (kb c-world-outside-code), unpacking only what the pin names, keeping a file
-// under another name by `as`, its include folders also embed folders, a line given for one OS,
-// a library's `link` and `uses`; or, with --outside <file>, from the world's list alone, each
-// component naming its libraries in its uses file (ORD-154); names a sanitizer finding's file and
-// line; builds a world (ammon pull, --components, --test-all, keys in --report, --stamp); the
-// nightly's --lto thin and --fuzz (and Ammon's own fuzz target); a program's res/*.rc on Windows;
-// generators with their component's include paths, and a used component's generated folder on
-// its consumers' include path; libm in every link on Linux; the test harness, <ammon_test.h> on
-// test programs' include path (ORD-160); a component's links file for the system libraries its
-// code needs; a component's dll/<name>.c as <name>.dll on Windows; response files for long clang
-// commands; a no-op build that reads no object or program to hash it (ORD-185); and one OS
-// level for every compile, Windows 10 (-D_WIN32_WINNT=0x0A00 -DWIN32_LEAN_AND_MEAN=) and Linux's
-// -D_DEFAULT_SOURCE=, with -D_GNU_SOURCE= for a component whose features file declares it
-// (ORD-193, kb c-world-platforms); a library's world-owned config folder, which the world's
-// list names (`<library> config <folder>`), first on that library's compiles (ORD-199) and last
-// on its users', after every library's own headers, for a header they read too (ORD-523); a
-// UTF-8 manifest in every Windows program and test it links (romaine-life/ammon#22); and a
-// bounded cache: a hit marks its entry used, a build that takes the cache past its cap
-// (AMMON_CACHE_CAP, runnerCacheCap below) removes the least recently used entries, never one
-// another build is reading, and `ammon cache prune` (romaine-life/ammon#23, 7fd7931, ORD-411).
-// b3ae7c1 (romaine-life/ammon#24) is the config folders on users' compiles. c7064d4
-// (romaine-life/ammon#26, ORD-895) is a pin's `ship` files beside the program (the world's
-// ConPTY pair, ONNX Runtime's DLL and the beat model, checked in a release by shipped.mjs), and a
-// .nupkg unpacked as a zip. 9d24e6a (romaine-life/ammon#27) takes a zip's named folder on Linux,
-// where unzip ends with 11 on the pattern of each member that matches nothing (ONNX Runtime's
-// win-x64 zip, whose include folder every OS compiles against). 8263f93 (romaine-life/ammon#28,
-// ORD-926) knows its own release: built with --stamp VERSION it is ammon-<tag>-<os>-x86_64, else a
-// development build, and its report names which; it is the Ammon Ammon's first release is built
-// with, so that release names itself.
-export const ammonPin = {repository: 'romaine-life/ammon', commit: '8263f93c7b52869a9cf0f839f57dbe3bc3e183a6'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
+const osName = platform => platform === 'win32' ? 'windows' : 'linux';
 
-// The pin toolchain.pin gives a platform (win32 or linux): one line a field, `<os> <field>
-// <value>`, with # comments, as Ammon takes it in by #embed (src/toolchain.c). Each field is
-// required.
-export function toolchainPin(text, platform = process.platform) {
-  const os = platform === 'win32' ? 'windows' : 'linux', pin = {};
-  for (const line of text.split(/\r?\n/)) {
+// A pin in Ammon's format for a platform (win32 or linux): one line a field, `<os> <field>
+// <value>`, with # comments, each of fields required, the SHA-256 64 hex digits and the url
+// through Artifact Keeper. what names the file in a refusal.
+function readPin(text, platform, fields, what) {
+  const os = osName(platform), pin = {};
+  for (const line of String(text).split(/\r?\n/)) {
     const words = line.trim().split(/\s+/);
     if (!line.trim() || line.trim().startsWith('#') || words[0] !== os) continue;
-    if (words.length !== 3) throw new Error(`Ammon's toolchain.pin: a line is <os> <field> <value>, not: ${line.trim()}`);
+    if (words.length !== 3) throw new Error(`${what}: a line is <os> <field> <value>, not: ${line.trim()}`);
     pin[words[1]] = words[2];
   }
-  for (const field of ['name', 'archive', 'url', 'sha256', 'runtime']) if (!pin[field]) throw new Error(`Ammon's toolchain.pin has no ${os} ${field}`);
-  if (!/^[0-9a-f]{64}$/.test(pin.sha256)) throw new Error(`Ammon's toolchain.pin has no SHA-256 for ${os}: ${pin.sha256}`);
-  if (!pin.url.startsWith('https://artifacts.home.romaine.life/')) throw new Error(`Ammon's toolchain comes through Artifact Keeper, not ${pin.url}`);
+  for (const field of fields) if (!pin[field]) throw new Error(`${what} has no ${os} ${field}`);
+  if (!/^[0-9a-f]{64}$/.test(pin.sha256)) throw new Error(`${what} has no SHA-256 for ${os}: ${pin.sha256}`);
+  if (!pin.url.startsWith('https://artifacts.home.romaine.life/')) throw new Error(`${what}: its archive comes through Artifact Keeper, not ${pin.url}`);
   return pin;
 }
-// Ammon's source at the pinned commit, fetched once per runner into a folder of its own. The
-// repository is private: the job's read token (actions/forgejo-token) reads it.
-//
-// Jobs on one runner fetch a new pin at once (ORD-911, ORD-895), so the copy is made under a fresh
-// name and moved into its place by one rename, and nothing is ever removed from the place: its
-// folder (`source`, under the commit's kept folder) is made only by that rename, so it is whole or
-// absent. A job whose rename finds another's copy there uses that one and drops its own.
-// fetchInto(folder, pin, token) fills an empty folder (a test's stand-in for the fetch).
-export function ammonSource({pin = ammonPin, token = process.env.PRIVATE_GIT_TOKEN, fetchInto = gitFetchInto} = {}) {
-  const dir = path.join(kept(`c/ammon-source/${pin.commit}`), 'source');
-  const whole = () => fs.existsSync(path.join(dir, 'ammon.c'));
-  if (whole()) return dir;
-  const temp = fs.mkdtempSync(`${dir}.fetch-`);
-  try {
-    fetchInto(temp, pin, token);
-    if (!fs.existsSync(path.join(temp, 'ammon.c'))) throw new Error(`${pin.repository} at ${pin.commit} has no ammon.c`);
-    try { fs.renameSync(temp, dir); } catch (error) { if (!whole()) throw error; }
-  } finally { fs.rmSync(temp, {recursive: true, force: true}); }
-  return dir;
-}
-function gitFetchInto(folder, pin, token) {
-  const auth = token ? ['-c', `http.extraHeader=Authorization: token ${token}`] : [];
-  run('git', ['init', '-q', folder]);
-  run('git', [...auth, '-C', folder, 'fetch', '-q', '--depth', '1', `${forgejo}/${pin.repository}.git`, pin.commit]);
-  run('git', ['-C', folder, '-c', 'core.autocrlf=false', 'checkout', '-q', 'FETCH_HEAD']);
-  fs.rmSync(path.join(folder, '.git'), {recursive: true, force: true});
+// The toolchain's pin, toolchain.pin as Ammon takes it in by #embed (src/toolchain.c).
+export const toolchainPin = (text, platform = process.platform) => readPin(text, platform, ['name', 'archive', 'url', 'sha256', 'runtime'], "Ammon's toolchain.pin");
+// The released Ammon a pin names for a platform: its name (ammon-<tag>-<os>-x86_64, what the
+// released Ammon prints for `ammon version` and writes in its report), its zip (<name>.zip,
+// holding the folder <name>), the zip's url and SHA-256.
+export function ammonRelease(text, platform = process.platform) {
+  const pin = readPin(text, platform, ['name', 'archive', 'url', 'sha256'], ammonFile), os = osName(platform);
+  if (!new RegExp(`^ammon-[\\w.+-]+-${os}-x86_64$`).test(pin.name)) throw new Error(`${ammonFile} names ${pin.name} for ${os}, not a released Ammon (ammon-<tag>-${os}-x86_64)`);
+  if (pin.archive !== `${pin.name}.zip`) throw new Error(`${ammonFile}'s ${os} archive is ${pin.archive}, not ${pin.name}.zip`);
+  return pin;
 }
 
-// The pinned toolchain in AMMON_HOME, as `ammon toolchain` installs it: fetched through Artifact
-// Keeper, checked by SHA-256, unpacked beside its place and moved in, so a half-unpacked folder is
+// The Ammon pin a build in cwd reads: the checkout's own release/ammon.pin when it holds one (the
+// world's root), else the root's at the head of its branch (outsideList, as the outside list is
+// read), or at sha when one is given. Returns {from: checkout or the root's owner/name, sha (the
+// root's commit, or null for the checkout), text}. get is lib.mjs request's shape.
+export async function resolveAmmon({cwd = process.cwd(), sha = null, token = process.env.PRIVATE_GIT_TOKEN, get = request, base = forgejo} = {}) {
+  const own = path.join(cwd, ...ammonFile.split('/'));
+  if (fs.existsSync(own)) return {from: 'checkout', sha: null, text: fs.readFileSync(own, 'utf8')};
+  const repo = outsideList.repository;
+  if (!sha) {
+    const branch = await get(`${base}/api/v1/repos/${repo}/branches/${encodeURIComponent(outsideList.branch)}`, {token, allow404: true});
+    sha = branch?.commit?.id;
+    if (!sha) throw new Error(`${repo} has no branch ${outsideList.branch} to read ${ammonFile}, the Ammon every C build uses, from`);
+  }
+  const text = await get(`${base}/api/v1/repos/${repo}/raw/${ammonFile.split('/').map(encodeURIComponent).join('/')}?ref=${sha}`, {token, allow404: true, text: true});
+  if (text === null) throw new Error(`${repo} at ${sha.slice(0, 12)} has no ${ammonFile}, the Ammon every C build uses`);
+  return {from: repo, sha, text};
+}
+// What a check's fingerprint takes of the pin (fingerprints.mjs): each OS's released Ammon by
+// name and SHA-256, so a pass is never reused once the pin moves.
+export const ammonPinned = text => Object.fromEntries(['win32', 'linux'].map(platform => [osName(platform), (({name, sha256}) => ({name, sha256}))(ammonRelease(text, platform))]));
+
+// The pinned Ammon on this runner, kept per release name (lib.mjs kept c/ammon-release/<name>):
+// fetched through Artifact Keeper, checked by SHA-256, unpacked beside its place with its
+// .ammon-sha256 marker written last, and moved in by one rename, so jobs installing it at once
+// leave one whole copy and a folder without the marker never finished. fetch is waitingFetch's
+// shape. Returns {ammon: the program's path, fetched}.
+export async function installAmmon(pin, {root = kept('c/ammon-release'), fetch = waitingFetch, platform = process.platform} = {}) {
+  const program = `ammon${platform === 'win32' ? '.exe' : ''}`, dir = path.join(root, pin.name);
+  const installed = at => fs.existsSync(path.join(at, program)) && fs.existsSync(path.join(at, '.ammon-sha256')) && fs.readFileSync(path.join(at, '.ammon-sha256'), 'utf8').trim() === pin.sha256;
+  if (installed(dir)) return {ammon: path.join(dir, program), fetched: false};
+  const response = await fetch(pin.url, {redirect: 'error', timeout: 600000});
+  if (!response.ok) throw new Error(`Ammon's download: HTTP ${response.status} for ${pin.url}`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (hash(bytes) !== pin.sha256) throw new Error(`${pin.url} has SHA-256 ${hash(bytes)}, not the pinned ${pin.sha256}`);
+  const unpack = fs.mkdtempSync(path.join(root, `${pin.name}.unpack-`)), unpacked = path.join(unpack, pin.name);
+  try {
+    for (const [name, data] of Object.entries(unzipSync(bytes))) {
+      const parts = name.split('/');
+      if (parts[0] !== pin.name || parts.some(part => part === '..' || part === '.') || name.includes('\\')) throw new Error(`${pin.archive} holds ${name}, outside its folder ${pin.name}`);
+      if (name.endsWith('/')) continue;
+      const target = path.join(unpack, ...parts);
+      fs.mkdirSync(path.dirname(target), {recursive: true});
+      fs.writeFileSync(target, data);
+    }
+    if (!fs.existsSync(path.join(unpacked, program))) throw new Error(`${pin.archive} holds no ${pin.name}/${program}`);
+    fs.chmodSync(path.join(unpacked, program), 0o755);
+    fs.writeFileSync(path.join(unpacked, '.ammon-sha256'), pin.sha256);
+    if (installed(dir)) return {ammon: path.join(dir, program), fetched: true};
+    // A folder without its marker never finished installing.
+    if (fs.existsSync(dir)) fs.rmSync(dir, {recursive: true, force: true});
+    try { fs.renameSync(unpacked, dir); } catch (error) { if (!installed(dir)) throw error; }
+  } finally { fs.rmSync(unpack, {recursive: true, force: true}); }
+  return {ammon: path.join(dir, program), fetched: true};
+}
 // The pinned toolchain in AMMON_HOME, as `ammon toolchain` installs it: fetched through Artifact
 // Keeper, checked by SHA-256, unpacked beside its place with its .ammon-sha256 marker written
 // first, and moved in by one rename, so a folder without the marker never finished and jobs
@@ -125,24 +137,13 @@ export async function installToolchain(home, pin) {
   } finally { fs.rmSync(unpack, {recursive: true, force: true}); }
   return {dir, fetched: true};
 }
-// Ammon built from its source with the pinned clang, in the one command its README gives, kept
-// per Ammon commit and toolchain. Returns its path.
-export function buildAmmon(source, toolchain, pin = ammonPin) {
-  const out = path.join(kept(`c/ammon/${pin.commit}/${path.basename(toolchain)}`), `ammon${exe}`);
-  if (fs.existsSync(out)) return {ammon: out, built: false};
-  const temp = `${out}.${process.pid}${exe}`;
-  run(path.join(toolchain, 'bin', `clang${exe}`), ['-std=c23', '-Wall', '-Wextra', '-Werror', '-Wswitch-enum', '-pedantic-errors', '-O2', 'ammon.c', '-o', temp], {cwd: source});
-  try { fs.renameSync(temp, out); } catch (error) { fs.rmSync(temp, {force: true}); if (!fs.existsSync(out)) throw error; }
-  return {ammon: out, built: true};
-}
-
 
 // Ammon's --report: a JSON line a step ({"kind": compile, link, generate, test or pull, "label",
 // "ms", "hit", "exit", and on later Ammons "key" and "component"), a line a component of a run
 // over several ({"kind": "component", "name", "key", "uses"}: key covers its own units and those
 // of every component it uses), and a last summary line ({"summary": true, "ok", "steps", "hits",
 // "ran", "failed", "ms", "key_ms", and "program_inputs_key": the program's link inputs with the
-// stamp unit left out}). Returns {steps: [{how: ran, hit or FAIL, ms, step, label}], components:
+// stamp unit left out, and "ammon": the Ammon that ran}). Returns {steps: [{how: ran, hit or FAIL, ms, step, label}], components:
 // [{name, key, uses}], summary}; a line cut short is dropped.
 export function readReport(text) {
   const steps = [], components = [];
@@ -154,6 +155,8 @@ export function readReport(text) {
     if (record.summary) {
       summary = {ok: record.ok, steps: record.steps, hits: record.hits, ran: record.ran, failed: record.failed, ms: Math.round(record.ms), keyMs: record.key_ms};
       if (record.program_inputs_key) summary.programInputsKey = record.program_inputs_key;
+      // Which Ammon built it: a release's name, or `development` (romaine-life/ammon#28).
+      if (record.ammon) summary.ammon = record.ammon;
     } else if (record.kind === 'component') components.push({name: record.name, key: record.key, uses: record.uses || []});
     else steps.push({how: record.hit ? 'hit' : record.exit === 0 ? 'ran' : 'FAIL', ms: record.ms, step: record.kind, label: record.label});
   }
@@ -183,19 +186,37 @@ export function runAmmon(ammon, args, {cwd = process.cwd(), env = {}} = {}) {
     });
   });
 }
-// The version line the job prints first: which Ammon and which toolchain.
-export const describe = (pin, toolchain) => `Ammon ${pin.repository}@${pin.commit.slice(0, 12)}, toolchain ${toolchain.name} (sha256 ${toolchain.sha256.slice(0, 16)}...)`;
+// A release build's report says the pinned Ammon ran (name: the pin's ammon-<tag>-<os>-x86_64),
+// or the build is refused.
+export function checkBuiltBy(summary, name) {
+  const by = summary?.ammon;
+  if (by !== name) throw new Error(by === 'development'
+    ? `a development Ammon (built from source) made this build, and only the pinned ${name} builds a release`
+    : `the build's report names ${by ? `the Ammon ${by}` : 'no Ammon'}, not the pinned ${name}: only that one builds a release`);
+}
 
-// Ammon ready to run on this runner: its source at the pin, the pinned toolchain, and Ammon
-// built, each kept. phase(name, label, fn) times each (test.mjs's phase). Returns {ammon, home,
-// toolchain}.
-export async function setupAmmon({phase = (name, label, fn) => fn(), home = process.env.AMMON_HOME || kept('ammon'), log = console.log} = {}) {
-  const source = await phase('fetch', 'Ammon source', () => ammonSource());
-  const pin = toolchainPin(fs.readFileSync(path.join(source, 'toolchain.pin'), 'utf8'));
-  log(describe(ammonPin, pin));
+// The version line the job prints first: which Ammon and which toolchain.
+export const describe = (release, pinned, toolchain) => `Ammon ${release.name} (${pinned.from === 'checkout' ? `this checkout's ${ammonFile}` : `${pinned.from}'s ${ammonFile} at ${pinned.sha.slice(0, 12)}`}), toolchain ${toolchain.name} (sha256 ${toolchain.sha256.slice(0, 16)}...)`;
+
+// The toolchain pin a released Ammon carries, as it prints it.
+export function ammonToolchainPin(ammon) {
+  const printed = spawnSync(ammon, ['toolchain', '--pin'], {encoding: 'utf8', windowsHide: true});
+  if (printed.status !== 0) throw new Error(`${ammon} toolchain --pin exited ${printed.status}: ${(printed.stderr || '').trim()}`);
+  return toolchainPin(printed.stdout);
+}
+
+// The pinned Ammon ready to run on this runner, with the toolchain it pins, each kept.
+// phase(name, label, fn) times each (test.mjs's phase); cwd is the checkout it builds (whose own
+// release/ammon.pin, if any, it reads). Returns {ammon, home, toolchain, release: the pin's
+// fields for this OS, pinned: resolveAmmon's, line: describe's}.
+export async function setupAmmon({phase = (name, label, fn) => fn(), home = process.env.AMMON_HOME || kept('ammon'), cwd = process.cwd(), log = console.log, resolve = resolveAmmon, install = installAmmon} = {}) {
+  const pinned = await phase('fetch', 'Ammon pin', () => resolve({cwd}));
+  const release = ammonRelease(pinned.text);
+  const {ammon, fetched} = await phase('fetch', 'Ammon', () => install(release));
+  log(fetched ? `Ammon: fetched ${release.name} into ${path.dirname(ammon)}` : `Ammon: kept ${ammon}`);
+  const pin = ammonToolchainPin(ammon), line = describe(release, pinned, pin);
+  log(line);
   const toolchain = await phase('fetch', 'toolchain', () => installToolchain(home, pin));
   log(toolchain.fetched ? `toolchain: fetched and unpacked into ${toolchain.dir}` : `toolchain: kept in ${toolchain.dir}`);
-  const {ammon, built} = await phase('compile', 'Ammon', () => buildAmmon(source, toolchain.dir));
-  log(built ? `Ammon: built ${ammon}` : `Ammon: kept ${ammon}`);
-  return {ammon, home, toolchain};
+  return {ammon, home, toolchain, release, pinned, line};
 }

@@ -29,6 +29,9 @@ export function parseComponents(text) {
 // version) is read at its head instead.
 export const outsideFile = 'release/outside.pin';
 export const outsideList = {repository: 'ix/ix', branch: 'c-ixexe'};
+// The Ammon every C build uses (ORD-926; romaine-life/ammon's README, "Which Ammon"): a released
+// Ammon for each OS, pinned beside the outside list and read from the same branch (c/ammon.mjs).
+export const ammonFile = 'release/ammon.pin';
 
 // The world's owners: a repository of one is a world component, held to the house rules and
 // built from the world's outside list. C past the fence (romaine-life/ammon, c-checker, anvil)

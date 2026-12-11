@@ -10,12 +10,14 @@
 // inputs are the root's last release's leaves world-unchanged.json alone in dist: nothing
 // compiled changed, so no release follows (ORD-127's rule, ORD-136).
 //
-// Signing is the release's (release/sign-linux.mjs), on the files it publishes.
+// Signing is the release's (release/sign-linux.mjs), on the files it publishes. Only the Ammon
+// ix/ix's release/ammon.pin names builds a release: a build its report says another Ammon made
+// (a development build, built from source) is refused.
 import fs from 'node:fs';
 import path from 'node:path';
 import {buildJobs, currentRepository, kept} from '../lib.mjs';
 import {note, span} from '../rust/measure.mjs';
-import {runAmmon, setupAmmon} from './ammon.mjs';
+import {checkBuiltBy, runAmmon, setupAmmon} from './ammon.mjs';
 import {phase} from './test.mjs';
 import {checkShipped, shippedFiles} from './shipped.mjs';
 import {lastRecord, listFile, pullComponents, recordName, roleRecord, unchanged, unchangedFile, worldArgs, worldFolder, worldOutside} from './world.mjs';
@@ -24,7 +26,7 @@ const repository = currentRepository(), name = repository.split('/').pop();
 const version = process.env.VERSION, sha = process.env.GITHUB_SHA;
 if (!/^[\w.+-]+$/.test(version || '')) throw new Error('a C release build stamps VERSION, the tag it releases as');
 const home = process.env.AMMON_HOME || kept('ammon'), env = {AMMON_HOME: home};
-const {ammon} = await setupAmmon({phase, home});
+const {ammon, release} = await setupAmmon({phase, home});
 // Each Ammon run into the job's measure (CI_MEASURE, c/world.mjs release's), for its cost report.
 const measured = async (label, kind, run) => {
   const at = Date.now(), result = await run(), end = Date.now();
@@ -43,6 +45,9 @@ const args = [...(world ? worldArgs({name, folder, jobs: buildJobs(), outside: w
 console.log(`ammon ${args.join(' ')}`);
 const built = await measured('release build', 'compile', () => runAmmon(ammon, args, {env}));
 if (built.status !== 0) throw new Error(`Ammon's release build exited ${built.status}`);
+// Only the pinned Ammon builds a release (ORD-926): its report names the Ammon that ran, a
+// release's name or `development` for one built from source.
+checkBuiltBy(built.summary, release.name);
 
 // The program and its PDB, from Ammon's out/release/bin (its .log files aside).
 const bin = path.join('out', 'release', 'bin');
