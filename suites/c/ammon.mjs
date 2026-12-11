@@ -67,20 +67,30 @@ export function toolchainPin(text, platform = process.platform) {
 }
 // Ammon's source at the pinned commit, fetched once per runner into a folder of its own. The
 // repository is private: the job's read token (actions/forgejo-token) reads it.
-export function ammonSource({pin = ammonPin, token = process.env.PRIVATE_GIT_TOKEN} = {}) {
-  const dir = kept(`c/ammon-source/${pin.commit}`);
-  if (fs.existsSync(path.join(dir, 'ammon.c'))) return dir;
+//
+// Jobs on one runner fetch a new pin at once (ORD-911, ORD-895), so the copy is made under a fresh
+// name and moved into its place by one rename, and nothing is ever removed from the place: its
+// folder (`source`, under the commit's kept folder) is made only by that rename, so it is whole or
+// absent. A job whose rename finds another's copy there uses that one and drops its own.
+// fetchInto(folder, pin, token) fills an empty folder (a test's stand-in for the fetch).
+export function ammonSource({pin = ammonPin, token = process.env.PRIVATE_GIT_TOKEN, fetchInto = gitFetchInto} = {}) {
+  const dir = path.join(kept(`c/ammon-source/${pin.commit}`), 'source');
+  const whole = () => fs.existsSync(path.join(dir, 'ammon.c'));
+  if (whole()) return dir;
   const temp = fs.mkdtempSync(`${dir}.fetch-`);
   try {
-    const auth = token ? ['-c', `http.extraHeader=Authorization: token ${token}`] : [];
-    run('git', ['init', '-q', temp]);
-    run('git', [...auth, '-C', temp, 'fetch', '-q', '--depth', '1', `${forgejo}/${pin.repository}.git`, pin.commit]);
-    run('git', ['-C', temp, '-c', 'core.autocrlf=false', 'checkout', '-q', 'FETCH_HEAD']);
-    fs.rmSync(path.join(temp, '.git'), {recursive: true, force: true});
-    fs.rmSync(dir, {recursive: true, force: true});
-    try { fs.renameSync(temp, dir); } catch (error) { if (!fs.existsSync(path.join(dir, 'ammon.c'))) throw error; }
+    fetchInto(temp, pin, token);
+    if (!fs.existsSync(path.join(temp, 'ammon.c'))) throw new Error(`${pin.repository} at ${pin.commit} has no ammon.c`);
+    try { fs.renameSync(temp, dir); } catch (error) { if (!whole()) throw error; }
   } finally { fs.rmSync(temp, {recursive: true, force: true}); }
   return dir;
+}
+function gitFetchInto(folder, pin, token) {
+  const auth = token ? ['-c', `http.extraHeader=Authorization: token ${token}`] : [];
+  run('git', ['init', '-q', folder]);
+  run('git', [...auth, '-C', folder, 'fetch', '-q', '--depth', '1', `${forgejo}/${pin.repository}.git`, pin.commit]);
+  run('git', ['-C', folder, '-c', 'core.autocrlf=false', 'checkout', '-q', 'FETCH_HEAD']);
+  fs.rmSync(path.join(folder, '.git'), {recursive: true, force: true});
 }
 
 // The pinned toolchain in AMMON_HOME, as `ammon toolchain` installs it: fetched through Artifact
