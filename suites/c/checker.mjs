@@ -10,7 +10,7 @@ import {kept, run} from '../lib.mjs';
 import {runAmmon} from './ammon.mjs';
 
 // The c-checker every C job checks with: a commit of romaine-life/c-checker. It moves in a commit
-// here. 5521ac1 (main, #38) has every rule recorded so far (the first eleven, STATUS, the prefix from a
+// here. 6f19566 (main, #39) has every rule recorded so far (the first eleven, STATUS, the prefix from a
 // component's ./prefix, OS calls only in ix/platform, no Windows A calls, the licence, the ways
 // around ix/platform refused, counter-signed-bitwise, _POSIX_C_SOURCE), allows [[gnu::format]],
 // which ix/base's base.h uses, and reads a header with its own commands, so src/*.h's relative
@@ -52,9 +52,11 @@ import {runAmmon} from './ammon.mjs';
 // (ORD-551). fzt-automate's desktop built-ins reach ix/platform's desktop doors at six functions in
 // src/desktop.c: the taskbar's windows, a switch to one, the Start menu's apps (ORD-590). ix/shell's
 // src/escape.c reads a person's notation at two functions: a typed \e in echo -e and $'...' becomes
-// ESC, and quoting writes ESC back as \E (ORD-662). 5521ac1 (#38) fills ix/shell's outsider-prefix slot
-// (shell_): the programs typed at it start through platform_run_outsider from any of its files (ORD-769).
-export const checkerPin = {repository: 'romaine-life/c-checker', commit: '5521ac11c436c602012f15846025d376703bec57'};
+// ESC, and quoting writes ESC back as \E (ORD-662). #38 fills ix/shell's outsider-prefix slot (shell_):
+// the programs typed at it start through platform_run_outsider from any of its files (ORD-769).
+// 6f19566 (main, #39) lets ix/source's two real-client tests start the real git and forgejo-runner,
+// on loopback only, in the test's folder: test/git_test.c and test/runner_test.c (ORD-982).
+export const checkerPin = {repository: 'romaine-life/c-checker', commit: '6f19566ac50ce30764f489bc4934126df804980c'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
 
