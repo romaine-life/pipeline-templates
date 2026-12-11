@@ -163,18 +163,79 @@ export function readReport(text) {
   return {steps, components, summary};
 }
 
-// The cap on a runner's Ammon cache (romaine-life/ammon's README, "The cache's size"): a build
-// that takes it past this removes the least recently used entries. One home serves every C
-// repository's jobs on the runner and the nightly's, so it is twice the 10G Ammon gives a PC's
-// home; without a cap the Linux runner's grew to 137 GB and filled its node (ORD-411,
-// 2026-12-09). AMMON_CACHE_CAP on the runner overrides it.
-export const runnerCacheCap = '20G';
+// A runner's Ammon cache has no size cap (kb warm-build-caches-not-size-limited: CI speed comes
+// first, so warm caches are never evicted to save disk). The 20G cap it had (ORD-411) was smaller
+// than one world pass stores (about 50 GB on Windows, 33 GB and 14 GB for Linux's ASan and TSan
+// passes), so each batch evicted the last one's entries and rebuilt nearly everything (ORD-1072).
+// AMMON_CACHE_CAP on the runner still overrides it.
+export const runnerCacheCap = 'none';
+
+// What bounds the disk instead: only what no build uses again is removed (kb
+// ci-node-disk-warm-caches-stay). Every hit marks its entry, and a world batch hits everything the
+// world still uses, so an entry no build has used in a day of activity is superseded. Idle time
+// isn't activity: a gap of more than an hour between a home's builds doesn't count toward the day,
+// so a quiet weekend never empties a home. Each home keeps its builds' clock in pruneFile: {last:
+// when its last build ended, gaps: [[from, to]] the idle spells still within reach, pruned: when it
+// was last pruned}, all in ms. A home is pruned at most once an hour, after a build.
+export const pruneFile = 'ci-prune.json';
+export const pruneKeep = 24 * 3600 * 1000, pruneIdle = 3600 * 1000, pruneEvery = 3600 * 1000;
+export function readClock(home) {
+  try {
+    const clock = JSON.parse(fs.readFileSync(path.join(home, pruneFile), 'utf8'));
+    const gaps = Array.isArray(clock.gaps) ? clock.gaps.filter(gap => Array.isArray(gap) && gap.length === 2 && gap.every(Number.isFinite)) : [];
+    return {last: Number(clock.last) || 0, pruned: Number(clock.pruned) || 0, gaps};
+  } catch { return {last: 0, pruned: 0, gaps: []}; }
+}
+// The clock after a build that ran from start to end: the idle spell before it, if any, recorded.
+export function tick(clock, start, end) {
+  const gaps = [...clock.gaps];
+  if (clock.last && start - clock.last > pruneIdle) gaps.push([clock.last, start]);
+  return {...clock, last: Math.max(clock.last, end), gaps};
+}
+// How old an entry may be at now and still have been used within keep of activity: keep plus each
+// idle spell since. Spells older than that are dropped from the clock.
+export function pruneAge(clock, now, keep = pruneKeep) {
+  let age = keep;
+  const kept = [];
+  for (const [from, to] of [...clock.gaps].sort((a, b) => b[1] - a[1])) {
+    if (to < now - age) break;
+    age += to - from;
+    kept.unshift([from, to]);
+  }
+  return {age, gaps: kept};
+}
+function writeClock(home, clock) {
+  try {
+    const file = path.join(home, pruneFile), part = `${file}.${process.pid}`;
+    fs.writeFileSync(part, JSON.stringify(clock));
+    fs.renameSync(part, file);
+  } catch (error) { console.log(`Ammon's prune clock in ${home} wasn't written: ${error.message}`); }
+}
+// After a build in home: its clock moved on and, once an hour, `ammon cache prune --older-than` the
+// age a day of activity gives. A prune that fails is reported and never fails the job. prune is
+// spawnSync's shape. Returns {age, pruned}, or null for a home that doesn't exist.
+export function tendHome(ammon, home, {start, end = Date.now(), env = {}, prune = spawnSync, log = console.log} = {}) {
+  if (!home || !fs.existsSync(home)) return null;
+  const ticked = tick(readClock(home), start ?? end, end);
+  const {age, gaps} = pruneAge(ticked, end), clock = {...ticked, gaps};
+  const due = end - clock.pruned >= pruneEvery;
+  if (due) {
+    clock.pruned = end;
+    const older = `${Math.ceil(age / 1000)}s`;
+    const ran = prune(ammon, ['cache', 'prune', '--older-than', older], {env: childEnvironment({...env, AMMON_HOME: home}), encoding: 'utf8', windowsHide: true});
+    const said = `${ran.stdout || ''}${ran.stderr || ''}`.trim();
+    log(ran.status === 0 ? said : `ammon cache prune --older-than ${older} exited ${ran.status}: ${said || ran.error?.message || ''}`);
+  }
+  writeClock(home, clock);
+  return {age, pruned: due};
+}
 
 // One Ammon run, its output passed through as it comes, and its report read: {status, steps,
-// summary}.
+// summary}. A build (not a pull) tends its home after it (tendHome).
 export function runAmmon(ammon, args, {cwd = process.cwd(), env = {}} = {}) {
   const report = path.join(fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'ammon-report-')), 'report.jsonl');
   const capped = {AMMON_CACHE_CAP: process.env.AMMON_CACHE_CAP || runnerCacheCap, ...env};
+  const start = Date.now();
   return new Promise((resolve, reject) => {
     const child = spawn(ammon, [...args, '--report', report], {cwd, env: childEnvironment(capped), stdio: 'inherit', windowsHide: true});
     child.on('error', reject);
@@ -182,10 +243,14 @@ export function runAmmon(ammon, args, {cwd = process.cwd(), env = {}} = {}) {
       let read = {steps: [], components: [], summary: null};
       try { read = readReport(fs.readFileSync(report, 'utf8')); } catch { /* no report: Ammon stopped before writing one */ }
       fs.rmSync(path.dirname(report), {recursive: true, force: true});
+      if (args[0] !== 'pull') {
+        try { tendHome(ammon, capped.AMMON_HOME || process.env.AMMON_HOME, {start, env: capped}); } catch (error) { console.log(`Tending Ammon's home failed: ${error.message}`); }
+      }
       resolve({status, ...read});
     });
   });
 }
+
 // A release build's report says the pinned Ammon ran (name: the pin's ammon-<tag>-<os>-x86_64),
 // or the build is refused.
 export function checkBuiltBy(summary, name) {

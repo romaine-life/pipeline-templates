@@ -120,6 +120,8 @@ test('a C component with a service- topic runs its Linux tests with the services
   // So is a job's with test tools, by each tool and its version (ORD-859).
   assert.equal(ammonHomeName({}, ['bash', 'hexdump']), `ammon-bash-${testToolDefs.bash.version}-hexdump`);
   assert.equal(ammonHomeName({CI_SERVICE_NETWORK: 'x'}, ['hexdump']), 'ammon-services-hexdump');
+  // In sorted order, whatever order the topics gave, so a pull request's home is the batch's.
+  assert.equal(ammonHomeName({}, ['hexdump', 'bash']), ammonHomeName({}, ['bash', 'hexdump']));
   // Without one, nothing changes: both platforms' own jobs.
   assert.deepEqual(testJobs('c', resolve({suites: ['c']}, [], 'ix/trial'), () => true), {platforms: ['ubuntu-latest', 'windows-latest'], linux: true, windows: true, services: false});
 });

@@ -78,9 +78,55 @@ export function checkMoved(batch, components) {
   if (wrong.length) throw new Error(`${listFile} at ${batch.commit.slice(0, 12)} doesn't list these moves as the list input says: ${wrong.map(move => `${move.repo} ${move.to.version}`).join(', ')}`);
 }
 
-// Where a job keeps the components it pulled, warm between batches: one folder a root and job, so
-// a runner's test and release jobs never pull into one folder at once.
-export const worldFolder = (root, job) => kept(`c/world/${root.toLowerCase().replace('/', '.')}/${job}`);
+// Where a job keeps the components it pulled, warm between batches: folders a root and job, each
+// held by one job at a time. A runner runs several jobs at once, and a world batch's release job
+// and an ix/ix pull request's check-build both build the release, each from its own list; sharing
+// one folder, one pulled fzt-automate v0.1.270 over the other's v0.1.271 mid-build, and batch 6
+// compiled against the wrong header (ix/ix runs 524 and 528, ORD-1072).
+//
+// The folders are <slots>/slot-<n>. A job takes a free one by renaming it to
+// slot-<n>.taken-<pid>-<ms> (one rename, so two jobs never take the same one), or makes a new one
+// when none is free, and gives it back by renaming it home when it's done. A folder whose pull
+// failed is never given back, since Ammon writes a component's files before its marker: it's
+// removed. One taken more than a day ago belongs to a job that died, and is removed too. Ammon's
+// keys name a component by its logical name, never its folder, so any slot hits the same cache.
+export const worldSlots = (root, job) => kept(`c/world/${root.toLowerCase().replace('/', '.')}/${job}-slots`);
+const slotName = /^slot-(\d+)$/, takenName = /^slot-(\d+)\.taken-\d+-(\d+)$/;
+export function takeWorldFolder(root, job, {slots = worldSlots(root, job), now = Date.now(), pid = process.pid, log = console.log} = {}) {
+  const names = fs.readdirSync(slots);
+  for (const name of names) {
+    const taken = takenName.exec(name);
+    if (taken && now - Number(taken[2]) > 24 * 3600 * 1000) {
+      log(`world folder: removing ${name}, taken by a job that never gave it back`);
+      fs.rmSync(path.join(slots, name), {recursive: true, force: true});
+    }
+  }
+  const numbers = names.map(name => (slotName.exec(name) || takenName.exec(name))?.[1]).filter(Boolean).map(Number);
+  const free = names.filter(name => slotName.test(name)).sort((a, b) => Number(slotName.exec(a)[1]) - Number(slotName.exec(b)[1]));
+  const as = n => path.join(slots, `slot-${n}.taken-${pid}-${now}`);
+  let folder = null, slot = null;
+  for (const name of free) {
+    const n = Number(slotName.exec(name)[1]);
+    try { fs.renameSync(path.join(slots, name), as(n)); folder = as(n); slot = n; break; } catch { /* another job took it first */ }
+  }
+  if (!folder) {
+    for (slot = numbers.length ? Math.max(...numbers) + 1 : 1; ; slot++) {
+      try { fs.mkdirSync(as(slot)); folder = as(slot); break; } catch (error) { if (error.code !== 'EEXIST') throw error; }
+    }
+  }
+  log(`world folder: slot-${slot}${free.length ? '' : ' (new: no slot was free)'}`);
+  let done = false;
+  // Gives the folder back (ok) or removes it (a failed pull), once.
+  const give = (ok = true) => {
+    if (done) return;
+    done = true;
+    try {
+      if (ok) fs.renameSync(folder, path.join(slots, `slot-${slot}`));
+      else fs.rmSync(folder, {recursive: true, force: true});
+    } catch (error) { log(`world folder: slot-${slot} wasn't ${ok ? 'given back' : 'removed'}: ${error.message}`); }
+  };
+  return {folder, slot, give};
+}
 
 // The registry's token for Ammon's pull: the job's read token.
 const registryToken = (env = process.env) => env.PRIVATE_GIT_TOKEN || env.DEPENDENCY_TOKEN || '';
@@ -229,7 +275,8 @@ export async function test({platform = process.platform} = {}) {
     const home = process.env.AMMON_HOME || kept(ammonHomeName(process.env, tools));
     const env = {AMMON_HOME: home, ...sanitizerEnv(platform), ...testToolEnvironment(tools, platform)};
     const {ammon} = await setupAmmon({phase, home});
-    const folder = worldFolder(repository, 'test');
+    const slot = takeWorldFolder(repository, 'test'), {folder} = slot;
+    process.once('exit', () => slot.give(true));
     const ammonRun = async (label, args, {pull = false} = {}) => {
       console.log(`\n== ${label}: ammon ${args.join(' ')}`);
       const at = Date.now();
@@ -242,7 +289,7 @@ export async function test({platform = process.platform} = {}) {
       return result;
     };
     const pulled = await ammonRun('pull the components', ['pull', listFile, '--into', folder], {pull: true});
-    if (pulled.status !== 0) return;
+    if (pulled.status !== 0) return slot.give(false);
     const args = [...worldArgs({name, folder, jobs: buildJobs(), outside: worldOutside()}), '--test-all'];
     await ammonRun(linux ? 'build, and tests under ASan, LSan and UBSan' : 'build, and tests under ASan and UBSan', args);
     if (linux) await ammonRun('tests under TSan', [...args, '--sanitize', 'thread']);

@@ -959,9 +959,13 @@ without the services never stands in for a run with them. tuimail's live tests a
     `ammon toolchain --pin`: llvm-mingw on Windows, LLVM on Linux (kb c-world-compiler-clang,
     c-world-windows-abi-mingw). The suite fetches it through Artifact Keeper once per runner and
     checks its SHA-256.
-  - **The cache.** Ammon's step cache (`AMMON_HOME`) stays warm between jobs. It is capped at 20G
-    a runner (`AMMON_CACHE_CAP`, `runnerCacheCap`): a build that takes it past the cap removes the
-    least recently used entries, so it stays warm without filling the runner's disk.
+  - **The cache.** Ammon's step cache (`AMMON_HOME`) stays warm between jobs, with no size cap
+    (`AMMON_CACHE_CAP=none`, `runnerCacheCap`; kb warm-build-caches-not-size-limited). A 20G cap
+    was smaller than one world pass, so every batch rebuilt nearly everything (ORD-1072). What
+    bounds the disk is removing only what no build uses again: once an hour, after a build, the
+    home is pruned of entries no build used in the last day of activity (`ammon cache prune
+    --older-than`, `tendHome`), where an idle spell of more than an hour doesn't count, so a quiet
+    weekend never empties it. Each home keeps that clock in `ci-prune.json`.
   - **A release** is built only by the pinned Ammon. Ammon's report names the Ammon that ran, and
     a C release whose report names another, or `development` (built from source), is refused
     (`c/build.mjs`).
@@ -1015,7 +1019,10 @@ each job:
   Rust world's plan does, when the root releases with `release-c`.
 - **test-linux** and **test-windows**:
   - Ammon pulls each listed digest into a warm folder kept on the runner, writing only the
-    files whose content changed.
+    files whose content changed. The folder is the job's alone while it builds (`takeWorldFolder`:
+    a slot taken by one rename, given back at the job's end, removed if its pull failed): the
+    world's release job and an ix/ix pull request's check-build once pulled different lists into
+    one folder at once and built against the wrong header (ORD-1072).
   - It builds every component, and runs the tests of those whose compiled inputs changed under
     ASan and UBSan, plus LeakSanitizer on Linux, then TSan on Linux.
   - The tests run with every tool a listed member's `test-tool-` topics select, set up for the

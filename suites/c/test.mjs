@@ -167,9 +167,12 @@ export async function phase(name, label, fn) {
 // cached test run had the services (ORD-550). So does a job whose test tools are set up
 // (rust/tools.mjs), named by each tool and its version: a pass cached with no BASH_PATH, whose
 // bash-comparison cases are refused, never stands in for one judged against bash (ORD-859).
+// The tools are named in sorted order, as a world batch names them (world.mjs memberTools), so a
+// pull request whose tools are the batch's builds in the batch's home and warms it: in topic
+// order, ix's hexdump-then-bash members kept a home of their own (ORD-1072).
 const toolTag = name => `${name}${testToolDefs[name]?.version ? `-${testToolDefs[name].version}` : ''}`;
 export const ammonHomeName = (env = process.env, tools = []) =>
-  ['ammon', ...(env.CI_SERVICE_NETWORK ? ['services'] : []), ...tools.map(toolTag)].join('-');
+  ['ammon', ...(env.CI_SERVICE_NETWORK ? ['services'] : []), ...[...tools].sort().map(toolTag)].join('-');
 
 async function main() {
   // The component is named owner/repo, as the world's build names it (world.mjs worldArgs), so its

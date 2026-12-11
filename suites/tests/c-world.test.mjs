@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import {suites} from '../lib.mjs';
-import {changeCost, checkMoved, lastRecord, memberTools, memberTopics, parseBatch, parseComponents, plan, reached, recordName, roleRecord, testedComponents, unchanged, worldArgs} from '../c/world.mjs';
+import {changeCost, checkMoved, lastRecord, memberTools, memberTopics, parseBatch, parseComponents, plan, reached, recordName, roleRecord, takeWorldFolder, testedComponents, unchanged, worldArgs} from '../c/world.mjs';
+import os from 'node:os';
 import {releasePlan} from '../release/plan.mjs';
 import {resolve} from '../topics.mjs';
 
@@ -156,4 +157,32 @@ test("a batch's test tools are its members', each on its own platform", async ()
   assert.deepEqual(memberTools(members, 'win32'), ['conpty']);
   assert.deepEqual(memberTools([{repo: 'ix/tuner', topics: ['ci-c']}], 'linux'), []);
   await assert.rejects(memberTopics([{repo: 'ix/gone'}], {server: 'https://f', get: async () => null}), /ix\/gone: Forgejo returned no topic list/);
+});
+
+test("a world folder is one job's while it builds: two jobs at once never share one, and a failed pull's is removed (ORD-1072)", () => {
+  const slots = fs.mkdtempSync(path.join(os.tmpdir(), 'c-world-slots-')), log = () => {};
+  try {
+    const one = takeWorldFolder('ix/ix', 'release', {slots, pid: 1, now: 1000, log});
+    const two = takeWorldFolder('ix/ix', 'release', {slots, pid: 2, now: 1000, log});
+    assert.deepEqual([one.slot, two.slot], [1, 2]);
+    assert.notEqual(one.folder, two.folder);
+    fs.writeFileSync(path.join(one.folder, 'kept'), 'warm');
+    one.give(true);
+    one.give(false); // once only: a second call changes nothing
+    // The next job takes the warm folder back.
+    const three = takeWorldFolder('ix/ix', 'release', {slots, pid: 3, now: 2000, log});
+    assert.equal(three.slot, 1);
+    assert.equal(fs.readFileSync(path.join(three.folder, 'kept'), 'utf8'), 'warm');
+    // A failed pull's folder is removed, not given back.
+    two.give(false);
+    three.give(true);
+    assert.deepEqual(fs.readdirSync(slots).sort(), ['slot-1']);
+    // A folder taken more than a day ago belongs to a job that died: removed.
+    const dead = takeWorldFolder('ix/ix', 'release', {slots, pid: 4, now: 3000, log});
+    const later = takeWorldFolder('ix/ix', 'release', {slots, pid: 5, now: 3000 + 25 * 3600 * 1000, log});
+    assert.equal(fs.existsSync(dead.folder), false);
+    assert.equal(later.slot, 2);
+    later.give(true);
+    assert.deepEqual(fs.readdirSync(slots).sort(), ['slot-2']);
+  } finally { fs.rmSync(slots, {recursive: true, force: true}); }
 });

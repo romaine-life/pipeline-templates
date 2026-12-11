@@ -20,7 +20,7 @@ import {note, span} from '../rust/measure.mjs';
 import {checkBuiltBy, runAmmon, setupAmmon} from './ammon.mjs';
 import {phase} from './test.mjs';
 import {checkShipped, shippedFiles} from './shipped.mjs';
-import {lastRecord, listFile, pullComponents, recordName, roleRecord, unchanged, unchangedFile, worldArgs, worldFolder, worldOutside} from './world.mjs';
+import {lastRecord, listFile, pullComponents, recordName, roleRecord, unchanged, unchangedFile, takeWorldFolder, worldArgs, worldOutside} from './world.mjs';
 
 const repository = currentRepository(), name = repository.split('/').pop();
 const version = process.env.VERSION, sha = process.env.GITHUB_SHA;
@@ -35,10 +35,16 @@ const measured = async (label, kind, run) => {
   return result;
 };
 const world = fs.existsSync(listFile);
-const folder = world ? worldFolder(repository, 'release') : null;
+// The world's folder is this job's alone while it builds (world.mjs takeWorldFolder), given back when
+// the job ends, or removed if its pull failed.
+const slot = world ? takeWorldFolder(repository, 'release') : null, folder = slot?.folder ?? null;
+if (slot) process.once('exit', () => slot.give(true));
 if (world) {
   const pulled = await measured('pull the components', 'fetch', () => pullComponents(ammon, {folder, env}));
-  if (pulled.status !== 0) throw new Error(`Ammon's pull of ${listFile} exited ${pulled.status}`);
+  if (pulled.status !== 0) {
+    slot.give(false);
+    throw new Error(`Ammon's pull of ${listFile} exited ${pulled.status}`);
+  }
 }
 const stamps = [`VERSION=${version}`, `BUILD_TIME=${process.env.BUILD_TIME}`, `SOURCE_SHA=${sha}`].flatMap(stamp => ['--stamp', stamp]);
 const args = [...(world ? worldArgs({name, folder, jobs: buildJobs(), outside: worldOutside()}) : ['.', '--name', name, '-j', buildJobs()]), '--profile', 'release', '--no-tests', ...stamps];
