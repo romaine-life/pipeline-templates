@@ -62,14 +62,14 @@ test("a pull request anvil opened is asked about again until anvil records its c
     /anvil opened ix\/entry#38, and didn't answer which change holds it: GET \/changes: HTTP 503/);
 });
 
-test("a pull request anvil didn't open is in no change, and isn't waited on", async () => {
+test("a pull request anvil didn't open fails at once unless a change holds it, naming anvil's route", async () => {
   let {get, asked} = fake({pulls: {'ix/entry#38': pull('nelson', sha(1))}, changes: [null]});
-  const said = [];
-  assert.deepEqual(await readChange(options(get, {sleep: async () => assert.fail('waited'), log: line => said.push(line)})), []);
+  await assert.rejects(readChange(options(get, {sleep: async () => assert.fail('waited')})),
+    /ix\/entry#38 was opened by nelson, not anvil, and no anvil change holds it: .*pull-request create --change/);
   assert.equal(asked.filter(url => url.startsWith(anvilBase)).length, 1);
   ({get} = fake({pulls: {'ix/entry#38': pull('nelson', sha(1))}, changes: [new Error('GET /changes: HTTP 502')]}));
-  assert.deepEqual(await readChange(options(get, {sleep: async () => assert.fail('waited'), log: line => said.push(line)})), []);
-  assert.ok(said.some(line => line.startsWith("::warning title=anvil didn't answer::")));
+  await assert.rejects(readChange(options(get, {sleep: async () => assert.fail('waited')})),
+    /ix\/entry#38 was opened by nelson, not anvil, and anvil didn't answer which change holds it \(GET \/changes: HTTP 502\)/);
 });
 
 test("a repository outside the C world's owners isn't asked about", async () => {

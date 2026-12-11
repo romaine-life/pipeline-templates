@@ -4,7 +4,11 @@ name: Suite release dependencies
 # (release/snapshots.mjs); a push that changes release/dependencies.json pins what it adds.
 'on':
   workflow_dispatch: null
+  # The default branch's push alone, as the job's gate (release/ci.yml).
   push:
+    branches:
+    - main
+    - master
     paths:
     - release/dependencies.json
 concurrency:

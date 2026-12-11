@@ -890,7 +890,13 @@ it (`tofu/providers.mjs`). A new provider or version is a change to `providers.t
    on a line of its own, `// waits: <why>`,
    which the rules check accepts in place of the loop it would otherwise refuse.
 5. A new push cancels the out-of-date PR run; a run on the default branch is never
-   cancelled.
+   cancelled. Instead a release only moves forward (kb release-forward-only-nothing-twice,
+   ORD-1105): a push run whose commit is older than the newest release, or that the default
+   branch has moved past once the branch's head has a run of its own, builds nothing
+   (`release.mjs` releaseScope); release-version tags no commit older than the newest tag's,
+   and a pin never moves back (`cluster-service/pin.mjs`). A push to any other branch makes no
+   run of the release, cluster-service, web-app, docs or tofu suites, whose jobs run on the
+   default branch alone.
 6. `default` runs three checks. `check-fetches`; the rules check over a repository's own
    remaining workflows: these rules, and actionlint, so a workflow Forgejo would refuse (a
    context used where it isn't available, an unknown key) fails on the pull request rather
@@ -1002,7 +1008,11 @@ without the services never stands in for a run with them. tuimail's live tests a
   head and built in place of its artifact on the world's list (`c/uses.mjs`, Ammon's `--with`),
   and its head is in the test's fingerprint. anvil records a change only once every one of its
   pull requests is open, so for a pull request anvil opened the job asks again for up to two
-  minutes, then fails. A pull request anvil didn't open builds alone.
+  minutes, then fails. A pull request anvil didn't open fails at once unless a change holds it,
+  naming anvil's route (`pull-request create --change`): a world change lands only through anvil,
+  so a pull request opened by hand would be built and tested for nothing (ORD-1105).
+- **Each check job stops after an hour** (`timeout-minutes: 60`, twice the longest passing one),
+  so a check that runs on without finishing doesn't hold its runner for hours (ORD-1105).
 
 The job ends with where its time went: each phase, each Ammon run with its steps by kind
 (ran, cached, failed), its slowest steps and its tests, and the machine. The same numbers are

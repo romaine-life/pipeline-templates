@@ -11,8 +11,11 @@
 // anvil opens every pull request of a change before it records the change, so a pull request
 // anvil opened that it doesn't hold yet is asked about again, as is anvil not answering, until
 // wait runs out; then the job fails, since built alone it would fail for the wrong reason. A pull
-// request anvil didn't open is in no change: one anvil doesn't hold builds alone, and anvil not
-// answering about it is only warned of.
+// request anvil didn't open is asked about once, and one no change holds fails at once, naming
+// the route: a world change lands only through anvil, so a pull request opened by hand (Nelson's
+// own too) is never merged, and its check built and tested for nothing; anvil's own pull request
+// of the same branch was then built again (15 such on 2026-12-11; ORD-1105, kb
+// release-forward-only-nothing-twice).
 import {request} from '../lib.mjs';
 import {server} from '../companions.mjs';
 import {worldComponent} from './list.mjs';
@@ -38,11 +41,10 @@ export async function readChange({repo, number, token, get = request, base = ser
   for (;;) {
     let failed = null;
     try { change = await get(url, {token, allow404: true}); } catch (error) { failed = error; }
-    if (change || !byAnvil && !failed) break;
-    if (!byAnvil) {
-      log(`::warning title=anvil didn't answer::${id} is built without a change: ${failed.message}`);
-      return [];
-    }
+    if (change) break;
+    if (!byAnvil) throw new Error(`${id} was opened by ${pull?.user?.login || 'someone'}, not anvil, and ${failed
+      ? `anvil didn't answer which change holds it (${failed.message})`
+      : 'no anvil change holds it'}: a world member's change lands only through anvil, so this pull request is never merged and isn't built. Send the branch to anvil instead (\`pull-request create --change\`, or POST ${anvilBase}/changes), and close this one`);
     if (now() >= until) throw new Error(failed
       ? `anvil opened ${id}, and didn't answer which change holds it: ${failed.message}`
       : `anvil opened ${id}, and holds it in no change after ${Math.round(wait / 1000)}s`);

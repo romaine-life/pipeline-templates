@@ -94,6 +94,18 @@ export async function releaseScope(suite) {
     output('build', true);
     return;
   }
+  // Nor does a push run whose commit the default branch has moved past, once the branch's head has
+  // a run of its own: that run releases this commit's changes with the ones after it, and this one
+  // would cut a release the next replaces at once (kb release-forward-only-nothing-twice; ammon's
+  // runs 125 and 135 on 2026-12-11). With no run for the head (a pin merge), this run builds.
+  if (process.env.GITHUB_EVENT_NAME === 'push') {
+    const superseded = await supersededBy(suite, head);
+    if (superseded) {
+      console.log(`${process.env.DEFAULT_BRANCH} has moved on to ${superseded.tip}, whose own run ${superseded.run.html_url || superseded.run.id} releases this commit's changes: nothing is built`);
+      output('build', false);
+      return;
+    }
+  }
   const files = capture('git', ['diff', '--name-only', '-z', '--no-renames', base, 'HEAD']).split('\0').filter(Boolean);
   const job = suite === 'cluster-service' ? 'cluster-service.image' : suite === 'web-app' ? (cfg.web?.staticApp ? 'release.build' : 'web-app.image') : suite === 'docs' ? 'docs.validate' : 'release.build';
   // A change since the release that only edited sources' comments cuts none (comments.mjs, SES-359).
@@ -108,6 +120,22 @@ export async function releaseScope(suite) {
   if (suite === 'release') output('assets-from', !build && manifest && latest && carries(cfg) ? latest.tag_name : '');
   // For each image, whether its inputs changed since the release that built its pinned image.
   if (suite === 'release' && cfg.release?.image === 'cluster') output('image-build', JSON.stringify(Object.fromEntries(clusterImages(cfg.cluster).map(section => [section.image, joinedImageChanged(section)]))));
+}
+// The default branch's head that has moved past commit, and the head's own push run of the suite's
+// ci.yml that will release it, if both are so; null otherwise. A cancelled or skipped run releases
+// nothing, so it is no reason to stand down.
+export async function supersededBy(suite, commit, {branch = process.env.DEFAULT_BRANCH, url = api()} = {}) {
+  if (!branch) return null;
+  const tip = (await request(`${url}/branches/${encodeURIComponent(branch)}`, {allow404: true}))?.commit?.id;
+  if (!tip || tip === commit) return null;
+  // Forgejo's compare of tip...commit counts the commits commit has past their merge base: none
+  // when commit is the tip's ancestor.
+  const compared = await request(`${url}/compare/${tip}...${commit}?files=false&verification=false`, {allow404: true});
+  if (!compared || Number(compared.total_commits ?? compared.commits?.length ?? 1) !== 0) return null;
+  const workflow = `${suite}/ci.yml`;
+  const runs = await request(`${url}/actions/runs?event=push&head_sha=${tip}&workflow_id=${encodeURIComponent(workflow)}`);
+  const run = (runs?.workflow_runs || []).find(found => found.workflow_id === workflow && found.commit_sha === tip && !['cancelled', 'skipped'].includes(found.status));
+  return run ? {tip, run} : null;
 }
 // Whether commit is an ancestor of release, the newest release's commit.
 export function olderThan(commit, release) {
