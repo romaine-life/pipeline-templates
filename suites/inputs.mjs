@@ -201,6 +201,12 @@ export async function scope(suite) {
       if(!process.env.READ_TOKEN)throw new Error("a pull request's companions are read with the job's read token (actions/forgejo-token): READ_TOKEN");
       const {readCompanions}=await import('./companions.mjs');
       companions=await readCompanions({repo: currentRepository(), number: Number(process.env.PR), token: process.env.READ_TOKEN, sameOwner: cCompanions(suite)});
+      // A C world member's pull request is one of an anvil change's, and the change is its set
+      // (c/change.mjs, ORD-1064): the change's other pull requests are companions too.
+      if(suite==='c') {
+        const {readChange,mergeCompanions}=await import('./c/change.mjs');
+        companions=mergeCompanions(companions,await readChange({repo: currentRepository(), number: Number(process.env.PR), token: process.env.READ_TOKEN}));
+      }
     }
     // Whether the repository is in a world (world.mjs), read as anvil reads it, with the same token.
     if(worldReaders.includes(suite)) {
