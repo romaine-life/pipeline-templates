@@ -980,6 +980,15 @@ without the services never stands in for a run with them. tuimail's live tests a
 - **The house checker** (ORD-131; kb c-world-zones-and-rules), once a build of it is pinned in
   `c/test.mjs`. Until then the job warns that no house rules ran.
 - **On Linux**, the tests again under ThreadSanitizer (`--sanitize thread`).
+- **A change's pull requests build together** (`c/change.mjs`, ORD-1064; kb pr-sets-every-layer).
+  A world member's pull request is one of an anvil change's, and the change is its set. The scope
+  job asks anvil which change holds the pull request (`GET /changes?pr=`, with the job's read
+  token). Each of that change's other component pull requests is a companion at its head, beside
+  any the pull request's Forgejo dependencies name. A use that is a companion is cloned at that
+  head and built in place of its artifact on the world's list (`c/uses.mjs`, Ammon's `--with`),
+  and its head is in the test's fingerprint. anvil records a change only once every one of its
+  pull requests is open, so for a pull request anvil opened the job asks again for up to two
+  minutes, then fails. A pull request anvil didn't open builds alone.
 
 The job ends with where its time went: each phase, each Ammon run with its steps by kind
 (ran, cached, failed), its slowest steps and its tests, and the machine. The same numbers are
