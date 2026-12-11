@@ -44,8 +44,11 @@ import {waitingFetch} from '../../actions/waiting-fetch.js';
 // ConPTY pair, ONNX Runtime's DLL and the beat model, checked in a release by shipped.mjs), and a
 // .nupkg unpacked as a zip. 9d24e6a (romaine-life/ammon#27) takes a zip's named folder on Linux,
 // where unzip ends with 11 on the pattern of each member that matches nothing (ONNX Runtime's
-// win-x64 zip, whose include folder every OS compiles against).
-export const ammonPin = {repository: 'romaine-life/ammon', commit: '9d24e6ab32b3fceecb525bb58b9e5e5e06893c4b'};
+// win-x64 zip, whose include folder every OS compiles against). 8263f93 (romaine-life/ammon#28,
+// ORD-926) knows its own release: built with --stamp VERSION it is ammon-<tag>-<os>-x86_64, else a
+// development build, and its report names which; it is the Ammon Ammon's first release is built
+// with, so that release names itself.
+export const ammonPin = {repository: 'romaine-life/ammon', commit: '8263f93c7b52869a9cf0f839f57dbe3bc3e183a6'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
 
