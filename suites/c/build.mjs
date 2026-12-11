@@ -1,5 +1,6 @@
 // A C release's build (the c release toolchain, release-c; release/build.mjs runs it after the
-// pinned files are in dist): the program built by Ammon in release, with its PDB on Windows,
+// pinned files are in dist; a world's pinned files are the outside list's `ship` lines, which
+// Ammon puts beside the program and shipped.mjs checks): the program built by Ammon in release, with its PDB on Windows,
 // stamped with the release's VERSION, BUILD_TIME and SOURCE_SHA through one generated unit
 // (`--stamp`), so a new stamp recompiles that unit and relinks, and nothing else.
 //
@@ -16,6 +17,7 @@ import {buildJobs, currentRepository, kept} from '../lib.mjs';
 import {note, span} from '../rust/measure.mjs';
 import {runAmmon, setupAmmon} from './ammon.mjs';
 import {phase} from './test.mjs';
+import {checkShipped, shippedFiles} from './shipped.mjs';
 import {lastRecord, listFile, pullComponents, recordName, roleRecord, unchanged, unchangedFile, worldArgs, worldFolder, worldOutside} from './world.mjs';
 
 const repository = currentRepository(), name = repository.split('/').pop();
@@ -48,6 +50,14 @@ const files = fs.existsSync(bin) ? fs.readdirSync(bin).filter(file => !file.ends
 if (!files.length) throw new Error(`Ammon's release build left nothing in ${bin}`);
 for (const file of files) fs.copyFileSync(path.join(bin, file), path.join('dist', file));
 console.log(`dist: ${files.join(', ')}`);
+
+// The files the world's list ships beside the program (shipped.mjs: the ConPTY pair, ONNX Runtime,
+// the beat model), each in dist with its pin's bytes, or the release fails.
+const outside = world ? worldOutside() : null;
+if (outside) {
+  const shipped = await checkShipped('dist', shippedFiles(fs.readFileSync(outside, 'utf8')));
+  console.log(shipped.length ? `shipped beside the program, each its pin's: ${shipped.join(', ')}` : 'the outside list ships nothing beside the program');
+}
 
 if (world) {
   const record = roleRecord({root: repository, commit: sha, tag: version, components: built.components, programInputsKey: built.summary?.programInputsKey});

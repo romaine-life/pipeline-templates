@@ -979,9 +979,13 @@ each job:
   toolchain (`c/build.mjs`).
   - It is stamped with the batch's tag. VERSION, BUILD_TIME and SOURCE_SHA go in through
     Ammon's `--stamp`, one generated unit, so only that unit and the link rebuild.
-  - It carries the PDB, the pinned files (`release/dependencies.json`) and the role record
-    (`record.json`: each component's key from Ammon's step hashes, and the program's link
-    inputs).
+  - It carries the PDB, the pinned files and the role record (`record.json`: each component's
+    key from Ammon's step hashes, and the program's link inputs).
+  - The pinned files are the `ship` lines of the world's outside list (`release/outside.pin`;
+    kb c-world-outside-code, world-ships-pinned-files): the ConPTY pair, ONNX Runtime's DLL and
+    the beat model. Ammon puts each beside the program. `c/shipped.mjs` then checks that every
+    file the list ships on Windows is in dist with the bytes its pin gives (the archive's member,
+    fetched and checked by its sha256). A file that is missing or different fails the release.
   - Its files are kept as `prebuilt-<owner>.<repo>-c`.
   - When the program's link inputs are the root's last release's, nothing compiled changed:
     the files are `world-unchanged.json` alone, kept as `world-unchanged`, and anvil lands the
