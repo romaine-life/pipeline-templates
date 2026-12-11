@@ -10,7 +10,7 @@ import {kept, run} from '../lib.mjs';
 import {runAmmon} from './ammon.mjs';
 
 // The c-checker every C job checks with: a commit of romaine-life/c-checker. It moves in a commit
-// here. 6f19566 (main, #39) has every rule recorded so far (the first eleven, STATUS, the prefix from a
+// here. 6f19566 (#39) has every rule recorded so far (the first eleven, STATUS, the prefix from a
 // component's ./prefix, OS calls only in ix/platform, no Windows A calls, the licence, the ways
 // around ix/platform refused, counter-signed-bitwise, _POSIX_C_SOURCE), allows [[gnu::format]],
 // which ix/base's base.h uses, and reads a header with its own commands, so src/*.h's relative
@@ -54,9 +54,12 @@ import {runAmmon} from './ammon.mjs';
 // src/escape.c reads a person's notation at two functions: a typed \e in echo -e and $'...' becomes
 // ESC, and quoting writes ESC back as \E (ORD-662). #38 fills ix/shell's outsider-prefix slot (shell_):
 // the programs typed at it start through platform_run_outsider from any of its files (ORD-769).
-// 6f19566 (main, #39) lets ix/source's two real-client tests start the real git and forgejo-runner,
-// on loopback only, in the test's folder: test/git_test.c and test/runner_test.c (ORD-982).
-export const checkerPin = {repository: 'romaine-life/c-checker', commit: '6f19566ac50ce30764f489bc4934126df804980c'};
+// #39 lets ix/source's two real-client tests start the real git and forgejo-runner, on loopback
+// only, in the test's folder: test/git_test.c and test/runner_test.c (ORD-982).
+// c421d3d (main, #41) adds the stdio rule: a world command's streams are ix/platform's, so a
+// component reads and writes stdin, stdout and stderr only through it, and its output reaches the
+// streams the command was handed (ORD-1015).
+export const checkerPin = {repository: 'romaine-life/c-checker', commit: 'c421d3dd2d839ae884b7037e34ef9fc5ae7de7cc'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
 
