@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {readReport, toolchainPin} from '../c/ammon.mjs';
-import {ammonHomeName, costLines, costReport, ownSources, sanitizerEnv} from '../c/test.mjs';
+import {ammonHomeName, costLines, costReport, ownSources, sanitizerEnv, testKey, toolsKey} from '../c/test.mjs';
 import {buildInputs} from '../build-inputs.mjs';
 import {relevant} from '../input-patterns.mjs';
 import fs from 'node:fs';
@@ -122,6 +122,11 @@ test('a C component with a service- topic runs its Linux tests with the services
   assert.equal(ammonHomeName({CI_SERVICE_NETWORK: 'x'}, ['hexdump']), 'ammon-services-hexdump');
   // In sorted order, whatever order the topics gave, so a pull request's home is the batch's.
   assert.equal(ammonHomeName({}, ['hexdump', 'bash']), ammonHomeName({}, ['bash', 'hexdump']));
+  // With an Ammon that takes --test-key, the tools are in the component's test runs' keys instead,
+  // and the home is plain ammon (ORD-1072).
+  assert.equal(toolsKey(['hexdump', 'bash']), `bash-${testToolDefs.bash.version}+hexdump`);
+  assert.deepEqual(testKey('ix/shell', ['hexdump', 'bash']), ['--test-key', `ix/shell=bash-${testToolDefs.bash.version}+hexdump`]);
+  assert.deepEqual(testKey('ix/tuner', []), []);
   // Without one, nothing changes: both platforms' own jobs.
   assert.deepEqual(testJobs('c', resolve({suites: ['c']}, [], 'ix/trial'), () => true), {platforms: ['ubuntu-latest', 'windows-latest'], linux: true, windows: true, services: false});
 });

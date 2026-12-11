@@ -270,13 +270,27 @@ export function ammonToolchainPin(ammon) {
   return toolchainPin(printed.stdout);
 }
 
+// The first Ammon release that takes --test-key COMPONENT=TEXT, a test tool in the keys of its
+// users' test runs alone (ORD-1072). With it, a job's home isn't named by its tools (c/test.mjs
+// ammonHomeName). The tag of a pin's release name: ammon-<tag>-<os>-x86_64.
+export const testKeyRelease = 'v0.1.3';
+const tagParts = tag => /^v(\d+)\.(\d+)\.(\d+)$/.exec(tag)?.slice(1).map(Number) ?? null;
+export function takesTestKey(release) {
+  const have = tagParts(/^ammon-(.+)-(?:windows|linux|macos)-x86_64$/.exec(release?.name || '')?.[1] || ''), want = tagParts(testKeyRelease);
+  if (!have) return false;
+  for (let i = 0; i < 3; i++) if (have[i] !== want[i]) return have[i] > want[i];
+  return true;
+}
+
 // The pinned Ammon ready to run on this runner, with the toolchain it pins, each kept.
 // phase(name, label, fn) times each (test.mjs's phase); cwd is the checkout it builds (whose own
-// release/ammon.pin, if any, it reads). Returns {ammon, home, toolchain, release: the pin's
-// fields for this OS, pinned: resolveAmmon's, line: describe's}.
+// release/ammon.pin, if any, it reads); home is the home's folder, or a function of the release
+// that gives it. Returns {ammon, home, toolchain, release: the pin's fields for this OS, pinned:
+// resolveAmmon's, line: describe's}.
 export async function setupAmmon({phase = (name, label, fn) => fn(), home = process.env.AMMON_HOME || kept('ammon'), cwd = process.cwd(), log = console.log, resolve = resolveAmmon, install = installAmmon} = {}) {
   const pinned = await phase('fetch', 'Ammon pin', () => resolve({cwd}));
   const release = ammonRelease(pinned.text);
+  if (typeof home === 'function') home = home(release);
   const {ammon, fetched} = await phase('fetch', 'Ammon', () => install(release));
   log(fetched ? `Ammon: fetched ${release.name} into ${path.dirname(ammon)}` : `Ammon: kept ${ammon}`);
   const pin = ammonToolchainPin(ammon), line = describe(release, pinned, pin);

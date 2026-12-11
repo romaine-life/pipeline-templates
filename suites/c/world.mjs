@@ -33,8 +33,8 @@ import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {buildJobs, currentRepository, hash, kept, output, request, suiteCommit, suites} from '../lib.mjs';
 import {measureFile, note, readRecords, span, startMeasure} from '../rust/measure.mjs';
-import {runAmmon, setupAmmon} from './ammon.mjs';
-import {ammonHomeName, costLines, costReport, phase, sanitizerEnv} from './test.mjs';
+import {runAmmon, setupAmmon, takesTestKey} from './ammon.mjs';
+import {ammonHomeName, costLines, costReport, phase, sanitizerEnv, testKey} from './test.mjs';
 import {config} from '../config.mjs';
 import {platformTools, testToolEnvironment} from '../rust/tools.mjs';
 import {digestPattern, listFile, outsideFile, parseComponents, repoPattern, versionPattern} from './list.mjs';
@@ -245,10 +245,15 @@ export async function plan({repository = currentRepository(), sha = process.env.
 // move tests read IX_TEST_CONPTY, shell's comparison cases BASH_PATH (ORD-1066). members is
 // [{repo, topics}].
 export function memberTools(members, platform = process.platform) {
-  const names = new Set();
-  for (const {repo, topics} of members) for (const name of config(repo, topics, {files: [], read: () => null}).c?.testTools || []) names.add(name);
-  return platformTools([...names].sort(), platform);
+  return [...new Set(toolsByMember(members, platform).flatMap(member => member.tools))].sort();
 }
+// Each member's own tools on platform, for those with any: [{repo, tools}].
+export function toolsByMember(members, platform = process.platform) {
+  return members.map(({repo, topics}) => ({repo, tools: platformTools([...(config(repo, topics, {files: [], read: () => null}).c?.testTools || [])].sort(), platform)}))
+    .filter(member => member.tools.length);
+}
+// The --test-key arguments for a batch: each member's tools in its own test runs' keys alone.
+export const memberTestKeys = (members, platform = process.platform) => toolsByMember(members, platform).flatMap(({repo, tools}) => testKey(repo, tools));
 
 // Each listed component's topics, read from Forgejo with the job's read token, a few at a time.
 export async function memberTopics(components, {server = process.env.GITHUB_SERVER_URL || forgejo, get = (address, options = {}) => request(address, {...options, token: registryToken()})} = {}) {
@@ -269,12 +274,14 @@ export async function test({platform = process.platform} = {}) {
   const repository = currentRepository(), name = repository.split('/').pop(), linux = platform === 'linux';
   await ammonJob(`c world ${platform}`, async failures => {
     const batch = parseBatch(process.env.LIST);
-    // Ammon's home is named by the tools, as a component's is (c/test.mjs ammonHomeName): a pass
-    // cached without a tool never stands in for a run with it.
-    const tools = memberTools(await memberTopics(parseComponents(fs.readFileSync(listFile, 'utf8'))), platform);
-    const home = process.env.AMMON_HOME || kept(ammonHomeName(process.env, tools));
+    // Each member's tools are in its own test runs' keys (c/test.mjs testKey), so the home is the
+    // one every job warms; an Ammon older than --test-key gets one named by the tools, as before.
+    const members = await memberTopics(parseComponents(fs.readFileSync(listFile, 'utf8')));
+    const tools = memberTools(members, platform);
+    const {ammon, release, home} = await setupAmmon({phase,
+      home: pin => process.env.AMMON_HOME || kept(ammonHomeName(process.env, takesTestKey(pin) ? [] : tools))});
+    const keyed = takesTestKey(release) ? memberTestKeys(members, platform) : [];
     const env = {AMMON_HOME: home, ...sanitizerEnv(platform), ...testToolEnvironment(tools, platform)};
-    const {ammon} = await setupAmmon({phase, home});
     const slot = takeWorldFolder(repository, 'test'), {folder} = slot;
     process.once('exit', () => slot.give(true));
     const ammonRun = async (label, args, {pull = false} = {}) => {
@@ -290,7 +297,7 @@ export async function test({platform = process.platform} = {}) {
     };
     const pulled = await ammonRun('pull the components', ['pull', listFile, '--into', folder], {pull: true});
     if (pulled.status !== 0) return slot.give(false);
-    const args = [...worldArgs({name, folder, jobs: buildJobs(), outside: worldOutside()}), '--test-all'];
+    const args = [...worldArgs({name, folder, jobs: buildJobs(), outside: worldOutside()}), '--test-all', ...keyed];
     await ammonRun(linux ? 'build, and tests under ASan, LSan and UBSan' : 'build, and tests under ASan and UBSan', args);
     if (linux) await ammonRun('tests under TSan', [...args, '--sanitize', 'thread']);
   });
