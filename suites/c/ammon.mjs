@@ -39,8 +39,11 @@ import {waitingFetch} from '../../actions/waiting-fetch.js';
 // bounded cache: a hit marks its entry used, a build that takes the cache past its cap
 // (AMMON_CACHE_CAP, runnerCacheCap below) removes the least recently used entries, never one
 // another build is reading, and `ammon cache prune` (romaine-life/ammon#23, 7fd7931, ORD-411).
-// b3ae7c1 (romaine-life/ammon#24) is the config folders on users' compiles.
-export const ammonPin = {repository: 'romaine-life/ammon', commit: 'b3ae7c118a371427a9f2daa4c4e5fc2bf4d2a119'};
+// b3ae7c1 (romaine-life/ammon#24) is the config folders on users' compiles. c7064d4
+// (romaine-life/ammon#26, ORD-895) is a pin's `ship` files beside the program (the world's
+// ConPTY pair, ONNX Runtime's DLL and the beat model, checked in a release by shipped.mjs), and a
+// .nupkg unpacked as a zip.
+export const ammonPin = {repository: 'romaine-life/ammon', commit: 'c7064d493001b3e2b83b1e141aeb3a52ad550e11'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
 
