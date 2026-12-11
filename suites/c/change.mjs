@@ -14,9 +14,13 @@
 // request anvil didn't open is in no change: one anvil doesn't hold builds alone, and anvil not
 // answering about it is only warned of.
 import {request} from '../lib.mjs';
-import {anvil, isAnvilUser} from '../release/prior-build.mjs';
 import {server} from '../companions.mjs';
 import {worldComponent} from './list.mjs';
+
+// anvil, and its Forgejo user under either name (release/prior-build.mjs names them too; that
+// module isn't imported here, since the scope job's code mustn't reach the release's writes).
+export const anvil = 'https://anvil.home.romaine.life';
+const isAnvilUser = login => login === 'merge-queue' || login === 'anvil';
 
 const commit = /^[0-9a-f]{40,64}$/;
 
