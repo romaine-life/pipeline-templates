@@ -8,7 +8,9 @@
 // The check is the release's own, made after the build: each file the list ships on this OS is
 // in dist, and its bytes are the pinned archive's member (or the pinned file itself), fetched
 // here through Artifact Keeper and checked by the pin's sha256. A file missing, or different from
-// what its pin gives, fails the release: nothing ships that isn't the pin's.
+// what its pin gives, fails the release: nothing ships that isn't the pin's. Ammon installs only the
+// libraries a component uses, so a ship line whose library no component uses fails too: a pinned
+// file with no user goes from the list.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

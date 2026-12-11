@@ -42,8 +42,10 @@ import {waitingFetch} from '../../actions/waiting-fetch.js';
 // b3ae7c1 (romaine-life/ammon#24) is the config folders on users' compiles. c7064d4
 // (romaine-life/ammon#26, ORD-895) is a pin's `ship` files beside the program (the world's
 // ConPTY pair, ONNX Runtime's DLL and the beat model, checked in a release by shipped.mjs), and a
-// .nupkg unpacked as a zip.
-export const ammonPin = {repository: 'romaine-life/ammon', commit: 'c7064d493001b3e2b83b1e141aeb3a52ad550e11'};
+// .nupkg unpacked as a zip. 9d24e6a (romaine-life/ammon#27) takes a zip's named folder on Linux,
+// where unzip ends with 11 on the pattern of each member that matches nothing (ONNX Runtime's
+// win-x64 zip, whose include folder every OS compiles against).
+export const ammonPin = {repository: 'romaine-life/ammon', commit: '9d24e6ab32b3fceecb525bb58b9e5e5e06893c4b'};
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
 
