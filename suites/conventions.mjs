@@ -23,11 +23,13 @@ export const serviceImages = {
 // check-test-linux's place. The C suite's since tuimail's live tests (ORD-550).
 export const serviceSuites = ['go', 'rust', 'c'];
 
-// Tools a repository's Linux tests need beyond the runner's image, each selected by a
-// test-tool-<name> topic (topics.mjs) and set up before its tests (rust/tools.mjs): apt packages
-// of the runner's Ubuntu, or a prebuilt package pinned by its path in Artifact Keeper's Ubuntu
-// cache and its sha256, unpacked into the job's own temporary folder, with `env` naming the
-// variable that points the tests at its `program`. Nothing is built, and nothing is kept.
+// Tools a repository's tests need beyond the runner's image, each selected by a test-tool-<name>
+// topic (topics.mjs) and set up before its tests (rust/tools.mjs). On Linux: apt packages of the
+// runner's Ubuntu, or a prebuilt package pinned by its path in Artifact Keeper's Ubuntu cache and
+// its sha256, unpacked into the job's own temporary folder, with `env` naming the variable that
+// points the tests at its `program`. On Windows (`windows: true`): a NuGet package pinned by its
+// path in Artifact Keeper's NuGet feed and its sha256, whose `files` (name: member) are unpacked
+// into one folder of the job's that `env` names. Nothing is built, and nothing is kept.
 export const testToolDefs = {
   // hexdump, which brush's bash-comparison cases call to show bytes (ordos/shell, ORD-45).
   hexdump: {apt: ['bsdextrautils']},
@@ -36,6 +38,17 @@ export const testToolDefs = {
   // libc6 >= 2.38; the runner's Ubuntu 24.04 has 2.39): unpacked on Ubuntu 24.04 it runs as
   // 5.3.9(1)-release. The sha256 is the archive index's.
   bash: {version: '5.3.9', deb: 'debian/ubuntu/pool/main/b/bash/bash_5.3-2ubuntu1_amd64.deb', sha256: '82d4aba3490578089d399921bf6444ad848468a23f2cb37262625b28e3615a76', program: 'usr/bin/bash', env: 'BASH_PATH'},
+  // The ConPTY pair a move on Windows needs beside the world's build, since panes move only on
+  // conpty.dll's consoles: ix/entry's move tests put it beside each build they move between
+  // (ORD-854). The package ix/ix's release/dependencies.json pins, by the same path and sha256.
+  conpty: {
+    version: '1.25.261109001',
+    windows: true,
+    nupkg: 'nuget/nuget/v3/flatcontainer/microsoft.windows.console.conpty/1.25.261109001/microsoft.windows.console.conpty.1.25.261109001.nupkg',
+    sha256: '3d77f535df848e44225c2a8912ac844fecb23f3057732b639f3034b587496f09',
+    files: {'conpty.dll': 'runtimes/win-x64/native/conpty.dll', 'OpenConsole.exe': 'build/native/runtimes/x64/OpenConsole.exe'},
+    env: 'IX_TEST_CONPTY',
+  },
 };
 
 // The cluster-service smoke test's own containers (cluster-service/smoke.mjs): each pod's network

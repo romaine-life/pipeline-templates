@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {testToolEnvironment} from '../rust/tools.mjs';
+import {platformTools, testToolEnvironment} from '../rust/tools.mjs';
 import {testToolDefs} from '../conventions.mjs';
 
 // What the step runs, with run() recorded instead of run.
@@ -15,8 +15,36 @@ test('no test-tool topic sets nothing up', () => {
   assert.deepEqual(recorded(undefined, 'linux'), {env: {}, calls: []});
 });
 
-test('test tools are set up on Linux only', () => {
+test('each test tool is set up on its own platform only', () => {
   assert.deepEqual(recorded(['bash', 'hexdump'], 'win32'), {env: {}, calls: []});
+  assert.deepEqual(recorded(['conpty'], 'linux'), {env: {}, calls: []});
+  assert.deepEqual(platformTools(['bash', 'conpty', 'hexdump'], 'linux'), ['bash', 'hexdump']);
+  assert.deepEqual(platformTools(['bash', 'conpty', 'hexdump'], 'win32'), ['conpty']);
+  assert.deepEqual(platformTools(['bash', 'conpty'], 'darwin'), []);
+});
+
+test('a NuGet package is unpacked on Windows, checked by its sha256, its files in one folder the tests are pointed at', () => {
+  const saved = process.env.RUNNER_TEMP;
+  process.env.RUNNER_TEMP = 'C:\\runner\\_temp';
+  try {
+    const {env, calls} = recorded(['conpty'], 'win32');
+    assert.equal(calls.length, 1);
+    const [call] = calls;
+    const conpty = testToolDefs.conpty;
+    assert.equal(call.command, 'pwsh');
+    assert.equal(call.env.URL, `https://artifacts.home.romaine.life/${conpty.nupkg}`);
+    assert.equal(call.env.SHA256, conpty.sha256);
+    assert.equal(call.env.DIR, 'C:\\runner\\_temp\\test-tools\\conpty-1.25.261109001');
+    assert.equal(call.env.FILES, 'conpty.dll=runtimes/win-x64/native/conpty.dll;OpenConsole.exe=build/native/runtimes/x64/OpenConsole.exe');
+    assert.match(call.args.at(-1), /Get-FileHash -Algorithm SHA256/);
+    assert.deepEqual(env, {IX_TEST_CONPTY: 'C:\\runner\\_temp\\test-tools\\conpty-1.25.261109001'});
+  } finally {
+    if (saved === undefined) delete process.env.RUNNER_TEMP; else process.env.RUNNER_TEMP = saved;
+  }
+});
+
+test('conpty is the package ix/ix\'s release pins', () => {
+  assert.match(testToolDefs.conpty.nupkg, new RegExp(`/${testToolDefs.conpty.version}/microsoft\\.windows\\.console\\.conpty\\.${testToolDefs.conpty.version.replaceAll('.', '\\.')}\\.nupkg$`));
 });
 
 test('apt tools are installed in one go, and a prebuilt package is unpacked for the job and pointed at', () => {

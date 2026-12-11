@@ -43,7 +43,7 @@ import {parseCompanions} from '../companions.mjs';
 import {buildChecker, checkerArgs, checkerHome, checkerPin, checkerSource, componentFiles} from './checker.mjs';
 import {config} from '../config.mjs';
 import {testToolDefs} from '../conventions.mjs';
-import {testToolEnvironment} from '../rust/tools.mjs';
+import {platformTools, testToolEnvironment} from '../rust/tools.mjs';
 
 export {checkerPin};
 
@@ -181,8 +181,9 @@ async function main() {
   // Where the uses are put for this job's builds, removed when it ends.
   let usesFolder = null;
   try {
-    // The tools its test-tool- topics select, for its tests on Linux (rust/tools.mjs).
-    const tools = linux ? config().c?.testTools || [] : [];
+    // The tools its test-tool- topics select for this platform's tests (rust/tools.mjs): bash on
+    // Linux, ConPTY on Windows.
+    const tools = platformTools(config().c?.testTools);
     const home = process.env.AMMON_HOME || kept(ammonHomeName(process.env, tools));
     const env = {AMMON_HOME: home, ...sanitizerEnv(), ...testToolEnvironment(tools)};
     const jobs = buildJobs();

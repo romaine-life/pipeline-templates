@@ -198,12 +198,23 @@ test("the Rust tests' tools are the convention's, as the topics select them", ()
   assert.equal(resolve({suites: ['rust']}, ['test-tool-bash']).c, undefined);
   assert.ok(isSettingTopic('test-tool-bash') && validTopic('test-tool-hexdump'));
   for (const tool of Object.values(testToolDefs)) {
-    assert.ok(tool.apt || tool.deb, 'each tool is apt packages or a prebuilt package');
+    assert.ok(tool.apt || tool.deb || tool.nupkg, 'each tool is apt packages, a prebuilt package or a NuGet package');
     if (tool.deb) {
       assert.match(tool.deb, /^debian\/ubuntu\/pool\/[\w./+-]+\.deb$/);
       assert.match(tool.sha256, /^[0-9a-f]{64}$/);
       assert.match(tool.env, /^[A-Z_]+$/);
       assert.ok(tool.version && tool.program);
     }
+    // A NuGet package is Windows' (rust/tools.mjs), its files named, from Artifact Keeper's NuGet feed.
+    if (tool.nupkg) {
+      assert.equal(tool.windows, true);
+      assert.match(tool.nupkg, /^nuget\/nuget\/v3\/flatcontainer\/[\w./-]+\.nupkg$/);
+      assert.match(tool.sha256, /^[0-9a-f]{64}$/);
+      assert.match(tool.env, /^[A-Z_]+$/);
+      assert.ok(tool.version && Object.keys(tool.files).length);
+    }
   }
+  // A C component's Windows tests get ConPTY's pair beside the builds they move between (ORD-854).
+  assert.deepEqual(resolve({suites: ['c']}, ['test-tool-conpty']).c.testTools, ['conpty']);
+  assert.ok(isSettingTopic('test-tool-conpty'));
 });
