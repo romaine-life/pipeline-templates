@@ -10,7 +10,7 @@ import {zipSync} from 'fflate';
 import {hash} from '../lib.mjs';
 import {fingerprint} from '../fingerprints.mjs';
 import {usesAmmon} from '../inputs.mjs';
-import {ammonPinned, ammonRelease, checkBuiltBy, installAmmon, pruneAge, pruneFile, readClock, readReport, resolveAmmon, runnerCacheCap, takesTestKey, tendHome, testKeyRelease, tick} from '../c/ammon.mjs';
+import {ammonPinned, ammonRelease, checkBuiltBy, installAmmon, mintStoreToken, pruneAge, pruneFile, readClock, readReport, resolveAmmon, runnerCacheCap, storeRole, storeTokenRelease, storeWriter, takesStoreToken, takesTestKey, tendHome, testKeyRelease, tick} from '../c/ammon.mjs';
 
 const keeper = 'https://artifacts.home.romaine.life/general/snapshots/romaine-life/ammon/v1.2.0';
 const zipOf = (name, files) => Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([file, data]) => [`${name}/${file}`, Buffer.from(data)]))));
@@ -149,4 +149,71 @@ test('an Ammon from testKeyRelease on takes --test-key; an older one, or an unre
   assert.equal(takesTestKey({name: 'ammon-v0.10.0-windows-x86_64'}), true);
   assert.equal(takesTestKey({name: 'ammon-dev-linux-x86_64'}), false);
   assert.equal(takesTestKey(null), false);
+});
+
+test("the house build cache: an Ammon from storeTokenRelease on writes it; an older one doesn't (ORD-1075)", () => {
+  const named = tag => ({name: `ammon-${tag}-windows-x86_64`});
+  assert.equal(storeTokenRelease, 'v0.1.2');
+  assert.equal(takesStoreToken(named('v0.1.2')), true);
+  assert.equal(takesStoreToken(named('v0.1.10')), true);
+  assert.equal(takesStoreToken(named('v0.1.1')), false);
+  assert.equal(takesStoreToken({name: 'ammon-dev-linux-x86_64'}), false);
+  assert.equal(takesStoreToken(null), false);
+});
+
+test("a pull request's job writes as ammon-store-pr, every other as ammon-store (ORD-1075)", () => {
+  assert.equal(storeRole({GITHUB_EVENT_NAME: 'pull_request'}), 'ammon-store-pr');
+  assert.equal(storeRole({GITHUB_EVENT_NAME: 'push'}), 'ammon-store');
+  assert.equal(storeRole({GITHUB_EVENT_NAME: 'workflow_dispatch'}), 'ammon-store');
+  assert.equal(storeRole({}), 'ammon-store');
+});
+
+test("the store's token: signed in as the job's role, read, and the sign-in given back (ORD-1075)", async () => {
+  const calls = [];
+  const call = async (url, {method = 'GET', token, body}) => {
+    calls.push({url: url.replace('https://bao.home.romaine.life', ''), method, token, body});
+    if (url.endsWith('/login')) return {auth: {client_token: 'signed-in'}};
+    if (url.endsWith('/identity/oidc/token/ammon-store')) return {data: {token: 'the-store-token'}};
+    return null;
+  };
+  const token = async (aud, env) => `jwt-for-${aud}-${env.GITHUB_EVENT_NAME}`;
+  assert.equal(await mintStoreToken({env: {GITHUB_EVENT_NAME: 'pull_request'}, call, token}), 'the-store-token');
+  assert.deepEqual(calls, [
+    {url: '/v1/auth/forgejo/login', method: 'POST', token: undefined, body: {role: 'ammon-store-pr', jwt: 'jwt-for-openbao-pull_request'}},
+    {url: '/v1/identity/oidc/token/ammon-store', method: 'GET', token: 'signed-in', body: undefined},
+    {url: '/v1/auth/token/revoke-self', method: 'POST', token: 'signed-in', body: undefined},
+  ]);
+});
+
+test("a writer hands Ammon --store-token, renews the file while Ammon runs, and removes it after (ORD-1075)", async () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'store-writer-'));
+  try {
+    const env = {ACTIONS_ID_TOKEN_REQUEST_URL: 'https://forgejo.example/token?x', RUNNER_TEMP: temp};
+    const release = {name: 'ammon-v0.1.2-linux-x86_64'};
+    let minted = 0;
+    const mint = async () => `token-${++minted}`;
+    const writer = await storeWriter(release, {env, mint, log: () => {}, every: 20});
+    assert.equal(writer.args[0], '--store-token');
+    const file = writer.args[1];
+    assert.equal(fs.readFileSync(file, 'utf8'), 'token-1');
+    await new Promise(resolve => setTimeout(resolve, 90));
+    assert.ok(minted >= 2, `renewed ${minted - 1} times`);
+    assert.equal(fs.readFileSync(file, 'utf8'), `token-${minted}`);
+    writer.stop();
+    assert.equal(fs.existsSync(path.dirname(file)), false);
+    const after = minted;
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.equal(minted, after, 'no renewal after stop');
+  } finally { fs.rmSync(temp, {recursive: true, force: true}); }
+});
+
+test("a job that can't write builds without --store-token, and a refused sign-in is said once (ORD-1075)", async () => {
+  const env = {ACTIONS_ID_TOKEN_REQUEST_URL: 'https://forgejo.example/token?x'};
+  const never = async () => { throw new Error('minted'); };
+  assert.deepEqual((await storeWriter({name: 'ammon-v0.1.1-linux-x86_64'}, {env, mint: never})).args, []);
+  assert.deepEqual((await storeWriter({name: 'ammon-v0.1.2-linux-x86_64'}, {env: {}, mint: never})).args, []);
+  const said = [];
+  const refused = await storeWriter({name: 'ammon-v0.1.2-linux-x86_64'}, {env, log: line => said.push(line), mint: async () => { throw new Error('OpenBao sign-in as ammon-store: HTTP 400'); }});
+  assert.deepEqual(refused.args, []);
+  assert.deepEqual(said, ['Not writing the house build cache: OpenBao sign-in as ammon-store: HTTP 400']);
 });

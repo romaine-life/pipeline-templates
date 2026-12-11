@@ -966,6 +966,16 @@ without the services never stands in for a run with them. tuimail's live tests a
     home is pruned of entries no build used in the last day of activity (`ammon cache prune
     --older-than`, `tendHome`), where an idle spell of more than an hour doesn't count, so a quiet
     weekend never empties it. Each home keeps that clock in `ci-prune.json`.
+  - **The house store** (ORD-1075; romaine-life/ammon's README, The house store). Every build
+    reads upstairspc's `ammon cache serve` after its own home, at the address its machine names:
+    `/etc/ammon/store` on the cluster runner, `%ProgramData%\ammon\store` on a home PC. Only the
+    checks (`ci.yml`) and a world's batch (`world.yml`) write to it. Before each build (not a
+    pull), the job signs in to OpenBao with its own Forgejo identity: a pull request's job as
+    `ammon-store-pr` (ix/* only), any other as `ammon-store`. It reads the hour's token
+    `identity/oidc/token/ammon-store` into a file and gives Ammon `--store-token` (`storeWriter`).
+    The token is renewed in that file every half hour while Ammon runs, and Ammon reads the file
+    before each entry it writes. A job OpenBao refuses, or an Ammon older than `storeTokenRelease`,
+    builds as before: it reads the store and writes nothing.
   - **A release** is built only by the pinned Ammon. Ammon's report names the Ammon that ran, and
     a C release whose report names another, or `development` (built from source), is refused
     (`c/build.mjs`).

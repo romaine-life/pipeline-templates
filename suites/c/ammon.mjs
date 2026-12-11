@@ -23,6 +23,8 @@ import {childEnvironment, hash, kept, request, run} from '../lib.mjs';
 import {tar} from '../tools.mjs';
 import {waitingFetch} from '../../actions/waiting-fetch.js';
 import {ammonFile, outsideList} from './list.mjs';
+import {jobToken} from '../forgejo-token.mjs';
+import {bao, call as baoCall} from '../openbao.mjs';
 
 const forgejo = 'https://forgejo.romaine.life';
 const exe = process.platform === 'win32' ? '.exe' : '';
@@ -230,16 +232,74 @@ export function tendHome(ammon, home, {start, end = Date.now(), env = {}, prune 
   return {age, pruned: due};
 }
 
+// The house build cache (ORD-1075; romaine-life/ammon's README, The house store): every build
+// reads upstairspc's `ammon cache serve` after its own home, at the address the machine names
+// (/etc/ammon/store on the cluster runner, %ProgramData%\ammon\store on a home PC), and only CI's
+// builds write to it. A writer gives Ammon --store-token, a file holding the store's token, which
+// nelsong6/openbao signs for this job alone: the job signs in with its own Forgejo identity as
+// ammon-store (a push, dispatch or schedule of this suite's ci.yml or world.yml from
+// pipeline-templates' main) or ammon-store-pr (an ix/* pull request's), and reads
+// identity/oidc/token/ammon-store, an hour's token whose `job` claim is the job's Forgejo subject.
+// The store keeps what main, anvil/world and tags wrote apart, for release builds. Ammon reads the
+// file before each entry it writes, so the token is renewed in it every half hour while Ammon
+// runs. A job that isn't admitted, or an Ammon older than storeTokenRelease, builds as before,
+// reading the store and writing nothing.
+export const storeTokenRelease = 'v0.1.2';
+export const storeRenewEvery = 30 * 60 * 1000;
+export const storeRole = (env = process.env) => env.GITHUB_EVENT_NAME === 'pull_request' ? 'ammon-store-pr' : 'ammon-store';
+export const takesStoreToken = release => releaseAtLeast(release, storeTokenRelease);
+
+// One store token: signed in as storeRole, the token read, the five-minute sign-in given back.
+export async function mintStoreToken({env = process.env, call = baoCall, token = jobToken} = {}) {
+  const role = storeRole(env);
+  const login = await call(`${bao}/v1/auth/forgejo/login`, {method: 'POST', body: {role, jwt: await token('openbao', env)}, what: `sign-in as ${role}`});
+  const signedIn = login.auth.client_token;
+  try {
+    const read = await call(`${bao}/v1/identity/oidc/token/ammon-store`, {token: signedIn, what: "read of the house build cache's token"});
+    return read.data.token;
+  } finally {
+    await call(`${bao}/v1/auth/token/revoke-self`, {method: 'POST', token: signedIn, what: 'token revoke'}).catch(() => {});
+  }
+}
+
+// The writer for one Ammon run of release (the pin's fields): {args: Ammon's --store-token, stop()},
+// or no args when this job doesn't write. Never fails the job: a refused sign-in is said once.
+export async function storeWriter(release, {env = process.env, mint = mintStoreToken, log = console.log, every = storeRenewEvery} = {}) {
+  const none = {args: [], stop() {}};
+  if (!takesStoreToken(release) || !env.ACTIONS_ID_TOKEN_REQUEST_URL) return none;
+  let token;
+  try { token = await mint({env}); } catch (error) {
+    log(`Not writing the house build cache: ${error.message}`);
+    return none;
+  }
+  const dir = fs.mkdtempSync(path.join(env.RUNNER_TEMP || os.tmpdir(), 'ammon-store-')), file = path.join(dir, 'token');
+  const write = text => {
+    const part = `${file}.part`;
+    fs.writeFileSync(part, text, {mode: 0o600});
+    fs.renameSync(part, file);
+  };
+  write(token);
+  let stopped = false;
+  const renew = () => mint({env}).then(text => { if (!stopped) write(text); })
+    .catch(error => { if (!stopped) log(`The house build cache's token wasn't renewed: ${error.message}`); });
+  const timer = setInterval(renew, every);
+  timer.unref?.();
+  return {args: ['--store-token', file], stop() { stopped = true; clearInterval(timer); fs.rmSync(dir, {recursive: true, force: true}); }};
+}
+
 // One Ammon run, its output passed through as it comes, and its report read: {status, steps,
-// summary}. A build (not a pull) tends its home after it (tendHome).
-export function runAmmon(ammon, args, {cwd = process.cwd(), env = {}} = {}) {
+// summary}. A build (not a pull) tends its home after it (tendHome), and, given the pin's release,
+// writes the house build cache when this job may (storeWriter).
+export async function runAmmon(ammon, args, {cwd = process.cwd(), env = {}, release = null, writer = storeWriter} = {}) {
   const report = path.join(fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'ammon-report-')), 'report.jsonl');
   const capped = {AMMON_CACHE_CAP: process.env.AMMON_CACHE_CAP || runnerCacheCap, ...env};
+  const store = release && args[0] !== 'pull' ? await writer(release) : {args: [], stop() {}};
   const start = Date.now();
   return new Promise((resolve, reject) => {
-    const child = spawn(ammon, [...args, '--report', report], {cwd, env: childEnvironment(capped), stdio: 'inherit', windowsHide: true});
-    child.on('error', reject);
+    const child = spawn(ammon, [...args, ...store.args, '--report', report], {cwd, env: childEnvironment(capped), stdio: 'inherit', windowsHide: true});
+    child.on('error', error => { store.stop(); reject(error); });
     child.on('close', status => {
+      store.stop();
       let read = {steps: [], components: [], summary: null};
       try { read = readReport(fs.readFileSync(report, 'utf8')); } catch { /* no report: Ammon stopped before writing one */ }
       fs.rmSync(path.dirname(report), {recursive: true, force: true});
@@ -275,12 +335,14 @@ export function ammonToolchainPin(ammon) {
 // ammonHomeName). The tag of a pin's release name: ammon-<tag>-<os>-x86_64.
 export const testKeyRelease = 'v0.1.3';
 const tagParts = tag => /^v(\d+)\.(\d+)\.(\d+)$/.exec(tag)?.slice(1).map(Number) ?? null;
-export function takesTestKey(release) {
-  const have = tagParts(/^ammon-(.+)-(?:windows|linux|macos)-x86_64$/.exec(release?.name || '')?.[1] || ''), want = tagParts(testKeyRelease);
+// Whether the pin's release is tag or later; a name that isn't a release's is never.
+export function releaseAtLeast(release, tag) {
+  const have = tagParts(/^ammon-(.+)-(?:windows|linux|macos)-x86_64$/.exec(release?.name || '')?.[1] || ''), want = tagParts(tag);
   if (!have) return false;
   for (let i = 0; i < 3; i++) if (have[i] !== want[i]) return have[i] > want[i];
   return true;
 }
+export const takesTestKey = release => releaseAtLeast(release, testKeyRelease);
 
 // The pinned Ammon ready to run on this runner, with the toolchain it pins, each kept.
 // phase(name, label, fn) times each (test.mjs's phase); cwd is the checkout it builds (whose own
