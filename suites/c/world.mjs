@@ -15,7 +15,8 @@
 //                     live-allocation check fails a test on both platforms. What it doesn't
 //                     rerun is a hit in Ammon's step cache: a test's key covers its program,
 //                     which covers its component's unit and every unit it includes, so exactly
-//                     the components that changed, and their users, are tested.
+//                     the components that changed, and their users, are tested. The tests run
+//                     with every tool the members' test-tool- topics select (memberTools).
 // world.mjs release   (release job, Windows) the root's release, prebuilt once: release/build.mjs
 //                     with the c toolchain (c/build.mjs), stamped with the batch's tag, with the
 //                     PDB, the pinned files (release/dependencies.json) and the role record. The
@@ -33,7 +34,9 @@ import {fileURLToPath} from 'node:url';
 import {buildJobs, currentRepository, hash, kept, output, request, suiteCommit, suites} from '../lib.mjs';
 import {measureFile, note, readRecords, span, startMeasure} from '../rust/measure.mjs';
 import {runAmmon, setupAmmon} from './ammon.mjs';
-import {costLines, costReport, phase, sanitizerEnv} from './test.mjs';
+import {ammonHomeName, costLines, costReport, phase, sanitizerEnv} from './test.mjs';
+import {config} from '../config.mjs';
+import {platformTools, testToolEnvironment} from '../rust/tools.mjs';
 import {digestPattern, listFile, outsideFile, parseComponents, repoPattern, versionPattern} from './list.mjs';
 
 // The role record the release carries, and what a batch that compiled nothing keeps instead.
@@ -190,11 +193,41 @@ export async function plan({repository = currentRepository(), sha = process.env.
 
 // ---- the tests ----
 
+// The test tools a batch sets up on platform: every tool a listed member's test-tool- topics
+// select (conventions.mjs testToolDefs), as each member's own pull request sets up its own
+// (c/test.mjs). A batch runs the tests of whatever changed, so it needs each member's tools: entry's
+// move tests read IX_TEST_CONPTY, shell's comparison cases BASH_PATH (ORD-1066). members is
+// [{repo, topics}].
+export function memberTools(members, platform = process.platform) {
+  const names = new Set();
+  for (const {repo, topics} of members) for (const name of config(repo, topics, {files: [], read: () => null}).c?.testTools || []) names.add(name);
+  return platformTools([...names].sort(), platform);
+}
+
+// Each listed component's topics, read from Forgejo with the job's read token, a few at a time.
+export async function memberTopics(components, {server = process.env.GITHUB_SERVER_URL || forgejo, get = (address, options = {}) => request(address, {...options, token: registryToken()})} = {}) {
+  const out = new Array(components.length);
+  let next = 0;
+  await Promise.all(Array.from({length: Math.min(8, components.length)}, async () => {
+    while (next < components.length) {
+      const i = next++, {repo} = components[i];
+      const result = await get(`${server}/api/v1/repos/${repo}/topics`);
+      if (!Array.isArray(result?.topics)) throw new Error(`${repo}: Forgejo returned no topic list`);
+      out[i] = {repo, topics: result.topics};
+    }
+  }));
+  return out;
+}
+
 export async function test({platform = process.platform} = {}) {
   const repository = currentRepository(), name = repository.split('/').pop(), linux = platform === 'linux';
   await ammonJob(`c world ${platform}`, async failures => {
     const batch = parseBatch(process.env.LIST);
-    const home = process.env.AMMON_HOME || kept('ammon'), env = {AMMON_HOME: home, ...sanitizerEnv(platform)};
+    // Ammon's home is named by the tools, as a component's is (c/test.mjs ammonHomeName): a pass
+    // cached without a tool never stands in for a run with it.
+    const tools = memberTools(await memberTopics(parseComponents(fs.readFileSync(listFile, 'utf8'))), platform);
+    const home = process.env.AMMON_HOME || kept(ammonHomeName(process.env, tools));
+    const env = {AMMON_HOME: home, ...sanitizerEnv(platform), ...testToolEnvironment(tools, platform)};
     const {ammon} = await setupAmmon({phase, home});
     const folder = worldFolder(repository, 'test');
     const ammonRun = async (label, args, {pull = false} = {}) => {
