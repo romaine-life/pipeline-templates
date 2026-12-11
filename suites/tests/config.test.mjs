@@ -198,7 +198,15 @@ test("the Rust tests' tools are the convention's, as the topics select them", ()
   assert.equal(resolve({suites: ['rust']}, ['test-tool-bash']).c, undefined);
   assert.ok(isSettingTopic('test-tool-bash') && validTopic('test-tool-hexdump'));
   for (const tool of Object.values(testToolDefs)) {
-    assert.ok(tool.apt || tool.deb || tool.nupkg, 'each tool is apt packages, a prebuilt package or a NuGet package');
+    assert.ok(tool.apt || tool.deb || tool.bin || tool.nupkg, 'each tool is apt packages, a prebuilt package, a released program or a NuGet package');
+    // A released program is Linux's, from one of Artifact Keeper's general caches, pinned by its sha256.
+    if (tool.bin) {
+      assert.ok(!tool.windows);
+      assert.match(tool.bin, /^general\/[\w-]+\/[\w./+-]+$/);
+      assert.match(tool.sha256, /^[0-9a-f]{64}$/);
+      assert.match(tool.env, /^[A-Z_]+$/);
+      assert.ok(tool.version);
+    }
     if (tool.deb) {
       assert.match(tool.deb, /^debian\/ubuntu\/pool\/[\w./+-]+\.deb$/);
       assert.match(tool.sha256, /^[0-9a-f]{64}$/);

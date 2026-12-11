@@ -2,7 +2,8 @@
 // them (topics.mjs) and conventions.mjs defines them. On Linux: apt packages, installed through
 // Artifact Keeper (actions/home-cache routes the runner's apt sources there), and prebuilt
 // packages, each downloaded through Artifact Keeper, checked by its sha256 and unpacked into
-// the job's own temporary folder. On Windows: NuGet packages, the same way, a tool's files
+// the job's own temporary folder, and programs as their releases publish them, downloaded and
+// checked the same way. On Windows: NuGet packages, the same way, a tool's files
 // unpacked into a folder of their own. Nothing is built, and nothing outlives the job. It returns
 // the environment that points the tests at them. Each tool is one platform's: Linux's unless its
 // definition says windows.
@@ -24,6 +25,17 @@ echo "$SHA256  $DIR.deb" | sha256sum -c -
 dpkg-deb -x "$DIR.deb" "$DIR"
 rm -f "$DIR.deb"
 "$DIR/$PROGRAM" --version | head -n 1
+`;
+
+// One program into DIR: the file its release publishes, from Artifact Keeper, checked by its
+// sha256, made runnable, then asked its version, so the log says what ran.
+const fetchProgram = String.raw`
+rm -rf "$DIR"
+mkdir -p "$DIR"
+curl -fsSL -o "$DIR/$NAME" "$URL"
+echo "$SHA256  $DIR/$NAME" | sha256sum -c -
+chmod 0755 "$DIR/$NAME"
+"$DIR/$NAME" --version | head -n 1
 `;
 
 // One NuGet package's files into DIR: the package from Artifact Keeper, checked by its sha256,
@@ -88,6 +100,11 @@ export function testToolEnvironment(names = [], platform = process.platform, run
     const dir = path.posix.join(process.env.RUNNER_TEMP || '/tmp', 'test-tools', `${name}-${tool.version}`);
     run_('bash', ['-euo', 'pipefail', '-c', unpack], {env: {DIR: dir, URL: `${cache}/${tool.deb}`, SHA256: tool.sha256, PROGRAM: tool.program}});
     env[tool.env] = path.posix.join(dir, tool.program);
+  }
+  for (const [name, tool] of tools.filter(([, t]) => t.bin)) {
+    const dir = path.posix.join(process.env.RUNNER_TEMP || '/tmp', 'test-tools', `${name}-${tool.version}`);
+    run_('bash', ['-euo', 'pipefail', '-c', fetchProgram], {env: {DIR: dir, NAME: name, URL: `${cache}/${tool.bin}`, SHA256: tool.sha256}});
+    env[tool.env] = path.posix.join(dir, name);
   }
   return env;
 }
