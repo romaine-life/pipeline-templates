@@ -29,7 +29,9 @@ export const serviceSuites = ['go', 'rust', 'c'];
 // its sha256, unpacked into the job's own temporary folder, with `env` naming the variable that
 // points the tests at its `program`. On Windows (`windows: true`): a NuGet package pinned by its
 // path in Artifact Keeper's NuGet feed and its sha256, whose `files` (name: member) are unpacked
-// into one folder of the job's that `env` names. Nothing is built, and nothing is kept.
+// into one folder of the job's that `env` names. A Linux `bin` is a program as its release
+// publishes it, pinned by its path in Artifact Keeper and its sha256, put in the job's temporary
+// folder with `env` naming it. Nothing is built, and nothing is kept.
 export const testToolDefs = {
   // hexdump, which brush's bash-comparison cases call to show bytes (ordos/shell, ORD-45).
   hexdump: {apt: ['bsdextrautils']},
@@ -38,6 +40,11 @@ export const testToolDefs = {
   // libc6 >= 2.38; the runner's Ubuntu 24.04 has 2.39): unpacked on Ubuntu 24.04 it runs as
   // 5.3.9(1)-release. The sha256 is the archive index's.
   bash: {version: '5.3.9', deb: 'debian/ubuntu/pool/main/b/bash/bash_5.3-2ubuntu1_amd64.deb', sha256: '82d4aba3490578089d399921bf6444ad848468a23f2cb37262625b28e3615a76', program: 'usr/bin/bash', env: 'BASH_PATH'},
+  // The real forgejo-runner, upstream's release (the version nelsong6/forgejo-runner builds), which
+  // ix/source's runner tests register and run against ix/source on loopback, never against
+  // Forgejo (ORD-982). Upstream publishes Linux builds only. The sha256 is upstream's own
+  // (forgejo-runner-13.2.1-linux-amd64.sha256).
+  'forgejo-runner': {version: '13.2.1', bin: 'general/code-forgejo/forgejo/runner/releases/download/v13.2.1/forgejo-runner-13.2.1-linux-amd64', sha256: 'bb369fe1ecb50fdc983c0b1d993f19b0920df6e5864511892b3cdbf16d858b34', env: 'SOURCE_FORGEJO_RUNNER'},
   // The ConPTY pair a move on Windows needs beside the world's build, since panes move only on
   // conpty.dll's consoles: ix/entry's move tests put it beside each build they move between
   // (ORD-854). The package ix/ix's release/dependencies.json pins, by the same path and sha256.

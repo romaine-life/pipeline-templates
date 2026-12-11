@@ -68,6 +68,32 @@ test('apt tools are installed in one go, and a prebuilt package is unpacked for 
   }
 });
 
+test('a released program is downloaded for the job, checked by its sha256, made runnable and pointed at', () => {
+  const saved = process.env.RUNNER_TEMP;
+  process.env.RUNNER_TEMP = '/runner/_temp';
+  try {
+    const {env, calls} = recorded(['forgejo-runner'], 'linux');
+    assert.equal(calls.length, 1);
+    const [call] = calls;
+    const runner = testToolDefs['forgejo-runner'];
+    assert.equal(call.command, 'bash');
+    assert.equal(call.env.URL, `https://artifacts.home.romaine.life/${runner.bin}`);
+    assert.equal(call.env.SHA256, runner.sha256);
+    assert.equal(call.env.DIR, '/runner/_temp/test-tools/forgejo-runner-13.2.1');
+    assert.match(call.args.at(-1), /sha256sum -c -\nchmod 0755/);
+    assert.deepEqual(env, {SOURCE_FORGEJO_RUNNER: '/runner/_temp/test-tools/forgejo-runner-13.2.1/forgejo-runner'});
+    assert.deepEqual(recorded(['forgejo-runner'], 'win32'), {env: {}, calls: []});
+  } finally {
+    if (saved === undefined) delete process.env.RUNNER_TEMP; else process.env.RUNNER_TEMP = saved;
+  }
+});
+
+test('forgejo-runner is upstream\'s release of the version it names', () => {
+  const runner = testToolDefs['forgejo-runner'];
+  const version = runner.version.replaceAll('.', '\\.');
+  assert.match(runner.bin, new RegExp(`/v${version}/forgejo-runner-${version}-linux-amd64$`));
+});
+
 test('a tool the conventions lack is refused by name', () => {
   assert.throws(() => recorded(['nope'], 'linux'), /test-tool-nope/);
 });
