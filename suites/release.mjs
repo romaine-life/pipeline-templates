@@ -14,6 +14,7 @@ import {zipDirectory} from './release/zip.mjs';
 import {metadataFiles} from './release/metadata.mjs';
 import {dispatchConsumers, publishPackage} from './packages.mjs';
 import {publishProvider} from './release/tofu-provider.mjs';
+import {publishPinned} from './release/pinned.mjs';
 const require = createRequire(import.meta.url);
 
 export async function stage({url = api(), tag = process.env.VERSION, sha = process.env.GITHUB_SHA, files, token = process.env.TOKEN}) {
@@ -107,7 +108,9 @@ export function worldUnreleased(message, tags) {
 // whose names or contents follow the commit.
 export function carries(cfg) {
   const release = cfg.release || {};
-  return Boolean(release.toolchains?.length) && !release.external?.length && !release.image && !release.module && !release.tofuProvider && !cfg.docs?.release;
+  // A pinned release's programs know their own version (romaine-life/ammon's VERSION stamp), so
+  // they are never another release's.
+  return Boolean(release.toolchains?.length) && !release.external?.length && !release.image && !release.module && !release.tofuProvider && !release.artifactKeeper && !cfg.docs?.release;
 }
 // Whether the release builds an image again, from the scope's image-build: {image: true|false},
 // or one answer for every image; with none (a PR's check), every image is built.
@@ -173,6 +176,9 @@ export async function dispatch() {
   if (name) await dispatchConsumers(name);
   // The release's OpenTofu provider packages, to Artifact Keeper (release/tofu-provider.mjs).
   if (config().release?.tofuProvider) console.log(`Published ${await publishProvider({repository: currentRepository()})}`);
+  // A pinned toolchain piece's archives, to Artifact Keeper, and the pin that names them
+  // (release/pinned.mjs).
+  if (config().release?.artifactKeeper) console.log(`The pin for this release:\n${await publishPinned({repository: currentRepository()})}`);
   // A Go module's release dispatches nothing: merge-queue writes each user's bump onto its
   // default branch (MQ-8).
   // The repository's own released.yml, when it has one, runs on its default branch once the
