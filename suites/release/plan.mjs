@@ -24,8 +24,12 @@ export function releasePlan(cfg=config(),goBuilds) {
       for (const part of release.rustTargets || [{target:'x86_64-unknown-linux-gnu'}]) include.push({id:`rust-${part.target}`,toolchain:kind,target:part.target,installTarget:part.target===rustBuilds.gba ? '' : part.target,features:(part.features || []).join(','),noDefault:part.noDefaultFeatures ?? false,runner:part.target.endsWith('windows-msvc') ? 'windows-latest' : 'ubuntu-latest',...(cfg.rust?.go ? {go:true} : {})});
     } else if(kind==='go') {
       for(const part of goParts(goBuilds))include.push({id:part.part,toolchain:kind,target:part.target,features:'',noDefault:false,runner:part.runner});
-    // A C release (c/build.mjs) is Windows first (kb c-world-platforms): its part builds there.
-    } else if(kind==='c') include.push({id:'c',toolchain:kind,target:'',features:'',noDefault:false,runner:'windows-latest'});
+    // A C release (c/build.mjs) is Windows first (kb c-world-platforms): its part builds there,
+    // and with c-release-linux a second part builds on Linux (a toolchain piece CI runs on both).
+    } else if(kind==='c') {
+      include.push({id:'c',toolchain:kind,target:'',features:'',noDefault:false,runner:'windows-latest'});
+      if(release.cLinux)include.push({id:'c-linux',toolchain:kind,target:'',features:'',noDefault:false,runner:'ubuntu-latest'});
+    }
     else include.push({id:kind,toolchain:kind,target:'',features:'',noDefault:false,runner:buildRunner(cfg,kind)});
   }
   const builds=include.length>0;

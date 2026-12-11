@@ -39,6 +39,9 @@ export const settingTopics = [
   ...testTools.flatMap(tool => [`${tool}-test-linux`, `${tool}-test-windows`]),
   // c-test-linux: a C program outside the world that runs on Linux alone (resolve, below).
   'c-test-linux',
+  // c-release-linux: a C release built on Linux too (release/plan.mjs), for a toolchain piece CI
+  // runs on both (romaine-life/ammon).
+  'c-release-linux',
   'go-race', 'go-cargo', ...lints.map(lint => `rust-${lint}`), 'windows-powershell',
   ...serviceNames.map(name => `service-${name}`),
   ...testToolNames.map(name => `test-tool-${name}`),
@@ -46,7 +49,7 @@ export const settingTopics = [
   'release-source', 'release-module', ...releaseToolchains.map(kind => `release-${kind}`),
   'version-from-manifest', 'version-four-part', 'app',
   ...Object.keys(rustBuilds).map(platform => `rust-build-${platform}`),
-  'release-external', 'release-tofu-provider', 'no-take-up', 'anvil-cargo', setsTopic,
+  'release-external', 'release-tofu-provider', 'release-artifact-keeper', 'no-take-up', 'anvil-cargo', setsTopic,
 ];
 const known = new Set(settingTopics);
 // What applies a repository where it runs, which strip-owner waits for before a merge is
@@ -122,6 +125,11 @@ export function resolve(entry, topics, repo = 'owner/repo') {
   // An OpenTofu provider: its release packages its programs as tofu installs them and
   // publishes them to Artifact Keeper (release/tofu-provider.mjs).
   if (on.has('release-tofu-provider')) section('release').tofuProvider = true;
+  // A toolchain piece its users pin (romaine-life/ammon, ORD-926): its release's programs go to
+  // Artifact Keeper, an archive an OS, and the run prints the pin naming them (release/pinned.mjs).
+  if (on.has('release-artifact-keeper')) section('release').artifactKeeper = true;
+  // A C release built on Linux as well as Windows (release/plan.mjs).
+  if (on.has('c-release-linux')) section('release').cLinux = true;
   // The topics choose the Rust targets; the repository's Cargo.toml gives their values (layout.mjs).
   const targets = Object.entries(rustBuilds).filter(([platform]) => on.has(`rust-build-${platform}`)).map(([, target]) => ({target}));
   if (targets.length) section('release').rustTargets = targets;

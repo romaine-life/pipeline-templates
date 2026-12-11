@@ -111,6 +111,8 @@ Without its topic a setting is off. `topics.mjs` lists them.
 | `app` | The release is one app's: once published, at-update installs it on every home PC (the suite's [`deliver` job](../README.md#app-delivery), AHT-231) |
 | `release-external` | The repository's own `.forgejo/workflows/build.yml` builds a release part: the release dispatches it with the tag it reserved, and publishes the files that build uploads (`release/complete-external.mjs`). On a pull request that changes what the release reads, it builds the part too, stamped with the tag its merge would take, and keeps the files ([below](#a-release-external-part-on-a-pull-request)), which the merge publishes instead of dispatching it |
 | `release-tofu-provider` | The repository, `terraform-provider-<type>`, is an OpenTofu provider: its release publishes it to Artifact Keeper ([OpenTofu providers](#opentofu-providers-on-artifact-keeper)), and its Go tests run with OpenTofu on PATH, `TF_ACC=1` and `TF_ACC_TERRAFORM_PATH` naming tofu, so its tests drive it through tofu |
+| `release-artifact-keeper` | The release is a toolchain piece its users pin rather than install as the newest (romaine-life/ammon, ORD-926): once published, its programs go to Artifact Keeper, an archive an OS, and the run prints the pin naming them ([Pinned toolchain pieces](#pinned-toolchain-pieces-on-artifact-keeper)) |
+| `c-release-linux` | A C release builds a second part on Linux, beside the Windows one (`release/plan.mjs`), for a C program outside the world that CI runs on both |
 | `no-take-up` | No take-up reaches the repository when a module or package it requires releases: merge-queue writes it no Go bump, and no npm take-up (`release/dependencies.yml`, `web-app/dependencies.yml`) is dispatched to it; its requirements move only by hand. No repository has it now; at-home-tools had it while it was taken apart (AHT-231, AGT-85), since each take-up cost a full CI run and release for programs that were leaving it |
 | `anvil-cargo` | merge-queue reads the repository's Cargo crates as part of its dependency graph: a change to a crate is group-tested with every repository carrying this topic whose Cargo.toml takes it, and lands with a bump of their `tag = "…"` and `cargo update -p` (ATT-55). Without it merge-queue reads only the repository's Go modules, as it did before Cargo support; the suites read nothing from it |
 | `anvil-sets` | The repository's pull requests take part in sets (MQ-13): merge-queue reads their Forgejo dependency links, and the go, rust and release suites' scope jobs read each pull request's companions (the open pull requests it depends on in other repositories carrying the topic): the tests and the release's check-build build with them (MQ-31), and their heads are in those checks' fingerprints and the build the pull request attests, so a merge never publishes a build that held one. Without it neither reads a link: each pull request is tested and lands alone, as before sets |
@@ -741,6 +743,30 @@ RUN --mount=type=secret,id=FORGEJO_PACKAGES_TOKEN,env=FORGEJO_PACKAGES_TOKEN npm
 A release that embeds packages in a non-npm build (fzt-desktop's frontend takes
 fzt-browser's files) runs `npm ci` in its root before it builds, and the package's own
 scripts put the files in place.
+
+## Pinned toolchain pieces on Artifact Keeper
+
+A toolchain piece that one exact release of must build with, such as Ammon (romaine-life/ammon,
+ORD-926), is pinned by whoever needs it, not installed as the newest release. Its repository
+carries `release-artifact-keeper` and no `app`. A C one also carries `c-release-linux`, so its
+release builds on Windows and Linux (`release/pinned.mjs`):
+
+- **Archives.** Once the release is published, each OS's files go into one archive,
+  `<repo>-<tag>-<os>-x86_64.zip`:
+  - On Windows the archive takes the `.exe`, `.pdb` and `.dll` files. On Linux it takes the files
+    without an extension; a name in capitals, such as `SHA256SUMS`, is left out.
+  - Each archive holds one folder of the archive's own name.
+  - The zip is the same bytes whenever it is made. Its time is fixed and its programs are mode
+    0755.
+- **Where they go.** The archives are stored in Artifact Keeper's hosted `snapshots` repository at
+  `general/snapshots/<owner>/<repo>/<tag>/`, written once, as `release/snapshots.mjs` stores. The
+  job signs in as an OpenTofu provider's does (below), so the repository needs its line in
+  nelsong6/artifact-keeper's `k8s/publishers.txt` (`snapshots <owner>/<repo> <id>`).
+- **The pin.** The run prints the pin naming both archives, in Ammon's `toolchain.pin` format: a
+  `name`, `archive`, `url` and `sha256` for `windows` and for `linux`. Moving a user's pin to it,
+  such as ix/ix's `release/ammon.pin`, is a change of that user's.
+- **No carrying.** A release whose manifest alone changed doesn't reuse the last release's
+  files, since a pinned program knows its own version.
 
 ## OpenTofu providers on Artifact Keeper
 
