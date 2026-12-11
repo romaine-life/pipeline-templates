@@ -5,12 +5,14 @@
 // cut a release, or releases loop) and infrastructure. The other checks read only the files
 // their tool reads.
 export const ignored = ['**/*.md', 'docs/**', 'LICENSE', 'LICENSE.*', 'LICENSE-*', 'COPYING', 'COPYING.*', 'NOTICE', 'NOTICE.*', 'k8s/**', 'tofu/**'];
-// An app's manifest, at the repository's root: at-update reads it at the release's tag, and no
-// build reads it, so a change to it alone builds and tests nothing: the release publishes the
-// previous release's files again beside it (release.mjs releaseScope, PIPT-109). An image's
-// checks still read it (fingerprints.mjs, found). It is at-app.toml (AU-11); at-update reads
-// at-app.json, its form before, where a release has no at-app.toml, until every app has moved.
-export const appManifests = ['at-app.toml', 'at-app.json'];
+// An app's manifest, at the repository's root: the package manager reads it at the release's
+// tag, and no build reads it, so a change to it alone builds and tests nothing: the release
+// publishes the previous release's files again beside it (release.mjs releaseScope, PIPT-109).
+// An image's checks still read it (fingerprints.mjs, found). It is package.toml, the name it
+// takes with package-tool, at-update's new name (SES-633); before, at-app.toml (AU-11), and
+// at-app.json before that, which the package manager reads where a release has neither, until
+// every app has moved. The first present is the one read.
+export const appManifests = ['package.toml', 'at-app.toml', 'at-app.json'];
 const everything = ['**'];
 // The files each toolchain's own rules make part of its build and tests, wherever they are:
 // Cargo's sources, manifests, lock and configuration, and clippy's, which the test job runs;

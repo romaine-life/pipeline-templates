@@ -614,7 +614,8 @@ release the check once downloaded gone (ORD-44). The tag moves when at-update's 
 until it does, a manifest using a field the PCs' at-update has just learned fails here.
 pipeline-templates' own `manifest-check-linux` runs it on the four manifests at-update refused
 after their releases published, which must fail with its error, and their fixes. A root holding
-both `at-app.toml` and `at-app.json` fails: at-update reads the TOML alone.
+two of `package.toml`, `at-app.toml` and `at-app.json` fails: the package manager reads the first
+alone (`package.toml` is the name it takes as package-tool, at-update's new name, SES-633).
 
 ## A landing's apps, delivered together (MQ-11)
 

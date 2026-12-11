@@ -41,18 +41,19 @@ export async function manifestCheck(args) {
   return result;
 }
 
-// at-update's verdict on file as repository's manifest: its line when it reads it, else its
-// error. Without a file named, it is the root's at-app.toml, else its at-app.json (AU-11); a
-// root with both fails, since at-update reads the TOML alone and the JSON would be a second
-// record. A repository with neither has nothing at-update installs. manifest-check reads a
-// .json file as at-app.json and any other as at-app.toml.
+// The package manager's verdict on file as repository's manifest: its line when it reads it,
+// else its error. Without a file named, it is the first of the root's package.toml, at-app.toml
+// and at-app.json (SES-633, AU-11); a root with two fails, since the package manager reads the
+// first alone and the other would be a second record. A repository with none has nothing the
+// package manager installs. manifest-check reads a .json file as at-app.json and any other as
+// TOML, which package.toml is.
 export async function checkManifest({file, repository = currentRepository(), run = manifestCheck} = {}) {
   if (!file) {
     const present = appManifests.filter(name => fs.existsSync(name));
-    if (present.length > 1) return {ok: false, message: `${present.join(' and ')} are both here: at-update reads ${present[0]} alone, so remove ${present.slice(1).join(', ')}`};
+    if (present.length > 1) return {ok: false, message: `${present.join(' and ')} are both here: the package manager reads ${present[0]} alone, so remove ${present.slice(1).join(', ')}`};
     file = present[0] || appManifests.join(' or ');
   }
-  if (!fs.existsSync(file)) return {ok: true, message: `${file}: none; at-update installs nothing from ${repository}`};
+  if (!fs.existsSync(file)) return {ok: true, message: `${file}: none; the package manager installs nothing from ${repository}`};
   const result = await run([file, repository]);
   return result.status === 0 ? {ok: true, message: result.stdout.trim()} : {ok: false, message: result.stderr.trim() || `manifest-check exited ${result.status}`};
 }
@@ -62,7 +63,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (ok) console.log(message);
   else {
     console.error(message);
-    console.error('at-update refuses this manifest: every PC would fail to install its release');
+    console.error('the package manager refuses this manifest: every PC would fail to install its release');
     process.exitCode = 1;
   }
 }

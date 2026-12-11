@@ -16,7 +16,7 @@ test('the manifest check is manifest-check on the repository\'s at-app.json, fai
   const file = path.join(temp(t), 'at-app.json');
   const calls = [];
   const run = answer => async args => { calls.push(args); return answer; };
-  assert.deepEqual(await checkManifest({file, repository: 'o/app', run: run({status: 0})}), {ok: true, message: `${file}: none; at-update installs nothing from o/app`});
+  assert.deepEqual(await checkManifest({file, repository: 'o/app', run: run({status: 0})}), {ok: true, message: `${file}: none; the package manager installs nothing from o/app`});
   assert.deepEqual(calls, []);
   fs.writeFileSync(file, '{"schema": 1}');
   assert.deepEqual(await checkManifest({file, repository: 'o/app', run: run({status: 0, stdout: 'o/app: at-app.json reads as at-update installs it: app\n', stderr: ''})}),
@@ -26,25 +26,31 @@ test('the manifest check is manifest-check on the repository\'s at-app.json, fai
   assert.deepEqual(calls, [[file, 'o/app'], [file, 'o/app']]);
 });
 
-// Without a file named, the check reads the root's at-app.toml, else its at-app.json (AU-11), and
-// a root holding both fails: at-update reads the TOML alone.
-test('the manifest check reads the root\'s at-app.toml, else its at-app.json, and refuses both', async t => {
+// Without a file named, the check reads the first of the root's package.toml, at-app.toml and
+// at-app.json (SES-633, AU-11), and a root holding two fails: the package manager reads the first
+// alone.
+test('the manifest check reads the root\'s package.toml, else at-app.toml, else at-app.json, and refuses two', async t => {
   const saved = process.cwd();
   t.after(() => process.chdir(saved));
   process.chdir(temp(t));
   const calls = [];
   const run = async args => { calls.push(args); return {status: 0, stdout: 'read\n', stderr: ''}; };
-  assert.deepEqual(await checkManifest({repository: 'o/app', run}), {ok: true, message: 'at-app.toml or at-app.json: none; at-update installs nothing from o/app'});
+  assert.deepEqual(await checkManifest({repository: 'o/app', run}), {ok: true, message: 'package.toml or at-app.toml or at-app.json: none; the package manager installs nothing from o/app'});
   fs.writeFileSync('at-app.json', '{}');
   assert.deepEqual(await checkManifest({repository: 'o/app', run}), {ok: true, message: 'read'});
   fs.writeFileSync('at-app.toml', 'schema = 1');
-  assert.deepEqual(await checkManifest({repository: 'o/app', run}), {ok: false, message: 'at-app.toml and at-app.json are both here: at-update reads at-app.toml alone, so remove at-app.json'});
+  assert.deepEqual(await checkManifest({repository: 'o/app', run}), {ok: false, message: 'at-app.toml and at-app.json are both here: the package manager reads at-app.toml alone, so remove at-app.json'});
   fs.rmSync('at-app.json');
   assert.deepEqual(await checkManifest({repository: 'o/app', run}), {ok: true, message: 'read'});
-  assert.deepEqual(calls, [['at-app.json', 'o/app'], ['at-app.toml', 'o/app']]);
+  fs.writeFileSync('package.toml', 'schema = 1');
+  assert.deepEqual(await checkManifest({repository: 'o/app', run}), {ok: false, message: 'package.toml and at-app.toml are both here: the package manager reads package.toml alone, so remove at-app.toml'});
+  fs.rmSync('at-app.toml');
+  assert.deepEqual(await checkManifest({repository: 'o/app', run}), {ok: true, message: 'read'});
+  assert.deepEqual(calls, [['at-app.json', 'o/app'], ['at-app.toml', 'o/app'], ['package.toml', 'o/app']]);
 });
 
-test('the manifest check runs when the root\'s at-app.toml or at-app.json changed, on a PC as in CI', () => {
+test('the manifest check runs when the root\'s package.toml, at-app.toml or at-app.json changed, on a PC as in CI', () => {
+  assert.ok(relevant(['package.toml'], 'release.manifest', []));
   assert.ok(relevant(['at-app.toml'], 'release.manifest', []));
   assert.ok(relevant(['at-app.json'], 'release.manifest', []));
   for (const files of [['src/at-app.json'], ['src/at-app.toml'], ['main.go', 'README.md']]) assert.equal(relevant(files, 'release.manifest', []), false, files.join());
