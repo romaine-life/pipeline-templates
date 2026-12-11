@@ -29,11 +29,11 @@
 // Every job says where its time went, step by step (ORD-125's bar), in a C_COST_V1 line.
 import fs from 'node:fs';
 import path from 'node:path';
-import {spawn} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {buildJobs, currentRepository, hash, kept, output, request, suiteCommit, suites} from '../lib.mjs';
 import {measureFile, note, readRecords, span, startMeasure} from '../rust/measure.mjs';
-import {runAmmon, setupAmmon, takesTestKey} from './ammon.mjs';
+import {firstFillReasons, guardLines, runAmmon, setupAmmon, takesTestKey} from './ammon.mjs';
 import {ammonHomeName, costLines, costReport, phase, sanitizerEnv, testKey} from './test.mjs';
 import {config} from '../config.mjs';
 import {platformTools, testToolEnvironment} from '../rust/tools.mjs';
@@ -188,6 +188,21 @@ export function changeCost(batch, run) {
   return {moved: batch.moved.map(move => move.repo), reached: [...reach].sort(), tested, beyond: tested.filter(name => !reach.has(name))};
 }
 
+// The root's pull requests a batch commit names, as anvil writes it ("- <title> (anvil change N,
+// #PR)", anvil's src/world.c).
+export const batchPullRequests = message => [...String(message || '').matchAll(/\(anvil change \d+, #(\d+)\)/g)].map(match => Number(match[1]));
+
+// The batch's First-fill reasons (kb run-build): the dispatch's first_fill input and the bodies of
+// the pull requests in it. They are only logged; the cold guard alone decides.
+export async function batchFirstFill({repository = currentRepository(), server = process.env.GITHUB_SERVER_URL || forgejo, input = process.env.FIRST_FILL,
+  message = spawnSync('git', ['log', '-1', '--format=%B'], {encoding: 'utf8'}).stdout, get = (address, options = {}) => request(address, {...options, token: registryToken()}), log = console.log} = {}) {
+  const reasons = firstFillReasons(input);
+  for (const number of batchPullRequests(message)) {
+    try { reasons.push(...firstFillReasons((await get(`${server}/api/v1/repos/${repository}/pulls/${number}`))?.body).map(reason => `#${number}: ${reason}`)); } catch (error) { log(`#${number}'s First-fill lines weren't read: ${error.message}`); }
+  }
+  return reasons;
+}
+
 async function ammonJob(job, body) {
   const {start, stop} = startMeasure(job);
   const failures = [];
@@ -284,6 +299,7 @@ export async function test({platform = process.platform} = {}) {
     const env = {AMMON_HOME: home, ...sanitizerEnv(platform), ...testToolEnvironment(tools, platform)};
     const slot = takeWorldFolder(repository, 'test'), {folder} = slot;
     process.once('exit', () => slot.give(true));
+    const firstFill = await batchFirstFill();
     const ammonRun = async (label, args, {pull = false} = {}) => {
       console.log(`\n== ${label}: ammon ${args.join(' ')}`);
       const at = Date.now();
@@ -291,7 +307,9 @@ export async function test({platform = process.platform} = {}) {
       const end = Date.now();
       span(pull ? 'fetch' : 'build and test', label, at, end);
       note({kind: 'ammon', label, start: at, end, status: result.status, steps: result.steps, summary: result.summary});
-      if (result.status !== 0) failures.push(`${label} (ammon exited ${result.status})`);
+      if (!pull) for (const line of guardLines(result, firstFill)) console.log(line);
+      if (result.summary?.refused) failures.push(`${label} (the cache is cold: Ammon refused ${result.summary.refused} steps, kb run-build)`);
+      else if (result.status !== 0) failures.push(`${label} (ammon exited ${result.status})`);
       else if (!pull) note({kind: 'change-cost', label, ...changeCost(batch, result)});
       return result;
     };

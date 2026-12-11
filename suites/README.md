@@ -976,6 +976,14 @@ without the services never stands in for a run with them. tuimail's live tests a
     The token is renewed in that file every half hour while Ammon runs, and Ammon reads the file
     before each entry it writes. A job OpenBao refuses, or an Ammon older than `storeTokenRelease`,
     builds as before: it reads the store and writes nothing.
+  - **A cold build is refused** by Ammon's cold guard (ORD-1082, kb run-build), which no input
+    or variable turns off. A miss passes only when its inputs changed, Ammon or the toolchain
+    moved, or its name was never built anywhere, and the job's log says the counts on each Ammon
+    run's line. A refused run built nothing of the round it stopped. The job fails with each refused
+    step and its reason, and a `Cold cache` error annotation. A `First-fill: <reason>` line in the
+    pull request's body (a component's check), the body of a root pull request that a batch
+    commit names, or the batch's `first_fill` dispatch input is logged beside the outcome and
+    changes nothing (`firstFillReasons`, `guardLines`).
   - **A release** is built only by the pinned Ammon. Ammon's report names the Ammon that ran, and
     a C release whose report names another, or `development` (built from source), is refused
     (`c/build.mjs`).

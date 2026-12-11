@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {buildJobs, currentRepository, kept} from '../lib.mjs';
 import {note, span} from '../rust/measure.mjs';
-import {checkBuiltBy, runAmmon, setupAmmon} from './ammon.mjs';
+import {checkBuiltBy, guardLines, runAmmon, setupAmmon} from './ammon.mjs';
 import {phase} from './test.mjs';
 import {checkShipped, shippedFiles} from './shipped.mjs';
 import {lastRecord, listFile, pullComponents, recordName, roleRecord, unchanged, unchangedFile, takeWorldFolder, worldArgs, worldOutside} from './world.mjs';
@@ -50,6 +50,8 @@ const stamps = [`VERSION=${version}`, `BUILD_TIME=${process.env.BUILD_TIME}`, `S
 const args = [...(world ? worldArgs({name, folder, jobs: buildJobs(), outside: worldOutside()}) : ['.', '--name', name, '-j', buildJobs()]), '--profile', 'release', '--no-tests', ...stamps];
 console.log(`ammon ${args.join(' ')}`);
 const built = await measured('release build', 'compile', () => runAmmon(ammon, args, {env}));
+for (const line of guardLines(built)) console.log(line);
+if (built.summary?.refused) throw new Error(`Ammon refused the release build: the cache is cold (${built.summary.refused} steps with no cause it could see, kb run-build)`);
 if (built.status !== 0) throw new Error(`Ammon's release build exited ${built.status}`);
 // Only the pinned Ammon builds a release (ORD-926): its report names the Ammon that ran, a
 // release's name or `development` for one built from source.
