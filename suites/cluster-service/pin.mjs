@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import {queuePR} from '../queue.mjs';
 import {api, post, request, run, requirePublish} from '../lib.mjs';
 import {config} from '../config.mjs';
-import {updatePin} from './pin-fields.mjs';
+import {newer, pinStanding, updatePin} from './pin-fields.mjs';
 import {clusterImages, workPackage} from '../layout.mjs';
 requirePublish();
 const cfg = (process.argv[2] === 'web' ? config().web : config().cluster) || {};
@@ -17,8 +17,14 @@ if (!token) throw new Error('missing PIN_TOKEN, a Forgejo write token from actio
 const env = {...process.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.extraHeader',
   GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`};
 const branch = `ci-pin/${process.env.VERSION}`;
-// Releases compare by their numbers, so v0.1.10 is newer than v0.1.9.
-const newer = (a, b) => a.localeCompare(b, undefined, {numeric: true}) > 0;
+// Closes older releases' pin PRs that a newer pin supersedes, and deletes their branches.
+async function supersede(prs, by) {
+  for (const old of prs) {
+    await request(`${api()}/pulls/${old.number}`, {token, method: 'PATCH', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({state: 'closed', body: `${old.body || ''}\n\nSuperseded by ${by}.`})});
+    await request(`${api()}/branches/${encodeURIComponent(old.head.ref)}`, {token, method: 'DELETE'});
+  }
+}
 const open = [];
 let mine = null;
 for (let page = 1;; page++) {
@@ -42,6 +48,21 @@ run('git', ['checkout', '-B', branch, 'FETCH_HEAD']);
 const commit = process.env.SOURCE_SHA || process.env.GITHUB_SHA;
 const merged = await request(`${api()}/commits/${commit}/pull`, {token: process.env.TOKEN, allow404: true});
 const files = [...new Set(images.map(section => section.pinFile))], originals = Object.fromEntries(files.map(file => [file, fs.readFileSync(file, 'utf8')]));
+// A pin only moves forward (PIPT-151, kb release-forward-only-nothing-twice). A push run that came
+// up late, or a re-run of an older release, finds the default branch pinning a newer release and
+// moves nothing back: anvil's run 977 pinned v0.1.74 over v0.1.75 this way (#160). One that finds
+// this very image pinned opens no PR, though its release fields (date, commit) would change.
+const standing = images.map((section, index) => pinStanding(originals[section.pinFile], section.image, lines[index]));
+// Either way an open pin of a release no newer than this one would move the pin back when it
+// merged, so the default branch's pin supersedes it.
+const newerPin = images.find((section, index) => standing[index] === 'newer');
+if (newerPin || standing.every(found => found === 'same')) {
+  console.log(newerPin
+    ? `${process.env.DEFAULT_BRANCH} already pins a newer release of ${newerPin.image} than ${process.env.VERSION}: a pin only moves forward, so nothing is pinned`
+    : `${process.env.DEFAULT_BRANCH} already pins ${lines.join(', ')}: nothing to pin`);
+  await supersede(open.filter(pr => !newer(pr.head.ref.slice('ci-pin/'.length), process.env.VERSION)), `${process.env.DEFAULT_BRANCH}'s pin`);
+  process.exit(0);
+}
 const updates = {...originals};
 for (const [index, section] of images.entries()) updates[section.pinFile] = updatePin(updates[section.pinFile], section, lines[index], {pr: merged});
 const changed = files.filter(file => updates[file] !== originals[file]);
@@ -55,10 +76,6 @@ if (changed.length) {
     title: `Pin ${cfg.image} ${process.env.VERSION}`, body: [`Published image${lines.length > 1 ? 's' : ''} ${lines.join(', ')}.`, workPackage(merged?.body)].filter(Boolean).join(' ')}, {token});
   await queuePR(pr.number,{token});
   // An older release's pin still open would put an older image back: this one supersedes it.
-  for (const old of open) {
-    await request(`${api()}/pulls/${old.number}`, {token, method: 'PATCH', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({state: 'closed', body: `${old.body || ''}\n\nSuperseded by ${pr.html_url}.`})});
-    await request(`${api()}/branches/${encodeURIComponent(old.head.ref)}`, {token, method: 'DELETE'});
-  }
+  await supersede(open, pr.html_url);
   console.log(pr.html_url);
 }

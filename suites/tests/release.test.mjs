@@ -187,3 +187,34 @@ test("a merge that changed only the manifest since the release carries its files
     Object.assign(process.env,oldEnv);fs.rmSync(dir,{recursive:true,force:true});
   }
 });
+// A push run that came up late on a commit older than the newest release builds nothing: anvil's
+// run 970 on f1446ba, the parent of v0.1.74's cc7afee, built and released v0.1.75 (PIPT-151,
+// kb release-forward-only-nothing-twice).
+test("a late push run of a commit older than the newest release builds nothing", async () => {
+  const cwd=process.cwd(),dir=fs.mkdtempSync(path.join(os.tmpdir(),'release-older-')),oldEnv={...process.env},originalFetch=globalThis.fetch;
+  try {
+    process.chdir(dir);
+    carriedTopics(({version:1,release:{toolchains:['rust']}}),'test/older');
+    const commit=()=>{run('git',['add','-A']);run('git',['-c','user.name=test','-c','user.email=test@example.invalid','commit','-qm','x']);};
+    fs.mkdirSync('src');fs.writeFileSync('Cargo.toml','[package]\nname = "x"\n');fs.writeFileSync('src/main.rs','fn main() {}\n');
+    run('git',['init','-q','-b','main']);commit();run('git',['tag','v0.1.0']);
+    fs.writeFileSync('src/main.rs','fn main() { println!(); }\n');commit();const older=run('git',['rev-parse','HEAD'],{stdio:['ignore','pipe','inherit'],encoding:'utf8'}).trim();
+    fs.writeFileSync('src/main.rs','fn main() { println!("newer"); }\n');commit();run('git',['tag','v0.1.1']);
+    Object.assign(process.env,{GITHUB_EVENT_NAME:'push',GITHUB_SERVER_URL:'https://forgejo.romaine.life',GITHUB_REPOSITORY:'test/older',TOKEN:'t',GITHUB_OUTPUT:path.join(dir,'outputs')});
+    globalThis.fetch=async url=>String(url).endsWith('/releases/latest') ? Response.json({tag_name:'v0.1.1'}) : new Response('{}',{status:404});
+    const scope=async suite=>{fs.writeFileSync('outputs','');await releaseScope(suite);return fs.readFileSync('outputs','utf8');};
+    run('git',['checkout','-q',older]);
+    assert.equal(await scope('release'),'build=false\n');
+    assert.equal(await scope('cluster-service'),'build=false\n');
+    // The newest release's own commit is not older: a rerun there still delivers it (AVATARS-6).
+    run('git',['checkout','-q','v0.1.1']);
+    assert.equal(await scope('cluster-service'),'build=true\n');
+    // A descendant of the newest release builds as before.
+    run('git',['checkout','-q','main']);fs.writeFileSync('src/main.rs','fn main() { println!("newest"); }\n');commit();
+    assert.match(await scope('release'),/build=true/);
+  } finally {
+    globalThis.fetch=originalFetch;process.chdir(cwd);
+    for (const key of Object.keys(process.env)) if (!(key in oldEnv)) delete process.env[key];
+    Object.assign(process.env,oldEnv);fs.rmSync(dir,{recursive:true,force:true});
+  }
+});

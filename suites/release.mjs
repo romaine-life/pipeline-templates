@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {spawnSync} from 'node:child_process';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
@@ -75,10 +76,20 @@ export async function releaseScope(suite) {
   // reads yet (shows-phone's README alone, before its app) cuts none.
   if (!latest && suite !== 'release') { output('build', true); return; }
   const base = latest ? capture('git', ['rev-parse', '--verify', `refs/tags/${latest.tag_name}^{commit}`]) : emptyTree();
+  // A release only moves forward (kb release-forward-only-nothing-twice, PIPT-151): a push run
+  // that comes up late on a commit older than the newest release builds nothing. Its diff from that
+  // release is the newer code taken back out, so it would build, and release-version would refuse
+  // its tag only after the build (anvil's run 970 on f1446ba; ix/ix's world batches 8 to 11).
+  const head = capture('git', ['rev-parse', 'HEAD']);
+  if (latest && base !== head && olderThan(head, base)) {
+    console.log(`${head} is older than ${latest.tag_name} (${base}), the newest release: a release only moves forward, so nothing is built`);
+    output('build', false);
+    return;
+  }
   // A rerun of the run that published an image's release, on that release's own commit,
   // finishes its delivery: the publish reuses the published image and goes on to its pin,
   // which a failure after the release was published skipped (AVATARS-6, avatars v0.1.19).
-  if ((suite === 'cluster-service' || suite === 'web-app' && cfg.web?.image && !cfg.web?.staticApp) && base === capture('git', ['rev-parse', 'HEAD'])) {
+  if ((suite === 'cluster-service' || suite === 'web-app' && cfg.web?.image && !cfg.web?.staticApp) && base === head) {
     console.log(`${latest.tag_name} is this commit's release: delivering it`);
     output('build', true);
     return;
@@ -97,6 +108,10 @@ export async function releaseScope(suite) {
   if (suite === 'release') output('assets-from', !build && manifest && latest && carries(cfg) ? latest.tag_name : '');
   // For each image, whether its inputs changed since the release that built its pinned image.
   if (suite === 'release' && cfg.release?.image === 'cluster') output('image-build', JSON.stringify(Object.fromEntries(clusterImages(cfg.cluster).map(section => [section.image, joinedImageChanged(section)]))));
+}
+// Whether commit is an ancestor of release, the newest release's commit.
+export function olderThan(commit, release) {
+  return spawnSync('git', ['merge-base', '--is-ancestor', commit, release], {stdio: 'ignore'}).status === 0;
 }
 // Whether a commit is a world batch's landed with no release: its Anvil-World trailer, and no
 // version tag at it (tags, `git tag --points-at HEAD`).

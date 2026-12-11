@@ -1,5 +1,5 @@
 import YAML from 'yaml';
-import {fieldPins, pinPattern} from '../layout.mjs';
+import {fieldPins, imagePins, pinPattern} from '../layout.mjs';
 
 // The pin file's top-level `release` map, for an app that shows what is deployed, holds pin
 // fields named for what they take: the release's tag, its commit, its version (the tag
@@ -39,4 +39,19 @@ export function updatePin(original,cfg,pin,{tag=process.env.VERSION,commit=proce
   }
   // No line folding: a folded pin is no longer one string the next release can find.
   return document.toString({lineWidth: 0});
+}
+
+// Releases compare by their numbers, so v0.1.10 is newer than v0.1.9.
+export const newer=(a,b)=>a.localeCompare(b,undefined,{numeric:true})>0;
+// Where the default branch's pin of an image stands against the pin a release would write
+// (`<image>:<tag>@sha256:<digest>`), so no pin path moves a pin back or opens a PR for nothing
+// (PIPT-151, kb release-forward-only-nothing-twice): 'newer' when it pins a newer release, 'same'
+// when it pins this very image, tag and digest, whatever the release fields would say; else null,
+// and the pin moves.
+export function pinStanding(original,image,pin) {
+  const pins=imagePins(image,original);
+  if(pins.length!==1)return null;
+  if(pins[0]===pin)return 'same';
+  const tag=found=>found.slice(image.length+1).split('@')[0];
+  return newer(tag(pins[0]),tag(pin)) ? 'newer' : null;
 }

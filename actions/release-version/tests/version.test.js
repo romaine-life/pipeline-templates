@@ -7,12 +7,18 @@ const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
 
 // A fake Forgejo holding tags, served 50 to a page; POST /tags creates one, 409 when taken.
-// `race` names a tag another run creates just before this run's first POST.
-function forgejo(tags, {race} = {}) {
-  const created = [];
+// `race` names a tag another run creates just before this run's first POST. `older` lists the
+// commits that are ancestors of others, as 'newer...older': compare finds no commits there.
+function forgejo(tags, {race, older = []} = {}) {
+  const created = [], compared = [];
   const fetch = async (url, {method, headers, body}) => {
     assert.equal(headers.Authorization, 'token t');
     const {pathname, searchParams} = new URL(url);
+    if (pathname.startsWith('/api/v1/repos/o/r/compare/')) {
+      const basehead = decodeURIComponent(pathname.slice('/api/v1/repos/o/r/compare/'.length));
+      compared.push(basehead);
+      return {ok: true, json: async () => ({total_commits: older.includes(basehead) ? 0 : 1})};
+    }
     assert.equal(pathname.startsWith('/api/v1/repos/o/r/tags'), true);
     if (method === 'GET') {
       const page = Number(searchParams.get('page'));
@@ -26,7 +32,7 @@ function forgejo(tags, {race} = {}) {
     created.push(tag_name);
     return {ok: true, status: 201};
   };
-  return {fetch, created};
+  return {fetch, created, compared};
 }
 const tag = (name, sha = B) => ({name, commit: {sha}});
 const run = (f, opts) => releaseVersion({api: 'https://f/api/v1/repos/o/r', token: 't', log: () => {}, fetch: f.fetch, run: 871, ...opts});
@@ -43,10 +49,36 @@ test('a series with no tags starts at 0', async () => {
   assert.equal((await run(f, {series: 'v0.25.1', publish: true, sha: A})).version, 'v0.25.1.0');
 });
 
-test('a commit already numbered keeps its number and creates nothing', async () => {
-  const f = forgejo([tag('v0.1.4', A), tag('v0.1.5')]);
-  assert.deepEqual(await run(f, {series: 'v0.1', publish: true, sha: A}), {version: 'v0.1.4', tag: 'v0.1.4', reserved: false, next: 'v0.1.4'});
+test("the newest release's own commit keeps its number and creates nothing", async () => {
+  const f = forgejo([tag('v0.1.4'), tag('v0.1.5', A)]);
+  assert.deepEqual(await run(f, {series: 'v0.1', publish: true, sha: A}), {version: 'v0.1.5', tag: 'v0.1.5', reserved: false, next: 'v0.1.5'});
   assert.deepEqual(f.created, []);
+  assert.deepEqual(f.compared, []);
+});
+
+// PIPT-151, kb release-forward-only-nothing-twice: a late push run of an older commit.
+test("an ancestor of the newest release's commit gets no new tag", async () => {
+  const f = forgejo([tag('v0.1.74', B)], {older: [`${B}...${A}`]});
+  await assert.rejects(run(f, {series: 'v0.1', publish: true, sha: A}), /is older than v0\.1\.74 .*nothing is tagged/);
+  assert.deepEqual(f.created, []);
+});
+
+test("an older release's commit is not released again once a newer one exists", async () => {
+  const f = forgejo([tag('v0.1.47', A), tag('v0.1.48')], {older: [`${B}...${A}`]});
+  await assert.rejects(run(f, {series: 'v0.1', publish: true, sha: A}), /is older than v0\.1\.48/);
+  assert.deepEqual(f.created, []);
+});
+
+test("a descendant of the newest release's commit takes the next number", async () => {
+  const f = forgejo([tag('v0.1.74', B)]);
+  assert.equal((await run(f, {series: 'v0.1', publish: true, sha: A})).version, 'v0.1.75');
+  assert.deepEqual(f.compared, [`${B}...${A}`]);
+});
+
+test('a PR build compares nothing', async () => {
+  const f = forgejo([tag('v0.1.74', B)], {older: [`${B}...${A}`]});
+  assert.equal((await run(f, {series: 'v0.1', pullRequest: 3})).version, 'v0.1.75-pr3.871');
+  assert.deepEqual(f.compared, []);
 });
 
 test('a number another run takes first is skipped', async () => {
