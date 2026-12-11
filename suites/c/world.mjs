@@ -287,7 +287,7 @@ export async function test({platform = process.platform} = {}) {
     const ammonRun = async (label, args, {pull = false} = {}) => {
       console.log(`\n== ${label}: ammon ${args.join(' ')}`);
       const at = Date.now();
-      const result = pull ? await pullComponents(ammon, {folder, env}) : await runAmmon(ammon, args, {env});
+      const result = pull ? await pullComponents(ammon, {folder, env}) : await runAmmon(ammon, args, {env, release});
       const end = Date.now();
       span(pull ? 'fetch' : 'build and test', label, at, end);
       note({kind: 'ammon', label, start: at, end, status: result.status, steps: result.steps, summary: result.summary});

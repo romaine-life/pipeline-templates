@@ -198,7 +198,7 @@ async function main() {
     const ammonRun = async (label, args) => {
       console.log(`\n== ${label}: ammon ${args.join(' ')}`);
       const at = Date.now();
-      const result = await runAmmon(ammon, args, {cwd: root, env});
+      const result = await runAmmon(ammon, args, {cwd: root, env, release});
       const end = Date.now();
       span('build and test', label, at, end);
       note({kind: 'ammon', label, start: at, end, status: result.status, steps: result.steps, summary: result.summary});
