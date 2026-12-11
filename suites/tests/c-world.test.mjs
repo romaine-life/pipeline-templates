@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import {suites} from '../lib.mjs';
-import {changeCost, checkMoved, lastRecord, memberTools, memberTopics, parseBatch, parseComponents, plan, reached, recordName, roleRecord, takeWorldFolder, testedComponents, unchanged, worldArgs} from '../c/world.mjs';
+import {changeCost, checkMoved, lastRecord, memberTestKeys, memberTools, memberTopics, parseBatch, parseComponents, plan, reached, recordName, roleRecord, takeWorldFolder, testedComponents, unchanged, worldArgs} from '../c/world.mjs';
 import os from 'node:os';
+import {toolsKey} from '../c/test.mjs';
 import {releasePlan} from '../release/plan.mjs';
 import {resolve} from '../topics.mjs';
 
@@ -156,6 +157,9 @@ test("a batch's test tools are its members', each on its own platform", async ()
   assert.deepEqual(memberTools(members, 'linux'), ['bash', 'hexdump']);
   assert.deepEqual(memberTools(members, 'win32'), ['conpty']);
   assert.deepEqual(memberTools([{repo: 'ix/tuner', topics: ['ci-c']}], 'linux'), []);
+  // Each member's tools go in its own test runs' keys alone (ORD-1072).
+  assert.deepEqual(memberTestKeys(members, 'linux'), ['--test-key', `ix/shell=${toolsKey(['bash', 'hexdump'])}`]);
+  assert.deepEqual(memberTestKeys(members, 'win32'), ['--test-key', `ix/entry=${toolsKey(['conpty'])}`]);
   await assert.rejects(memberTopics([{repo: 'ix/gone'}], {server: 'https://f', get: async () => null}), /ix\/gone: Forgejo returned no topic list/);
 });
 

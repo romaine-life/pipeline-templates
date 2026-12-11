@@ -10,7 +10,7 @@ import {zipSync} from 'fflate';
 import {hash} from '../lib.mjs';
 import {fingerprint} from '../fingerprints.mjs';
 import {usesAmmon} from '../inputs.mjs';
-import {ammonPinned, ammonRelease, checkBuiltBy, installAmmon, pruneAge, pruneFile, readClock, readReport, resolveAmmon, runnerCacheCap, tendHome, tick} from '../c/ammon.mjs';
+import {ammonPinned, ammonRelease, checkBuiltBy, installAmmon, pruneAge, pruneFile, readClock, readReport, resolveAmmon, runnerCacheCap, takesTestKey, tendHome, testKeyRelease, tick} from '../c/ammon.mjs';
 
 const keeper = 'https://artifacts.home.romaine.life/general/snapshots/romaine-life/ammon/v1.2.0';
 const zipOf = (name, files) => Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([file, data]) => [`${name}/${file}`, Buffer.from(data)]))));
@@ -138,4 +138,15 @@ test("a runner's Ammon cache has no size cap; only what a day of activity didn't
     assert.match(said[0], /exited 2: no/);
   } finally { fs.rmSync(home, {recursive: true, force: true}); }
   assert.equal(tendHome('ammon', path.join(os.tmpdir(), 'no-such-ammon-home-1072')), null);
+});
+
+test('an Ammon from testKeyRelease on takes --test-key; an older one, or an unreadable name, does not (ORD-1072)', () => {
+  const named = tag => ({name: `ammon-${tag}-linux-x86_64`});
+  assert.equal(takesTestKey(named(testKeyRelease)), true);
+  assert.equal(takesTestKey(named('v0.1.1')), false);
+  assert.equal(takesTestKey(named('v0.2.0')), true);
+  assert.equal(takesTestKey(named('v1.0.0')), true);
+  assert.equal(takesTestKey({name: 'ammon-v0.10.0-windows-x86_64'}), true);
+  assert.equal(takesTestKey({name: 'ammon-dev-linux-x86_64'}), false);
+  assert.equal(takesTestKey(null), false);
 });

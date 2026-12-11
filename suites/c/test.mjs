@@ -36,7 +36,7 @@ import {spawn, spawnSync} from 'node:child_process';
 import {buildJobs, childEnvironment, currentRepository, kept, request, run} from '../lib.mjs';
 import {elapsed} from '../progress.mjs';
 import {machineSummary, phaseTimes, readRecords, span, startMeasure, note, measureFile} from '../rust/measure.mjs';
-import {runAmmon, setupAmmon} from './ammon.mjs';
+import {runAmmon, setupAmmon, takesTestKey} from './ammon.mjs';
 import {canonicalUses, checkUses, parseResolved, parseUses, placeUses, readUses, resolveUses, server, usesFile} from './uses.mjs';
 import {worldComponent, worldOwners} from './list.mjs';
 import {parseCompanions} from '../companions.mjs';
@@ -164,15 +164,18 @@ export async function phase(name, label, fn) {
 // by its inputs, not the environment, so a pass cached without the services (check-test-linux,
 // whose live tests skip) would stand in for a run with them: check-services, whose services set
 // CI_SERVICE_NETWORK (services.mjs serviceEnvironment), keeps a home of its own, where every
-// cached test run had the services (ORD-550). So does a job whose test tools are set up
-// (rust/tools.mjs), named by each tool and its version: a pass cached with no BASH_PATH, whose
-// bash-comparison cases are refused, never stands in for one judged against bash (ORD-859).
-// The tools are named in sorted order, as a world batch names them (world.mjs memberTools), so a
-// pull request whose tools are the batch's builds in the batch's home and warms it: in topic
-// order, ix's hexdump-then-bash members kept a home of their own (ORD-1072).
+// cached test run had the services (ORD-550). Test tools (rust/tools.mjs) don't: a pass cached
+// with no BASH_PATH, whose bash-comparison cases are refused, must never stand in for one judged
+// against bash (ORD-859), so the tools a component's tests use go in its test runs' keys
+// (testKey, Ammon's --test-key), and in nothing else's. A tool joining the world, or moving,
+// reruns only its users' tests, in the home every other job warms (ORD-1072). An Ammon older
+// than --test-key (ammon.mjs takesTestKey) still gets a home named by the tools, as before.
 const toolTag = name => `${name}${testToolDefs[name]?.version ? `-${testToolDefs[name].version}` : ''}`;
 export const ammonHomeName = (env = process.env, tools = []) =>
   ['ammon', ...(env.CI_SERVICE_NETWORK ? ['services'] : []), ...[...tools].sort().map(toolTag)].join('-');
+// A component's tools as its test runs' key text: each with its version, sorted, joined by +.
+export const toolsKey = tools => [...tools].sort().map(toolTag).join('+');
+export const testKey = (name, tools) => tools.length ? ['--test-key', `${name}=${toolsKey(tools)}`] : [];
 
 async function main() {
   // The component is named owner/repo, as the world's build names it (world.mjs worldArgs), so its
@@ -187,10 +190,11 @@ async function main() {
     // The tools its test-tool- topics select for this platform's tests (rust/tools.mjs): bash on
     // Linux, ConPTY on Windows.
     const tools = platformTools(config().c?.testTools);
-    const home = process.env.AMMON_HOME || kept(ammonHomeName(process.env, tools));
-    const env = {AMMON_HOME: home, ...sanitizerEnv(), ...testToolEnvironment(tools)};
     const jobs = buildJobs();
-    const {ammon, toolchain, release} = await setupAmmon({phase, home, cwd: root});
+    const {ammon, toolchain, release, home} = await setupAmmon({phase, cwd: root,
+      home: pin => process.env.AMMON_HOME || kept(ammonHomeName(process.env, takesTestKey(pin) ? [] : tools))});
+    const keyed = takesTestKey(release) ? testKey(name, tools) : [];
+    const env = {AMMON_HOME: home, ...sanitizerEnv(), ...testToolEnvironment(tools)};
     const ammonRun = async (label, args) => {
       console.log(`\n== ${label}: ammon ${args.join(' ')}`);
       const at = Date.now();
@@ -224,7 +228,7 @@ async function main() {
       };
       return placeUses(uses, {folder, token, pull, get: request});
     });
-    const common = ['.', '--name', name, ...withUses, '-j', String(jobs)];
+    const common = ['.', '--name', name, ...withUses, ...keyed, '-j', String(jobs)];
     const built = await ammonRun(linux ? 'build, and tests under ASan, LSan and UBSan' : 'build, and tests under ASan and UBSan', common);
     if (declared.length || built.components?.length) {
       const seen = checkUses(name, canonicalUses(declared, resolved), built.components || []);
