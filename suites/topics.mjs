@@ -98,9 +98,10 @@ export function resolve(entry, topics, repo = 'owner/repo') {
   if (on.has('web-image')) section('web').image = `romainecr.azurecr.io/${name}`;
   // A service- topic starts that service for the tests, from the image every repository uses.
   for (const service of serviceNames) if (on.has(`service-${service}`)) section('service')[service] = serviceImages[service];
-  // A test-tool- topic sets that tool up before the Rust tests on Linux (rust/tools.mjs), and
-  // before a C component's tests there (c/test.mjs): ix/shell's runner of brush's cases judges
-  // them against BASH_PATH's bash, as the Rust's did (ORD-859).
+  // A test-tool- topic sets that tool up before the Rust tests on its platform (rust/tools.mjs),
+  // and before a C component's tests there (c/test.mjs): ix/shell's runner of brush's cases judges
+  // them against BASH_PATH's bash, as the Rust's did (ORD-859), and ix/entry's move tests put
+  // IX_TEST_CONPTY's pair beside each build on Windows (ORD-854).
   const tools = testToolNames.filter(name => on.has(`test-tool-${name}`));
   if (tools.length) section('rust').testTools = tools;
   if (tools.length && cfg.suites?.includes('c')) section('c').testTools = tools;
