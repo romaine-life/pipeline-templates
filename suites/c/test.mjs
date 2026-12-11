@@ -36,7 +36,7 @@ import {spawn, spawnSync} from 'node:child_process';
 import {buildJobs, childEnvironment, currentRepository, kept, request, run} from '../lib.mjs';
 import {elapsed} from '../progress.mjs';
 import {machineSummary, phaseTimes, readRecords, span, startMeasure, note, measureFile} from '../rust/measure.mjs';
-import {ammonPin, runAmmon, setupAmmon} from './ammon.mjs';
+import {runAmmon, setupAmmon} from './ammon.mjs';
 import {canonicalUses, checkUses, parseResolved, parseUses, placeUses, readUses, resolveUses, server, usesFile} from './uses.mjs';
 import {worldComponent, worldOwners} from './list.mjs';
 import {parseCompanions} from '../companions.mjs';
@@ -187,7 +187,7 @@ async function main() {
     const home = process.env.AMMON_HOME || kept(ammonHomeName(process.env, tools));
     const env = {AMMON_HOME: home, ...sanitizerEnv(), ...testToolEnvironment(tools)};
     const jobs = buildJobs();
-    const {ammon, toolchain} = await setupAmmon({phase, home});
+    const {ammon, toolchain, release} = await setupAmmon({phase, home, cwd: root});
     const ammonRun = async (label, args) => {
       console.log(`\n== ${label}: ammon ${args.join(' ')}`);
       const at = Date.now();
@@ -233,7 +233,7 @@ async function main() {
     await phase('check', 'clang-tidy', async () => {
       const commandsFile = path.join(root, 'out', 'compile_commands.json');
       if (!fs.existsSync(commandsFile)) {
-        failures.push(`clang-tidy (Ammon ${ammonPin.commit.slice(0, 12)} wrote no out/compile_commands.json)`);
+        failures.push(`clang-tidy (${release.name} wrote no out/compile_commands.json)`);
         note({kind: 'check', name: 'clang-tidy', status: 'not run', note: 'no out/compile_commands.json from Ammon'});
         return;
       }

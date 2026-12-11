@@ -182,13 +182,15 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
   for (const name of ['postgres', 'manticore', 'greenmail']) output(name, cfg.service?.[name] || '');
   return {outputs, variants, touched};
 }
+// Whether a suite's checks build with Ammon: the C suite's, and a C release's build.
+export const usesAmmon = (suite, cfg) => suite === 'c' || suite === 'release' && Boolean(cfg.release?.toolchains?.includes('c'));
 // The scope job of a suite's ci.yml: its outputs, to GITHUB_OUTPUT. On a PR in CI it first
 // looks for a recorded pass of each check's inputs (reuse.mjs), and names the fingerprints it
 // planned for the reused-checks job.
 export async function scope(suite) {
   const cfg = config(), event = process.env.GITHUB_EVENT_NAME;
   const files = event === 'pull_request' || !event ? changed() : [];
-  let reuse, companions = [], world = '', uses = [];
+  let reuse, companions = [], world = '', uses = [], ammon = null;
   if(process.env.GITHUB_ACTIONS==='true' && event==='pull_request') {
     // The go and rust suites' tests and the release suite's build use the pull request's companions, read once here with
     // the job's read token (READ_TOKEN), so the fingerprints and the test jobs name the same heads;
@@ -214,7 +216,14 @@ export async function scope(suite) {
       const {resolveUses}=await import('./c/uses.mjs');
       uses=await resolveUses({repo: currentRepository(), text: fs.readFileSync('uses','utf8'), companions, token: process.env.READ_TOKEN});
     }
-    const {plan,attest}=await import('./reuse.mjs');reuse=await plan(suite,cfg,{companions,uses});attest(reuse.checks);
+    // The Ammon a C build uses (c/ammon.mjs ammonPinned, ORD-926), read as its jobs read it, so a
+    // pass is never reused once ix/ix's release/ammon.pin moves.
+    if(usesAmmon(suite,cfg)) {
+      if(!process.env.READ_TOKEN)throw new Error("the Ammon a C build uses is read with the job's read token (actions/forgejo-token): READ_TOKEN");
+      const {ammonPinned,resolveAmmon}=await import('./c/ammon.mjs');
+      ammon=ammonPinned((await resolveAmmon({token: process.env.READ_TOKEN})).text);
+    }
+    const {plan,attest}=await import('./reuse.mjs');reuse=await plan(suite,cfg,{companions,uses,ammon});attest(reuse.checks);
   }
   const {outputs} = await suiteScope(suite, {cfg, files, base: process.env.BASE, repository: currentRepository(), event,
     suiteSHA: reuse?.suiteSHA || suiteCommit(), passed: key => Boolean(reuse?.checks[key]?.pass), companions, world, uses});

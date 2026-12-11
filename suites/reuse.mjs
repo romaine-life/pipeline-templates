@@ -54,8 +54,8 @@ export async function recordPassed(checks,{get=request,url=api(),cache=passCache
     if(pass)await cache.set(entry.cacheKey,{run:pass.run});
   }
 }
-export async function plan(suite,cfg,{suiteSHA=suiteCommit(),repository=process.env.GITHUB_REPOSITORY,companions=[],uses=[],get=request,url=api(),cache=passCache()}={}) {
-  const checks=await checkEntries(suite,cfg,{suiteSHA,repository,companions,uses}),head=capture('git',['rev-parse','HEAD']);
+export async function plan(suite,cfg,{suiteSHA=suiteCommit(),repository=process.env.GITHUB_REPOSITORY,companions=[],uses=[],ammon=null,get=request,url=api(),cache=passCache()}={}) {
+  const checks=await checkEntries(suite,cfg,{suiteSHA,repository,companions,uses,ammon}),head=capture('git',['rev-parse','HEAD']);
   for(const [key,check] of Object.entries(checks)) {
     const entry={...check,head,suite:suiteSHA};
     entry.pass=await findPass(entry,{get,url,cache});checks[key]=entry;

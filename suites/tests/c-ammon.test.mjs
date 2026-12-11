@@ -1,81 +1,110 @@
+// The Ammon a C job builds with (c/ammon.mjs, ORD-926): the released one ix/ix's
+// release/ammon.pin names, fetched through Artifact Keeper and kept per release, never built from
+// source; and a release build only that Ammon made.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {spawn} from 'node:child_process';
-import {fileURLToPath, pathToFileURL} from 'node:url';
-import {ammonSource} from '../c/ammon.mjs';
+import {zipSync} from 'fflate';
+import {hash} from '../lib.mjs';
+import {fingerprint} from '../fingerprints.mjs';
+import {usesAmmon} from '../inputs.mjs';
+import {ammonPinned, ammonRelease, checkBuiltBy, installAmmon, readReport, resolveAmmon} from '../c/ammon.mjs';
 
-const ammonModule = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'c', 'ammon.mjs')).href;
+const keeper = 'https://artifacts.home.romaine.life/general/snapshots/romaine-life/ammon/v1.2.0';
+const zipOf = (name, files) => Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([file, data]) => [`${name}/${file}`, Buffer.from(data)]))));
+const windowsZip = zipOf('ammon-v1.2.0-windows-x86_64', {'ammon.exe': 'MZ', 'ammon.pdb': 'pdb'});
+const linuxZip = zipOf('ammon-v1.2.0-linux-x86_64', {ammon: '\x7fELF'});
+const pinText = [
+  '# romaine-life/ammon v1.2.0',
+  'windows name ammon-v1.2.0-windows-x86_64', 'windows archive ammon-v1.2.0-windows-x86_64.zip',
+  `windows url ${keeper}/ammon-v1.2.0-windows-x86_64.zip`, `windows sha256 ${hash(windowsZip)}`,
+  'linux name ammon-v1.2.0-linux-x86_64', 'linux archive ammon-v1.2.0-linux-x86_64.zip',
+  `linux url ${keeper}/ammon-v1.2.0-linux-x86_64.zip`, `linux sha256 ${hash(linuxZip)}`, '',
+].join('\n');
+const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'c-ammon-'));
 
-// One job on the runner: it waits for the others to be ready, fetches the pinned source (a stand-in
-// fetch that takes a while, so the jobs overlap), then builds from it, reading its files for a
-// while, as clang does. It prints the folder it got, or fails.
-const job = `
-import fs from 'node:fs';
-import path from 'node:path';
-const {ammonSource} = await import(process.env.AMMON_MODULE);
-const go = process.env.GO, pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-fs.writeFileSync(go + '.' + process.pid, '');
-while (!fs.existsSync(go)) pause(5);
-const fetchInto = folder => {
-  for (let i = 0; i < 20; i++) fs.writeFileSync(path.join(folder, 'src' + i + '.c'), 'int x' + i + ';\\n');
-  pause(50 + Math.floor(Math.random() * 100));
-  fs.writeFileSync(path.join(folder, 'ammon.c'), '#include "src0.c"\\n');
-};
-const dir = ammonSource({pin: {repository: 'romaine-life/ammon', commit: 'a'.repeat(40)}, token: '', fetchInto});
-const until = Date.now() + 600;
-while (Date.now() < until) {
-  const fd = fs.openSync(path.join(dir, 'ammon.c'), 'r');
-  fs.readFileSync(path.join(dir, 'src7.c'));
-  pause(10);
-  fs.closeSync(fd);
-}
-process.stdout.write(dir);
-`;
+test('ammon.pin names a released Ammon for each OS, through Artifact Keeper', () => {
+  assert.deepEqual(ammonRelease(pinText, 'win32'), {name: 'ammon-v1.2.0-windows-x86_64', archive: 'ammon-v1.2.0-windows-x86_64.zip', url: `${keeper}/ammon-v1.2.0-windows-x86_64.zip`, sha256: hash(windowsZip)});
+  assert.equal(ammonRelease(pinText.replaceAll('\n', '\r\n'), 'linux').name, 'ammon-v1.2.0-linux-x86_64');
+  assert.throws(() => ammonRelease(pinText.replace('linux name ammon-v1.2.0-linux-x86_64', 'linux name development'), 'linux'), /not a released Ammon/);
+  assert.throws(() => ammonRelease(pinText.replace('windows name ammon-v1.2.0-windows-x86_64', 'windows name ammon-v1.2.0-linux-x86_64'), 'win32'), /not a released Ammon/);
+  assert.throws(() => ammonRelease(pinText.replace('linux archive ammon-v1.2.0-linux-x86_64.zip', 'linux archive x.tar.gz'), 'linux'), /not ammon-v1\.2\.0-linux-x86_64\.zip/);
+  assert.throws(() => ammonRelease(pinText.replace(`${keeper}/ammon-v1.2.0-linux`, 'https://forgejo.romaine.life/ammon-v1.2.0-linux'), 'linux'), /Artifact Keeper/);
+  assert.throws(() => ammonRelease(pinText.replace(/linux sha256 \S+\n/, ''), 'linux'), /no linux sha256/);
+  assert.deepEqual(ammonPinned(pinText), {windows: {name: 'ammon-v1.2.0-windows-x86_64', sha256: hash(windowsZip)}, linux: {name: 'ammon-v1.2.0-linux-x86_64', sha256: hash(linuxZip)}});
+});
 
-function runJob(env) {
-  return new Promise(resolve => {
-    const child = spawn(process.execPath, ['--input-type=module', '-e', job], {env, stdio: ['ignore', 'pipe', 'pipe']});
-    let out = '', err = '';
-    child.stdout.on('data', d => { out += d; });
-    child.stderr.on('data', d => { err += d; });
-    child.on('close', code => resolve({code, out, err}));
-  });
-}
-
-test('jobs fetching a new Ammon pin at once each build from one whole copy, none removed under another (ORD-911)', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ammon-source-'));
+test("the pin is the checkout's own, else ix/ix's on its branch", async () => {
+  const base = 'https://forgejo.test', asked = [];
+  const get = async (url, options) => {
+    asked.push(url);
+    assert.equal(options.token, 't');
+    if (url === `${base}/api/v1/repos/ix/ix/branches/c-ixexe`) return {commit: {id: 'a'.repeat(40)}};
+    if (url === `${base}/api/v1/repos/ix/ix/raw/release/ammon.pin?ref=${'a'.repeat(40)}`) return pinText;
+    return null;
+  };
+  const elsewhere = temp(), root = temp();
   try {
-    const go = path.join(root, 'go'), n = 4;
-    const env = {...process.env, CI_CACHE_ROOT: path.join(root, 'cache'), AMMON_MODULE: ammonModule, GO: go};
-    const jobs = Array.from({length: n}, () => runJob(env));
-    const deadline = Date.now() + 30000;
-    while (fs.readdirSync(root).filter(name => name.startsWith('go.')).length < n && Date.now() < deadline) await new Promise(r => setTimeout(r, 10));
-    fs.writeFileSync(go, '');
-    const results = await Promise.all(jobs);
-    for (const r of results) assert.equal(r.code, 0, r.err);
-    const dirs = new Set(results.map(r => r.out));
-    assert.equal(dirs.size, 1, `the jobs got different folders: ${[...dirs].join(', ')}`);
-    const [dir] = dirs;
-    assert.ok(fs.existsSync(path.join(dir, 'ammon.c')));
-    assert.equal(fs.readdirSync(dir).length, 21);
-    // No job's own copy is left beside it.
-    assert.deepEqual(fs.readdirSync(path.dirname(dir)), ['source']);
+    assert.deepEqual(await resolveAmmon({cwd: elsewhere, token: 't', get, base}), {from: 'ix/ix', sha: 'a'.repeat(40), text: pinText});
+    assert.deepEqual(await resolveAmmon({cwd: elsewhere, sha: 'b'.repeat(40), token: 't', get, base}).catch(error => error.message), `ix/ix at bbbbbbbbbbbb has no release/ammon.pin, the Ammon every C build uses`);
+    fs.mkdirSync(path.join(root, 'release'));
+    fs.writeFileSync(path.join(root, 'release', 'ammon.pin'), 'own');
+    asked.length = 0;
+    assert.deepEqual(await resolveAmmon({cwd: root, token: 't', get, base}), {from: 'checkout', sha: null, text: 'own'});
+    assert.deepEqual(asked, []);
+    await assert.rejects(resolveAmmon({cwd: elsewhere, token: 't', get: async () => null, base}), /ix\/ix has no branch c-ixexe/);
+  } finally {
+    fs.rmSync(elsewhere, {recursive: true, force: true});
+    fs.rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('the pinned Ammon is fetched once, checked by SHA-256, and kept per release', async () => {
+  const root = temp();
+  let fetches = 0;
+  const fetch = async url => { fetches++; return new Response(url.endsWith('windows-x86_64.zip') ? windowsZip : linuxZip); };
+  try {
+    for (const platform of ['win32', 'linux']) {
+      const pin = ammonRelease(pinText, platform), program = platform === 'win32' ? 'ammon.exe' : 'ammon';
+      const first = await installAmmon(pin, {root, fetch, platform});
+      assert.deepEqual(first, {ammon: path.join(root, pin.name, program), fetched: true});
+      assert.equal(fs.readFileSync(first.ammon, 'utf8'), platform === 'win32' ? 'MZ' : '\x7fELF');
+      assert.deepEqual(await installAmmon(pin, {root, fetch, platform}), {ammon: first.ammon, fetched: false});
+    }
+    assert.equal(fetches, 2);
+    assert.deepEqual(fs.readdirSync(root).sort(), ['ammon-v1.2.0-linux-x86_64', 'ammon-v1.2.0-windows-x86_64']);
+    // Bytes that aren't the pin's are refused, and nothing is kept.
+    const wrong = {...ammonRelease(pinText, 'linux'), name: 'ammon-v1.2.1-linux-x86_64'};
+    await assert.rejects(installAmmon(wrong, {root, fetch: async () => new Response('other'), platform: 'linux'}), /not the pinned/);
+    // A zip with a file outside its folder is refused.
+    const stray = Buffer.from(zipSync({'elsewhere/ammon': Buffer.from('x')}));
+    await assert.rejects(installAmmon({...wrong, sha256: hash(stray)}, {root, fetch: async () => new Response(stray), platform: 'linux'}), /outside its folder/);
+    assert.deepEqual(fs.readdirSync(root).sort(), ['ammon-v1.2.0-linux-x86_64', 'ammon-v1.2.0-windows-x86_64']);
   } finally { fs.rmSync(root, {recursive: true, force: true}); }
 });
 
-test('a fetch that gives no ammon.c fails and leaves no folder in the place', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ammon-source-'));
-  const saved = process.env.CI_CACHE_ROOT;
-  process.env.CI_CACHE_ROOT = path.join(root, 'cache');
-  try {
-    const pin = {repository: 'romaine-life/ammon', commit: 'b'.repeat(40)};
-    assert.throws(() => ammonSource({pin, token: '', fetchInto: folder => fs.writeFileSync(path.join(folder, 'README.md'), '')}), /has no ammon\.c/);
-    assert.deepEqual(fs.readdirSync(path.join(root, 'cache', 'c', 'ammon-source', pin.commit)), []);
-  } finally {
-    if (saved === undefined) delete process.env.CI_CACHE_ROOT; else process.env.CI_CACHE_ROOT = saved;
-    fs.rmSync(root, {recursive: true, force: true});
+test('a release build is refused unless its report names the pinned Ammon', () => {
+  const {summary} = readReport('{"summary":true,"ok":true,"steps":3,"hits":0,"ran":3,"failed":0,"ms":1,"key_ms":0,"ammon":"ammon-v1.2.0-linux-x86_64","program_key":"k"}\n');
+  assert.equal(summary.ammon, 'ammon-v1.2.0-linux-x86_64');
+  checkBuiltBy(summary, 'ammon-v1.2.0-linux-x86_64');
+  assert.throws(() => checkBuiltBy(summary, 'ammon-v1.2.1-linux-x86_64'), /names the Ammon ammon-v1\.2\.0-linux-x86_64, not the pinned ammon-v1\.2\.1/);
+  assert.throws(() => checkBuiltBy({...summary, ammon: 'development'}, 'ammon-v1.2.0-linux-x86_64'), /a development Ammon/);
+  assert.throws(() => checkBuiltBy({ok: true}, 'ammon-v1.2.0-linux-x86_64'), /names no Ammon/);
+});
+
+test("the pinned Ammon is in the C checks' fingerprints and a C release's", async () => {
+  const suite = 'c'.repeat(40), at = (check, ammon) => fingerprint(check, 'ubuntu-latest', {suites: ['c', 'release'], release: {toolchains: ['c']}}, suite, [], 'ix/platform', [], [], ammon);
+  const pinned = ammonPinned(pinText), moved = {...pinned, linux: {...pinned.linux, sha256: 'f'.repeat(64)}};
+  for (const check of ['c.test', 'release.package']) {
+    const none = await at(check, null), one = await at(check, pinned);
+    assert.notEqual(one, none);
+    assert.notEqual(await at(check, moved), one);
+    assert.equal(await at(check, pinned), one);
   }
+  assert.equal(usesAmmon('c', {}), true);
+  assert.equal(usesAmmon('release', {release: {toolchains: ['c']}}), true);
+  assert.equal(usesAmmon('release', {release: {toolchains: ['rust']}}), false);
+  assert.equal(usesAmmon('go', {}), false);
 });

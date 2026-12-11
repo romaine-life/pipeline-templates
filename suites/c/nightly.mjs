@@ -35,7 +35,7 @@ import {tool} from '../tools.mjs';
 import {elapsed} from '../progress.mjs';
 import {readSecret} from '../openbao.mjs';
 import {waitingFetch} from '../../actions/waiting-fetch.js';
-import {ammonPin, ammonSource, buildAmmon, describe, installToolchain, runAmmon, toolchainPin} from './ammon.mjs';
+import {runAmmon, setupAmmon} from './ammon.mjs';
 import {sanitizerEnv} from './test.mjs';
 import {outsideFile, outsideList, worldComponent} from './list.mjs';
 import {writeOutsideList} from './uses.mjs';
@@ -401,7 +401,7 @@ const readText = file => { try { return fs.readFileSync(file, 'utf8'); } catch {
 const self = fs.readFileSync(fileURLToPath(import.meta.url));
 export const analysisKey = parts => hash(JSON.stringify({...parts, script: hash(self)}));
 
-async function component({repository: spec, ammon, takes, toolchain, gcc, gccVersion, work, jobs, fuzzSeconds, linux, outside}) {
+async function component({repository: spec, ammon, ammonName, takes, toolchain, gcc, gccVersion, work, jobs, fuzzSeconds, linux, outside}) {
   const repository = spec.split('@')[0], name = repository.split('/').pop(), root = path.join(work, name);
   const result = {repository, ref: spec.split('@')[1] ?? null, platform: process.platform, phases: {}, failures: [], findings: [], skipped: []};
   const timed = async (phase, fn) => { const at = Date.now(); try { return await fn(); } finally { result.phases[phase] = Date.now() - at; } };
@@ -453,7 +453,7 @@ async function component({repository: spec, ammon, takes, toolchain, gcc, gccVer
       [...common, '--profile', 'release', '--sanitize', 'address', '--lto', 'thin']));
     result.sanitized = {summary: sanitized.summary, failed: failedTests(sanitized.steps).map(s => s.base)};
     sanitizerFindings('sped-up build under sanitizers', sanitized.steps);
-  } else result.skipped.push(`the sped-up build: Ammon ${ammonPin.commit.slice(0, 12)} has no --lto yet`);
+  } else result.skipped.push(`the sped-up build: ${ammonName} has no --lto yet`);
 
   // Ammon's --fuzz is Linux only (clang has no libFuzzer for the MinGW target) and refuses a
   // component with no fuzz/*.c, so a component without targets is said to have none.
@@ -477,14 +477,14 @@ async function component({repository: spec, ammon, takes, toolchain, gcc, gccVer
         if (!f.reports.length) result.failures.push(`fuzz target ${f.name} exited ${f.status}`);
       }
     });
-  } else if (linux) result.skipped.push(`fuzzing: Ammon ${ammonPin.commit.slice(0, 12)} has no --fuzz yet`);
+  } else if (linux) result.skipped.push(`fuzzing: ${ammonName} has no --fuzz yet`);
 
   if (entries.length) {
     // The analyzers rerun only when what they read changed: the commit, Ammon, the toolchain,
     // GCC or this script. Otherwise the last night's results stand (kb ci-suite-rules: no
     // scheduled re-runs of unchanged code).
     const analysisFile = path.join(kept(`c/nightly/${process.platform}`), `${name}.analysis.json`);
-    const key = analysisKey({commit: result.commit, ammon: ammonPin.commit, toolchain: path.basename(toolchain), gcc: gccVersion, ...(withOutside.length ? {outside: outside.sha} : {})});
+    const key = analysisKey({commit: result.commit, ammon: ammonName, toolchain: path.basename(toolchain), gcc: gccVersion, ...(withOutside.length ? {outside: outside.sha} : {})});
     let last = null;
     try { last = JSON.parse(fs.readFileSync(analysisFile, 'utf8')); } catch { /* first night */ }
     if (last?.key === key) {
@@ -516,13 +516,11 @@ async function platformRun() {
   const out = {platform: process.platform, started, components: [], failures: [], skipped: []};
   try {
     const home = process.env.AMMON_HOME || kept('ammon');
-    const source = await ammonSource();
-    const pin = toolchainPin(fs.readFileSync(path.join(source, 'toolchain.pin'), 'utf8'));
-    const toolchain = (await installToolchain(home, pin)).dir;
-    const {ammon} = buildAmmon(source, toolchain);
+    const setup = await setupAmmon({home, log: () => {}});
+    const {ammon} = setup, ammonName = setup.release.name, toolchain = setup.toolchain.dir;
     const gcc = await tool('gcc');
     const takes = probeAmmon(ammon);
-    out.ammon = describe(ammonPin, pin);
+    out.ammon = setup.line;
     out.gcc = spawnSync(gcc, ['--version'], {encoding: 'utf8'}).stdout.split(/\r?\n/)[0];
     console.log(`${out.ammon}; ${out.gcc}; Ammon takes --lto: ${takes.lto}, --fuzz: ${takes.fuzz}`);
     const repositories = await cComponents({token: process.env.PRIVATE_GIT_TOKEN});
@@ -534,7 +532,7 @@ async function platformRun() {
     const jobs = Number(buildJobs());
     const fuzzSeconds = Number(process.env.C_NIGHTLY_FUZZ_SECONDS || 1800);
     for (const repository of repositories) {
-      try { out.components.push(await component({repository, ammon, takes, toolchain, gcc, gccVersion: out.gcc, work, jobs, fuzzSeconds, linux, outside})); }
+      try { out.components.push(await component({repository, ammon, ammonName, takes, toolchain, gcc, gccVersion: out.gcc, work, jobs, fuzzSeconds, linux, outside})); }
       catch (error) { out.failures.push(`${repository}: ${error.message}`); console.error(error.stack); }
     }
   } catch (error) {
