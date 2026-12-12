@@ -79,13 +79,17 @@ function nextTag(names, {series = '', component = '', suffix = ''} = {}) {
   return `${resolved}.${tags.length ? tags[0].number + 1 : 0}${suffix}`;
 }
 
-// Whether sha is an ancestor of newest: Forgejo's compare of newest...sha lists the commits sha
-// has past their merge base, none when sha is newest's ancestor.
+// Whether sha is an ancestor of newest: Forgejo lists the commits reachable from sha but not from
+// newest, none when sha is newest's ancestor. Not the compare API: it checks the base repository's
+// pull requests and code against the job token's bare Actions user, which can't see a private
+// repository, so on one every release failed with a 404 (nelsong6/forgejo run 91827). The
+// commits API reads the job's own repository with the job token's own access to it.
 async function isAncestor(call, newest, sha) {
-  const response = await call('GET', `/compare/${newest}...${sha}?files=false&verification=false`);
-  if (!response.ok) throw new Error(`GET /compare/${newest.slice(0, 12)}...${sha.slice(0, 12)}: HTTP ${response.status}`);
-  const compared = await response.json();
-  return Number(compared.total_commits ?? compared.commits?.length ?? 0) === 0;
+  const route = `/commits?sha=${sha}&not=${newest}&limit=1&stat=false&verification=false&files=false`;
+  const response = await call('GET', route);
+  if (!response.ok) throw new Error(`GET /commits?sha=${sha.slice(0, 12)}&not=${newest.slice(0, 12)}: HTTP ${response.status}`);
+  const ahead = await response.json();
+  return Array.isArray(ahead) && ahead.length === 0;
 }
 
 async function releaseVersion({api, token, series, component = '', suffix = '', publish, sha, pullRequest, run, fetch = waitingFetch, log = console.log}) {

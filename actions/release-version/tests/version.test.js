@@ -8,16 +8,20 @@ const B = 'b'.repeat(40);
 
 // A fake Forgejo holding tags, served 50 to a page; POST /tags creates one, 409 when taken.
 // `race` names a tag another run creates just before this run's first POST. `older` lists the
-// commits that are ancestors of others, as 'newer...older': compare finds no commits there.
+// commits that are ancestors of others, as 'newer...older': listing the commits of older not in
+// newer finds none there. The repository is private, as nelsong6/forgejo is: compare answers the
+// job token 404 (run 91827), so a release must never ask it.
 function forgejo(tags, {race, older = []} = {}) {
   const created = [], compared = [];
   const fetch = async (url, {method, headers, body}) => {
     assert.equal(headers.Authorization, 'token t');
     const {pathname, searchParams} = new URL(url);
-    if (pathname.startsWith('/api/v1/repos/o/r/compare/')) {
-      const basehead = decodeURIComponent(pathname.slice('/api/v1/repos/o/r/compare/'.length));
+    if (pathname.startsWith('/api/v1/repos/o/r/compare/')) return {ok: false, status: 404};
+    if (pathname === '/api/v1/repos/o/r/commits') {
+      assert.equal(searchParams.get('limit'), '1');
+      const basehead = `${searchParams.get('not')}...${searchParams.get('sha')}`;
       compared.push(basehead);
-      return {ok: true, json: async () => ({total_commits: older.includes(basehead) ? 0 : 1})};
+      return {ok: true, json: async () => (older.includes(basehead) ? [] : [{sha: searchParams.get('sha')}])};
     }
     assert.equal(pathname.startsWith('/api/v1/repos/o/r/tags'), true);
     if (method === 'GET') {
@@ -73,6 +77,15 @@ test("a descendant of the newest release's commit takes the next number", async 
   const f = forgejo([tag('v0.1.74', B)]);
   assert.equal((await run(f, {series: 'v0.1', publish: true, sha: A})).version, 'v0.1.75');
   assert.deepEqual(f.compared, [`${B}...${A}`]);
+});
+
+test("on a private repository, whose compare refuses the job's token, an older commit is still refused and a newer one released", async () => {
+  const older = forgejo([tag('v0.1.20', B)], {older: [`${B}...${A}`]});
+  await assert.rejects(run(older, {series: 'v0.1', publish: true, sha: A}), /is older than v0\.1\.20/);
+  assert.deepEqual(older.created, []);
+  const newer = forgejo([tag('v0.1.20', B)]);
+  assert.equal((await run(newer, {series: 'v0.1', publish: true, sha: A})).version, 'v0.1.21');
+  assert.deepEqual(newer.created, ['v0.1.21']);
 });
 
 test('a PR build compares nothing', async () => {
