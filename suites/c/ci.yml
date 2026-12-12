@@ -55,6 +55,9 @@ jobs:
   check-test-linux:
     enable-openid-connect: true
     runs-on: ubuntu-latest
+    # Twice the longest passing C check of 2026-12-11 (30 min): one that runs on without an
+    # Ammon summary is stopped, not left to an hour and a half (ix/shell runs 174 and 204, ORD-1105).
+    timeout-minutes: 60
     steps:
     - uses: actions/checkout@v4
       with:
@@ -82,6 +85,9 @@ jobs:
   check-test-windows:
     enable-openid-connect: true
     runs-on: windows-latest
+    # Twice the longest passing C check of 2026-12-11 (30 min): one that runs on without an
+    # Ammon summary is stopped, not left to an hour and a half (ix/shell runs 174 and 204, ORD-1105).
+    timeout-minutes: 60
     steps:
     - uses: actions/checkout@v4
       with:
@@ -112,6 +118,9 @@ jobs:
   check-services:
     enable-openid-connect: true
     runs-on: ubuntu-latest
+    # Twice the longest passing C check of 2026-12-11 (30 min): one that runs on without an
+    # Ammon summary is stopped, not left to an hour and a half (ix/shell runs 174 and 204, ORD-1105).
+    timeout-minutes: 60
     steps:
     - uses: actions/checkout@v4
       with:

@@ -4,7 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {stage, sourceRelease, publish, releaseScope, dispatch, syncMirrors} from '../release.mjs';
+import {stage, sourceRelease, publish, releaseScope, supersededBy, dispatch, syncMirrors} from '../release.mjs';
 import {run, capture} from '../lib.mjs';
 import {carriedTopics, currentEntry} from './repo-topics.mjs';
 
@@ -190,6 +190,64 @@ test("a merge that changed only the manifest since the release carries its files
 // A push run that came up late on a commit older than the newest release builds nothing: anvil's
 // run 970 on f1446ba, the parent of v0.1.74's cc7afee, built and released v0.1.75 (PIPT-151,
 // kb release-forward-only-nothing-twice).
+test("a push run the default branch has moved past builds nothing once the branch's head has a run", async () => {
+  const cwd=process.cwd(),dir=fs.mkdtempSync(path.join(os.tmpdir(),'release-behind-')),oldEnv={...process.env},originalFetch=globalThis.fetch;
+  try {
+    process.chdir(dir);
+    carriedTopics(({version:1,release:{toolchains:['rust']}}),'test/behind');
+    const commit=()=>{run('git',['add','-A']);run('git',['-c','user.name=test','-c','user.email=test@example.invalid','commit','-qm','x']);};
+    const sha=()=>run('git',['rev-parse','HEAD'],{stdio:['ignore','pipe','inherit'],encoding:'utf8'}).trim();
+    fs.mkdirSync('src');fs.writeFileSync('Cargo.toml','[package]\nname = "x"\n');fs.writeFileSync('src/main.rs','fn main() {}\n');
+    run('git',['init','-q','-b','main']);commit();run('git',['tag','v0.1.0']);
+    fs.writeFileSync('src/main.rs','fn main() { println!(); }\n');commit();const behind=sha();
+    fs.writeFileSync('src/main.rs','fn main() { println!("tip"); }\n');commit();const tip=sha();
+    Object.assign(process.env,{GITHUB_EVENT_NAME:'push',DEFAULT_BRANCH:'main',GITHUB_SERVER_URL:'https://forgejo.romaine.life',GITHUB_REPOSITORY:'test/behind',TOKEN:'t',GITHUB_OUTPUT:path.join(dir,'outputs')});
+    let runs=[],asked=[];
+    globalThis.fetch=async url=>{
+      const route=new URL(String(url)).pathname.replace('/api/v1/repos/test/behind','')+new URL(String(url)).search;asked.push(route);
+      if (route==='/releases/latest') return Response.json({tag_name:'v0.1.0'});
+      if (route==='/branches/main') return Response.json({commit:{id:tip}});
+      if (route.startsWith('/compare/')) return Response.json({total_commits:route.startsWith(`/compare/${tip}...${behind}?`) ? 0 : 1});
+      if (route.startsWith('/actions/runs?')) {
+        const query=new URL(String(url)).searchParams;
+        assert.equal(query.get('event'),'push');assert.equal(query.get('head_sha'),tip);
+        return Response.json({workflow_runs:runs.filter(found=>found.workflow_id===query.get('workflow_id')),total_count:runs.length});
+      }
+      return new Response('{}',{status:404});
+    };
+    const scope=async suite=>{fs.writeFileSync('outputs','');asked=[];await releaseScope(suite);return fs.readFileSync('outputs','utf8');};
+    run('git',['checkout','-q',behind]);
+    // The head's run is waiting behind this one: it releases this commit's change with its own.
+    runs=[{id:9,workflow_id:'release/ci.yml',commit_sha:tip,status:'waiting'}];
+    assert.equal(await scope('release'),'build=false\n');
+    // Another suite's run of the head is not this suite's release.
+    assert.deepEqual((await supersededBy('release',behind)).run.id,9);
+    assert.equal(await supersededBy('cluster-service',behind),null);
+    // A cancelled or skipped run of the head releases nothing, and no run at all (a pin merge's
+    // head) neither: this run builds.
+    for (const status of ['cancelled','skipped']) {
+      runs=[{id:9,workflow_id:'release/ci.yml',commit_sha:tip,status}];
+      assert.match(await scope('release'),/build=true/);
+    }
+    runs=[];
+    assert.match(await scope('release'),/build=true/);
+    // The head's own run asks nothing about runs: it is the head.
+    run('git',['checkout','-q','main']);runs=[{id:9,workflow_id:'release/ci.yml',commit_sha:tip,status:'running'}];
+    assert.match(await scope('release'),/build=true/);
+    assert.equal(asked.some(route=>route.startsWith('/compare/')||route.startsWith('/actions/runs')),false);
+    // A commit off the default branch is not behind it.
+    run('git',['checkout','-q','-b','side',behind]);fs.writeFileSync('src/main.rs','fn main() { println!("side"); }\n');commit();
+    assert.match(await scope('release'),/build=true/);
+    // A pull request's run never stands down for the branch.
+    run('git',['checkout','-q',behind]);process.env.GITHUB_EVENT_NAME='pull_request';
+    await scope('release');
+    assert.equal(asked.includes('/branches/main'),false);
+  } finally {
+    globalThis.fetch=originalFetch;process.chdir(cwd);
+    for (const key of Object.keys(process.env)) if (!(key in oldEnv)) delete process.env[key];
+    Object.assign(process.env,oldEnv);fs.rmSync(dir,{recursive:true,force:true});
+  }
+});
 test("a late push run of a commit older than the newest release builds nothing", async () => {
   const cwd=process.cwd(),dir=fs.mkdtempSync(path.join(os.tmpdir(),'release-older-')),oldEnv={...process.env},originalFetch=globalThis.fetch;
   try {

@@ -426,8 +426,10 @@ export async function findWorldRelease({source,fingerprint,parts,repository=proc
   const ids=[...parts].sort();
   const attests=proof=>proof.batch===source.batch && proof.root===source.root && proof.repo===repository && proof.commit===sha && proof.tag===version;
   const refused=[];
+  // Forgejo lists the runs at this commit alone: a listing of the root's newest runs missed the
+  // batch's run under thousands of push runs (ix/ix's batches 10 and 11 on 2026-12-11, ORD-1105).
   for(let page=1;page<=pages;page++) {
-    const listing=await get(`${url}/actions/runs?limit=50&page=${page}`);
+    const listing=await get(`${url}/actions/runs?head_sha=${sha}&limit=50&page=${page}`);
     const runs=(listing.workflow_runs || []).filter(run=>worldWorkflows.includes(run.workflow_id) && dispatchedRun(run) && isAnvilUser(run.trigger_user?.login) && run.commit_sha===sha).sort((a,b)=>b.id-a.id);
     for(const run of runs) {
       const refuse=why=>refused.push(`run ${run.id}: ${why}`);

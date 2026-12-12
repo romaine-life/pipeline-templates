@@ -5,7 +5,14 @@ name: Suite docs
     - opened
     - synchronize
     - reopened
-  push: null
+  # Every job runs on the default branch alone, so only its push makes a run: main, or master in
+  # ix/sessions, ix/spotify-player and nelsong6/pcloud-sync. A push to any other branch made a run
+  # whose jobs all skipped: 4,021 in the day to 2026-12-11, 3,927 of them ix/ix's from anvil's
+  # change branches (ORD-1105).
+  push:
+    branches:
+    - main
+    - master
   workflow_dispatch: null
 concurrency:
   group: suite-docs-${{ github.ref }}
