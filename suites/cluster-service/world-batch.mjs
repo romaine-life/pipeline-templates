@@ -25,8 +25,10 @@ export async function findWorldImage({source, repository = process.env.GITHUB_RE
   const url = `${server}/api/v1/repos/${source.root}`;
   get ??= (address, options = {}) => request(address, {...options, token});
   const covers = proof => proof.batch === source.batch && proof.root === source.root && proof.repo === repository && proof.commit === sha && proof.tag === version;
+  // Forgejo lists the group workflow's runs alone: a listing of the root's newest runs could miss the
+  // batch's run under the root's other runs (ORD-1105).
   for (let page = 1; page <= pages; page++) {
-    const listing = await get(`${url}/actions/runs?limit=50&page=${page}`);
+    const listing = await get(`${url}/actions/runs?workflow_id=${encodeURIComponent(workflow)}&limit=50&page=${page}`);
     const runs = (listing.workflow_runs || []).filter(run => run.workflow_id === workflow && dispatchedRun(run) && isAnvilUser(run.trigger_user?.login)).sort((a, b) => b.id - a.id);
     for (const run of runs) {
       const plan = (await get(`${url}/actions/runs/${run.id}/jobs`)).find(job => job.name === 'plan');

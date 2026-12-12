@@ -112,6 +112,8 @@ test("a member's release publishes the image its batch's run built of this exact
   const found = await find(fake);
   assert.deepEqual([found.run, found.artifact.id, found.url, found.token, found.batch, found.root], [5, 55, 'https://forgejo.example/api/v1/repos/ordos/ordos', 'read', 12, 'ordos/ordos']);
   assert.ok(!fake.seen.some(address => address.includes('/runs/8/') || address.includes('/runs/9/') || address.includes('/runs/6/')), 'only anvil dispatches of the group workflow are read');
+  // Forgejo is asked for the group workflow's runs alone, not the root's newest.
+  assert.ok(fake.seen.filter(address => address.includes('/actions/runs?')).every(address => new URL(address).searchParams.get('workflow_id') === 'default/group.yml'));
 });
 
 test("a release builds when no batch run attests its commit and tag, or the run keeps no image", async () => {

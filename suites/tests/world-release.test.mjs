@@ -161,6 +161,8 @@ test("the root's release publishes the files its batch's run built of this exact
   const found = await find(fake);
   assert.deepEqual([found.run, found.repo, found.artifacts.map(artifact => artifact.id)], [5, 'ordos/ordos', [55]]);
   assert.ok(!['/runs/8/', '/runs/9/', '/runs/6/', '/runs/4/'].some(run => fake.seen.some(address => address.includes(run))), 'only anvil\'s dispatches of the group workflow at this commit are read');
+  // Forgejo is asked for this commit's runs alone, not the root's newest.
+  assert.ok(fake.seen.filter(address => address.includes('/actions/runs?')).every(address => new URL(address).searchParams.get('head_sha') === sha(1)));
 });
 
 test("the root's release builds when its batch's run didn't build exactly this, or built it and failed", async () => {
