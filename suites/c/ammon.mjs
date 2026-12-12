@@ -32,22 +32,45 @@ const osName = platform => platform === 'win32' ? 'windows' : 'linux';
 
 // A pin in Ammon's format for a platform (win32 or linux): one line a field, `<os> <field>
 // <value>`, with # comments, each of fields required, the SHA-256 64 hex digits and the url
-// through Artifact Keeper. what names the file in a refusal.
-function readPin(text, platform, fields, what) {
-  const os = osName(platform), pin = {};
+// through Artifact Keeper. what names the file in a refusal. A field named in repeated may
+// appear more than once, and is a list.
+function readPin(text, platform, fields, what, repeated = []) {
+  const os = osName(platform), pin = Object.fromEntries(repeated.map(field => [field, []]));
   for (const line of String(text).split(/\r?\n/)) {
     const words = line.trim().split(/\s+/);
     if (!line.trim() || line.trim().startsWith('#') || words[0] !== os) continue;
     if (words.length !== 3) throw new Error(`${what}: a line is <os> <field> <value>, not: ${line.trim()}`);
-    pin[words[1]] = words[2];
+    if (repeated.includes(words[1])) pin[words[1]].push(words[2]);
+    else pin[words[1]] = words[2];
   }
   for (const field of fields) if (!pin[field]) throw new Error(`${what} has no ${os} ${field}`);
-  if (!/^[0-9a-f]{64}$/.test(pin.sha256)) throw new Error(`${what} has no SHA-256 for ${os}: ${pin.sha256}`);
-  if (!pin.url.startsWith('https://artifacts.home.romaine.life/')) throw new Error(`${what}: its archive comes through Artifact Keeper, not ${pin.url}`);
+  checkArchive(pin, what, os);
   return pin;
 }
-// The toolchain's pin, toolchain.pin as Ammon takes it in by #embed (src/toolchain.c).
-export const toolchainPin = (text, platform = process.platform) => readPin(text, platform, ['name', 'archive', 'url', 'sha256', 'runtime'], "Ammon's toolchain.pin");
+function checkArchive(piece, what, os) {
+  if (!/^[0-9a-f]{64}$/.test(piece.sha256)) throw new Error(`${what} has no SHA-256 for ${os}: ${piece.sha256}`);
+  if (!piece.url.startsWith('https://artifacts.home.romaine.life/')) throw new Error(`${what}: its archive comes through Artifact Keeper, not ${piece.url}`);
+}
+// The toolchain's pin, toolchain.pin as Ammon takes it in by #embed (src/toolchain.c). Where the
+// toolchain's archive has no libclang (Windows, from Ammon v0.1.9), a second piece brings it:
+// libclang-name, -archive, -url and -sha256, and the members of its archive to unpack
+// (libclang-member, repeated). It is returned as pin.libclang = {name, archive, url, sha256,
+// members}, or null.
+export function toolchainPin(text, platform = process.platform) {
+  const what = "Ammon's toolchain.pin", os = osName(platform), fields = ['name', 'archive', 'url', 'sha256'];
+  const pin = readPin(text, platform, [...fields, 'runtime'], what, ['libclang-member']);
+  const members = pin['libclang-member'];
+  delete pin['libclang-member'];
+  pin.libclang = null;
+  if (members.length > 0 || fields.some(field => pin[`libclang-${field}`])) {
+    for (const field of fields) if (!pin[`libclang-${field}`]) throw new Error(`${what}'s ${os} libclang has no libclang-${field}`);
+    if (members.length === 0) throw new Error(`${what}'s ${os} libclang names no libclang-member`);
+    pin.libclang = {...Object.fromEntries(fields.map(field => [field, pin[`libclang-${field}`]])), members};
+    for (const field of fields) delete pin[`libclang-${field}`];
+    checkArchive(pin.libclang, `${what}'s libclang`, os);
+  }
+  return pin;
+}
 // The released Ammon a pin names for a platform: its name (ammon-<tag>-<os>-x86_64, what the
 // released Ammon prints for `ammon version` and writes in its report), its zip (<name>.zip,
 // holding the folder <name>), the zip's url and SHA-256.
@@ -112,26 +135,38 @@ export async function installAmmon(pin, {root = kept('c/ammon-release'), fetch =
   } finally { fs.rmSync(unpack, {recursive: true, force: true}); }
   return {ammon: path.join(dir, program), fetched: true};
 }
-// The pinned toolchain in AMMON_HOME, as `ammon toolchain` installs it: fetched through Artifact
-// Keeper, checked by SHA-256, unpacked beside its place with its .ammon-sha256 marker written
-// first, and moved in by one rename, so a folder without the marker never finished and jobs
-// installing it at once leave one whole copy. Returns its folder.
-export async function installToolchain(home, pin) {
-  const folder = path.join(home, 'toolchain'), dir = path.join(folder, pin.name);
-  const installed = at => fs.existsSync(path.join(at, 'bin', `clang${exe}`)) && fs.existsSync(path.join(at, '.ammon-sha256')) && fs.readFileSync(path.join(at, '.ammon-sha256'), 'utf8').trim() === pin.sha256;
+// The pinned toolchain in AMMON_HOME, as `ammon toolchain` installs it, with its libclang piece when
+// the pin names one (Ammon's check steps load it, ORD-1137). Returns {dir, fetched, libclang: the
+// piece's folder, or null}.
+export async function installToolchain(home, pin, {fetch = waitingFetch} = {}) {
+  const main = await installPiece(home, pin, {wants: path.join('bin', `clang${exe}`), fetch});
+  if (!pin.libclang) return {...main, libclang: null};
+  const piece = await installPiece(home, pin.libclang, {fetch});
+  return {dir: main.dir, fetched: main.fetched || piece.fetched, libclang: piece.dir};
+}
+// One piece of the toolchain in home/toolchain/<name>, read by Ammon from the same folder and
+// marker (src/toolchain.c). It is fetched through Artifact Keeper and checked by SHA-256. The
+// whole archive is unpacked, or only its members, beside its place. Its .ammon-sha256 marker is
+// written, and it is moved in by one rename. So a folder without the marker never finished, and
+// jobs installing it at once leave one whole copy. wants is a file the piece must hold.
+export async function installPiece(home, piece, {wants = null, fetch = waitingFetch} = {}) {
+  const folder = path.join(home, 'toolchain'), dir = path.join(folder, piece.name), members = piece.members || [];
+  const installed = at => (!wants || fs.existsSync(path.join(at, wants))) && fs.existsSync(path.join(at, '.ammon-sha256')) && fs.readFileSync(path.join(at, '.ammon-sha256'), 'utf8').trim() === piece.sha256;
   if (installed(dir)) return {dir, fetched: false};
   fs.mkdirSync(folder, {recursive: true});
-  const response = await waitingFetch(pin.url, {redirect: 'error', timeout: 600000});
-  if (!response.ok) throw new Error(`the toolchain's download: HTTP ${response.status} for ${pin.url}`);
+  const response = await fetch(piece.url, {redirect: 'error', timeout: 600000});
+  if (!response.ok) throw new Error(`the toolchain's download: HTTP ${response.status} for ${piece.url}`);
   const bytes = Buffer.from(await response.arrayBuffer());
-  if (hash(bytes) !== pin.sha256) throw new Error(`${pin.url} has SHA-256 ${hash(bytes)}, not the pinned ${pin.sha256}`);
-  const unpack = fs.mkdtempSync(path.join(folder, `${pin.name}.unpack-`));
+  if (hash(bytes) !== piece.sha256) throw new Error(`${piece.url} has SHA-256 ${hash(bytes)}, not the pinned ${piece.sha256}`);
+  const unpack = fs.mkdtempSync(path.join(folder, `${piece.name}.unpack-`));
   try {
-    const archive = path.join(unpack, pin.archive), unpacked = path.join(unpack, pin.name);
+    const archive = path.join(unpack, piece.archive), unpacked = path.join(unpack, piece.name);
     fs.writeFileSync(archive, bytes);
-    run(tar, ['-xf', archive, '-C', unpack]);
-    if (!fs.existsSync(path.join(unpacked, 'bin', `clang${exe}`))) throw new Error(`${pin.archive} holds no ${pin.name}/bin/clang${exe}`);
-    fs.writeFileSync(path.join(unpacked, '.ammon-sha256'), pin.sha256);
+    run(tar, ['-xf', archive, '-C', unpack, ...members.map(member => `${piece.name}/${member}`)]);
+    for (const want of [wants, ...members].filter(Boolean)) {
+      if (!fs.existsSync(path.join(unpacked, want))) throw new Error(`${piece.archive} holds no ${piece.name}/${want}`);
+    }
+    fs.writeFileSync(path.join(unpacked, '.ammon-sha256'), piece.sha256);
     if (installed(dir)) return {dir, fetched: true};
     // A folder without its marker never finished installing.
     if (fs.existsSync(dir)) fs.rmSync(dir, {recursive: true, force: true});
@@ -387,5 +422,6 @@ export async function setupAmmon({phase = (name, label, fn) => fn(), home = proc
   log(line);
   const toolchain = await phase('fetch', 'toolchain', () => installToolchain(home, pin));
   log(toolchain.fetched ? `toolchain: fetched and unpacked into ${toolchain.dir}` : `toolchain: kept in ${toolchain.dir}`);
+  if (toolchain.libclang) log(`toolchain: libclang in ${toolchain.libclang}`);
   return {ammon, home, toolchain, release, pinned, line};
 }
