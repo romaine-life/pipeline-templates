@@ -448,7 +448,11 @@ export const takesTestKey = release => releaseAtLeast(release, testKeyRelease);
 // machineHomeRelease, or a function of the release that gives it (one from machineHomeRelease
 // takes the machine's, machine()). Returns {ammon, home, env: the runs' homeEnv, toolchain,
 // release: the pin's fields for this OS, pinned: resolveAmmon's, line: describe's}.
-export async function setupAmmon({phase = (name, label, fn) => fn(), home = () => process.env.AMMON_HOME || kept('ammon'), cwd = process.cwd(), log = console.log, resolve = resolveAmmon, install = installAmmon, machine = machineHome} = {}) {
+// While the pin is older than machineHomeRelease, a runner that names a machine home gets the
+// toolchain there too: a program built from a newer Ammon's source reads that home and not
+// AMMON_HOME (Ammon's own tests, test/home.h), and the runner's home is new (ORD-1146). This goes
+// once the pin reaches machineHomeRelease.
+export async function setupAmmon({phase = (name, label, fn) => fn(), home = () => process.env.AMMON_HOME || kept('ammon'), cwd = process.cwd(), log = console.log, resolve = resolveAmmon, install = installAmmon, machine = machineHome, toolchainPin = ammonToolchainPin, installTools = installToolchain} = {}) {
   const pinned = await phase('fetch', 'Ammon pin', () => resolve({cwd}));
   const release = ammonRelease(pinned.text);
   if (takesMachineHome(release)) home = machine();
@@ -456,10 +460,18 @@ export async function setupAmmon({phase = (name, label, fn) => fn(), home = () =
   log(`Ammon's home: ${home}${takesMachineHome(release) ? " (the machine's)" : ' (AMMON_HOME)'}`);
   const {ammon, fetched} = await phase('fetch', 'Ammon', () => install(release));
   log(fetched ? `Ammon: fetched ${release.name} into ${path.dirname(ammon)}` : `Ammon: kept ${ammon}`);
-  const pin = ammonToolchainPin(ammon), line = describe(release, pinned, pin);
+  const pin = toolchainPin(ammon), line = describe(release, pinned, pin);
   log(line);
-  const toolchain = await phase('fetch', 'toolchain', () => installToolchain(home, pin));
+  const toolchain = await phase('fetch', 'toolchain', () => installTools(home, pin));
   log(toolchain.fetched ? `toolchain: fetched and unpacked into ${toolchain.dir}` : `toolchain: kept in ${toolchain.dir}`);
   if (toolchain.libclang) log(`toolchain: libclang in ${toolchain.libclang}`);
+  if (!takesMachineHome(release)) {
+    let named = null;
+    try { named = machine(); } catch { /* this runner names no machine home */ }
+    if (named && path.resolve(named) !== path.resolve(home)) {
+      const there = await phase('fetch', 'toolchain', () => installTools(named, pin));
+      log(`toolchain: ${there.fetched ? 'fetched and unpacked into' : 'kept in'} ${there.dir} too, the machine's home, for programs a newer Ammon's source builds`);
+    }
+  }
   return {ammon, home, env: homeEnv(release, home), toolchain, release, pinned, line};
 }
