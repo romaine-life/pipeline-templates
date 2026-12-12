@@ -285,5 +285,20 @@ test("an Ammon from machineHomeRelease on reads the machine's home; an older one
       await assert.rejects(setup);
       assert.deepEqual(asked, [expect]);
     }
+    // The toolchain: in the home it takes; for an older Ammon, in the machine's home too when the
+    // runner names one (a newer Ammon's tests read it), and not when it names none or the same.
+    const toolchainPin = () => ({name: 'LLVM-1', archive: 'a', url: 'u', sha256: 'b'.repeat(64)});
+    const own = path.join(dir, 'own'), machineDir_ = path.join(dir, 'machine');
+    for (const [tag, machine, expect] of [
+      ['v0.1.11', () => machineDir_, [machineDir_]],
+      ['v0.1.8', () => machineDir_, [own, machineDir_]],
+      ['v0.1.8', () => { throw new Error('this runner names no Ammon home'); }, [own]],
+      ['v0.1.8', () => own, [own]]]) {
+      const installed = [];
+      const setup = await setupAmmon({resolve: async () => ({from: 'checkout', sha: null, text: pin(tag)}), install: async () => ({ammon: path.join(dir, 'no-ammon'), fetched: false}),
+        home: () => own, machine, toolchainPin, installTools: async (home, p) => { installed.push(home); return {dir: path.join(home, 'toolchain', p.name), fetched: false, libclang: null}; }, log: () => {}});
+      assert.deepEqual(installed, expect, `${tag}: ${expect.join(', ')}`);
+      assert.equal(setup.home, expect[0]);
+    }
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 });
