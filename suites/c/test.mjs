@@ -36,7 +36,7 @@ import {spawn, spawnSync} from 'node:child_process';
 import {buildJobs, childEnvironment, currentRepository, kept, request, run} from '../lib.mjs';
 import {elapsed} from '../progress.mjs';
 import {machineSummary, phaseTimes, readRecords, span, startMeasure, note, measureFile} from '../rust/measure.mjs';
-import {eventFirstFill, guardLines, runAmmon, setupAmmon, takesTestKey} from './ammon.mjs';
+import {eventFirstFill, guardLines, runAmmon, setupAmmon, takesMachineHome, takesTestKey} from './ammon.mjs';
 import {canonicalUses, checkUses, parseResolved, parseUses, placeUses, readUses, resolveUses, server, usesFile} from './uses.mjs';
 import {worldComponent, worldOwners, worldRoot} from './list.mjs';
 import {parseCompanions} from '../companions.mjs';
@@ -172,13 +172,21 @@ export async function phase(name, label, fn) {
 // against bash (ORD-859), so the tools a component's tests use go in its test runs' keys
 // (testKey, Ammon's --test-key), and in nothing else's. A tool joining the world, or moving,
 // reruns only its users' tests, in the home every other job warms (ORD-1072). An Ammon older
-// than --test-key (ammon.mjs takesTestKey) still gets a home named by the tools, as before.
+// than --test-key (ammon.mjs takesTestKey) still gets a home named by the tools, as before. An
+// Ammon whose home is the machine's (ammon.mjs takesMachineHome) has no other, so check-services
+// keys its runs apart instead (testKey's services); this name is only an older Ammon's.
 const toolTag = name => `${name}${testToolDefs[name]?.version ? `-${testToolDefs[name].version}` : ''}`;
 export const ammonHomeName = (env = process.env, tools = []) =>
   ['ammon', ...(env.CI_SERVICE_NETWORK ? ['services'] : []), ...[...tools].sort().map(toolTag)].join('-');
 // A component's tools as its test runs' key text: each with its version, sorted, joined by +.
 export const toolsKey = tools => [...tools].sort().map(toolTag).join('+');
-export const testKey = (name, tools) => tools.length ? ['--test-key', `${name}=${toolsKey(tools)}`] : [];
+// With services (an Ammon whose home is the machine's, which check-services shares with every other
+// job), `services` joins the key text after the tools, so a run with them is never stood in for by
+// one without, nor the other way (ORD-550).
+export const testKey = (name, tools, services = false) => {
+  const text = [toolsKey(tools), ...(services ? ['services'] : [])].filter(Boolean).join('+');
+  return text ? ['--test-key', `${name}=${text}`] : [];
+};
 
 async function main() {
   // The component is named owner/repo, as the world's build names it (world.mjs worldArgs), so its
@@ -194,10 +202,10 @@ async function main() {
     // Linux, ConPTY on Windows.
     const tools = platformTools(config().c?.testTools);
     const jobs = buildJobs();
-    const {ammon, toolchain, release, home} = await setupAmmon({phase, cwd: root,
+    const {ammon, toolchain, release, env: homeVars} = await setupAmmon({phase, cwd: root,
       home: pin => process.env.AMMON_HOME || kept(ammonHomeName(process.env, takesTestKey(pin) ? [] : tools))});
-    const keyed = takesTestKey(release) ? testKey(name, tools) : [];
-    const env = {AMMON_HOME: home, ...sanitizerEnv(), ...testToolEnvironment(tools)};
+    const keyed = takesTestKey(release) ? testKey(name, tools, takesMachineHome(release) && !!process.env.CI_SERVICE_NETWORK) : [];
+    const env = {...homeVars, ...sanitizerEnv(), ...testToolEnvironment(tools)};
     const firstFill = eventFirstFill();
     const ammonRun = async (label, args) => {
       console.log(`\n== ${label}: ammon ${args.join(' ')}`);
@@ -275,7 +283,7 @@ async function main() {
       checkerEnv[pathKey] = `${path.join(toolchain.dir, 'bin')}${path.delimiter}${process.env[pathKey] || ''}`;
       const checker = await phase('fetch', 'house checker', async () => {
         const source = checkerSource();
-        const {checker: program, built: made} = await buildChecker(ammon, source, {env: {AMMON_HOME: home}, toolchain: toolchain.dir});
+        const {checker: program, built: made} = await buildChecker(ammon, source, {env: homeVars, toolchain: toolchain.dir});
         console.log(made ? `c-checker: built ${program}` : `c-checker: kept ${program}`);
         run(program, ['fetch'], {env: checkerEnv});
         return program;

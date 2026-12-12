@@ -401,7 +401,7 @@ const readText = file => { try { return fs.readFileSync(file, 'utf8'); } catch {
 const self = fs.readFileSync(fileURLToPath(import.meta.url));
 export const analysisKey = parts => hash(JSON.stringify({...parts, script: hash(self)}));
 
-async function component({repository: spec, ammon, ammonName, takes, toolchain, gcc, gccVersion, work, jobs, fuzzSeconds, linux, outside}) {
+async function component({repository: spec, ammon, ammonName, home, takes, toolchain, gcc, gccVersion, work, jobs, fuzzSeconds, linux, outside}) {
   const repository = spec.split('@')[0], name = repository.split('/').pop(), root = path.join(work, name);
   const result = {repository, ref: spec.split('@')[1] ?? null, platform: process.platform, phases: {}, failures: [], findings: [], skipped: []};
   const timed = async (phase, fn) => { const at = Date.now(); try { return await fn(); } finally { result.phases[phase] = Date.now() - at; } };
@@ -410,7 +410,7 @@ async function component({repository: spec, ammon, ammonName, takes, toolchain, 
   const timesFile = path.join(kept(`c/nightly/${process.platform}`), `${name}.times.json`);
   let times = {};
   try { times = JSON.parse(fs.readFileSync(timesFile, 'utf8')); } catch { /* first night */ }
-  const env = {AMMON_HOME: process.env.AMMON_HOME || kept('ammon'), ...sanitizerEnv()};
+  const env = {...home, ...sanitizerEnv()};
   // A world component's libraries come from the world's outside list alone.
   const withOutside = outside && worldComponent(repository) ? ['--outside', outside.file] : [];
   const common = ['.', '--name', name, ...withOutside, '-j', String(jobs)];
@@ -515,8 +515,7 @@ async function platformRun() {
   const linux = process.platform === 'linux', started = Date.now();
   const out = {platform: process.platform, started, components: [], failures: [], skipped: []};
   try {
-    const home = process.env.AMMON_HOME || kept('ammon');
-    const setup = await setupAmmon({home, log: () => {}});
+    const setup = await setupAmmon({log: () => {}});
     const {ammon} = setup, ammonName = setup.release.name, toolchain = setup.toolchain.dir;
     const gcc = await tool('gcc');
     const takes = probeAmmon(ammon);
@@ -532,7 +531,7 @@ async function platformRun() {
     const jobs = Number(buildJobs());
     const fuzzSeconds = Number(process.env.C_NIGHTLY_FUZZ_SECONDS || 1800);
     for (const repository of repositories) {
-      try { out.components.push(await component({repository, ammon, ammonName, takes, toolchain, gcc, gccVersion: out.gcc, work, jobs, fuzzSeconds, linux, outside})); }
+      try { out.components.push(await component({repository, ammon, ammonName, home: setup.env, takes, toolchain, gcc, gccVersion: out.gcc, work, jobs, fuzzSeconds, linux, outside})); }
       catch (error) { out.failures.push(`${repository}: ${error.message}`); console.error(error.stack); }
     }
   } catch (error) {

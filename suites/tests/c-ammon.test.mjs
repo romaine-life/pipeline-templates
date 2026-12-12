@@ -10,7 +10,7 @@ import {zipSync} from 'fflate';
 import {hash} from '../lib.mjs';
 import {fingerprint} from '../fingerprints.mjs';
 import {usesAmmon} from '../inputs.mjs';
-import {ammonPinned, ammonRelease, checkBuiltBy, eventFirstFill, firstFillReasons, guardLines, installAmmon, mintStoreToken, pruneAge, pruneFile, readClock, readReport, resolveAmmon, runnerCacheCap, storeRole, storeTokenRelease, storeWriter, takesStoreToken, takesTestKey, tendHome, testKeyRelease, tick} from '../c/ammon.mjs';
+import {ammonPinned, ammonRelease, checkBuiltBy, eventFirstFill, firstFillReasons, guardLines, homeEnv, installAmmon, machineDir, machineHome, machineHomeRelease, mintStoreToken, pruneAge, pruneFile, readClock, readReport, resolveAmmon, runnerCacheCap, setupAmmon, storeRole, storeTokenRelease, storeWriter, takesMachineHome, takesStoreToken, takesTestKey, tendHome, testKeyRelease, tick} from '../c/ammon.mjs';
 
 const keeper = 'https://artifacts.home.romaine.life/general/snapshots/romaine-life/ammon/v1.2.0';
 const zipOf = (name, files) => Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([file, data]) => [`${name}/${file}`, Buffer.from(data)]))));
@@ -248,4 +248,42 @@ test("the cold guard's lines: refused steps are read apart from steps, and First
     assert.deepEqual(eventFirstFill({GITHUB_EVENT_PATH: event}), []);
     assert.deepEqual(eventFirstFill({}), []);
   } finally { fs.rmSync(root, {recursive: true, force: true}); }
+});
+
+test("an Ammon from machineHomeRelease on reads the machine's home; an older one gets AMMON_HOME (ORD-1136, ORD-1144)", async () => {
+  const named = tag => ({name: `ammon-${tag}-linux-x86_64`});
+  assert.equal(machineHomeRelease, 'v0.1.9');
+  assert.equal(takesMachineHome(named('v0.1.8')), false);
+  assert.equal(takesMachineHome(named('v0.1.9')), true);
+  assert.equal(takesMachineHome(named('v0.1.11')), true);
+  assert.deepEqual(homeEnv(named('v0.1.8'), '/k/ammon'), {AMMON_HOME: '/k/ammon'});
+  assert.deepEqual(homeEnv(named('v0.1.11'), '/var/cache/ammon'), {});
+
+  assert.equal(machineDir('linux'), '/etc/ammon');
+  assert.equal(machineDir('win32', {ProgramData: 'C:\\ProgramData'}), 'C:\\ProgramData\\ammon');
+  const files = {'/etc/ammon/home': '# the runner\'s home\n\n  /var/cache/ammon  \n', 'C:\\ProgramData\\ammon\\home': 'D:\\agents\\ammon\r\n'};
+  const read = file => { if (!(file in files)) throw Object.assign(new Error('no such file'), {code: 'ENOENT'}); return files[file]; };
+  assert.equal(machineHome({platform: 'linux', read}), '/var/cache/ammon');
+  assert.equal(machineHome({platform: 'win32', env: {ProgramData: 'C:\\ProgramData'}, read}), 'D:\\agents\\ammon');
+  assert.throws(() => machineHome({platform: 'win32', env: {ProgramData: 'E:\\none'}, read}), /names no Ammon home \(E:\\none\\ammon\\home: ENOENT\)/);
+  assert.throws(() => machineHome({platform: 'linux', read: () => '# only a comment\n'}), /names no folder/);
+
+  // setupAmmon: the machine's home for a new Ammon, the given one for an older; neither home is
+  // asked of the other.
+  const pin = tag => ['windows', 'linux'].map(os => [
+    `${os} name ammon-${tag}-${os}-x86_64`, `${os} archive ammon-${tag}-${os}-x86_64.zip`,
+    `${os} url https://artifacts.home.romaine.life/general/snapshots/romaine-life/ammon/${tag}/ammon-${tag}-${os}-x86_64.zip`,
+    `${os} sha256 ${'a'.repeat(64)}`].join('\n')).join('\n');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c-ammon-home-'));
+  try {
+    for (const [tag, expect] of [['v0.1.11', 'machine'], ['v0.1.8', 'own']]) {
+      const asked = [];
+      const program = path.join(dir, 'no-ammon');
+      const setup = setupAmmon({resolve: async () => ({from: 'checkout', sha: null, text: pin(tag)}), install: async () => ({ammon: program, fetched: false}),
+        home: () => { asked.push('own'); return path.join(dir, 'own'); }, machine: () => { asked.push('machine'); return path.join(dir, 'machine'); }, log: () => {}});
+      // It stops at the toolchain's pin (no Ammon to ask), after choosing the home.
+      await assert.rejects(setup);
+      assert.deepEqual(asked, [expect]);
+    }
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 });
