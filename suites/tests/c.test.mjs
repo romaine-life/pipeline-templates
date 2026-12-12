@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import {readReport, toolchainPin} from '../c/ammon.mjs';
+import {installPiece, readReport, toolchainPin} from '../c/ammon.mjs';
+import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import os from 'node:os';
+import {tar} from '../tools.mjs';
 import {ammonHomeName, costLines, costReport, ownSources, sanitizerEnv, testKey, toolsKey} from '../c/test.mjs';
 import {buildInputs} from '../build-inputs.mjs';
 import {relevant} from '../input-patterns.mjs';
@@ -43,6 +47,62 @@ test("the toolchain's pin is read from Ammon's toolchain.pin, one per platform",
   assert.throws(() => toolchainPin(pinText.replace(/linux sha256 \S+/, 'linux sha256 x'), 'linux'), /SHA-256/);
   assert.throws(() => toolchainPin(pinText.replace(/linux runtime lib\n/, ''), 'linux'), /no linux runtime/);
   assert.throws(() => toolchainPin(`${pinText}linux name two words\n`, 'linux'), /<os> <field> <value>/);
+  assert.equal(win.libclang, null);
+});
+
+// Ammon v0.1.9's Windows libclang piece (romaine-life/ammon toolchain.pin), shortened.
+const libclangText = `${pinText}
+windows libclang-name clang+llvm-23.1.6-x86_64-pc-windows-msvc
+windows libclang-archive clang+llvm-23.1.6-x86_64-pc-windows-msvc.tar.xz
+windows libclang-url https://artifacts.home.romaine.life/general/github/llvm/llvm-project/releases/download/llvmorg-23.1.6/clang+llvm-23.1.6-x86_64-pc-windows-msvc.tar.xz
+windows libclang-sha256 16af05919cf36958dfb4ddaa4fc4d9d4ff577f5daeb76bc112ea49cd8ced82b2
+windows libclang-member bin/libclang.dll
+windows libclang-member lib/clang/23/include
+`;
+
+test("the toolchain's libclang piece is read with its members, and refused when part of it is missing", () => {
+  const win = toolchainPin(libclangText, 'win32');
+  assert.equal(win.name, 'llvm-mingw-20261117-ucrt-x86_64');
+  assert.deepEqual(win.libclang, {
+    name: 'clang+llvm-23.1.6-x86_64-pc-windows-msvc',
+    archive: 'clang+llvm-23.1.6-x86_64-pc-windows-msvc.tar.xz',
+    url: 'https://artifacts.home.romaine.life/general/github/llvm/llvm-project/releases/download/llvmorg-23.1.6/clang+llvm-23.1.6-x86_64-pc-windows-msvc.tar.xz',
+    sha256: '16af05919cf36958dfb4ddaa4fc4d9d4ff577f5daeb76bc112ea49cd8ced82b2',
+    members: ['bin/libclang.dll', 'lib/clang/23/include'],
+  });
+  assert.equal(win['libclang-name'], undefined);
+  assert.equal(toolchainPin(libclangText, 'linux').libclang, null);
+  assert.throws(() => toolchainPin(libclangText.replace(/windows libclang-sha256 .*\n/, ''), 'win32'), /libclang has no libclang-sha256/);
+  assert.throws(() => toolchainPin(libclangText.replace(/windows libclang-member .*\n/g, ''), 'win32'), /names no libclang-member/);
+  assert.throws(() => toolchainPin(libclangText.replace('libclang-url https://artifacts.home.romaine.life/general/github/', 'libclang-url https://github.com/'), 'win32'), /Artifact Keeper/);
+});
+
+test('a piece of the toolchain is installed with only its members, once, and refused when the archive lacks one', async () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'c-piece-')), home = path.join(work, 'home'), src = path.join(work, 'src');
+  try {
+    const name = 'clang+llvm-test';
+    for (const [file, text] of [['bin/libclang.dll', 'dll'], ['lib/clang/23/include/stddef.h', 'h'], ['bin/clang-tidy.exe', 'not wanted']]) {
+      fs.mkdirSync(path.dirname(path.join(src, name, file)), {recursive: true});
+      fs.writeFileSync(path.join(src, name, file), text);
+    }
+    const made = spawnSync(tar, ['-cf', path.join(work, 'piece.tar'), '-C', src, name], {encoding: 'utf8'});
+    assert.equal(made.status, 0, made.stderr);
+    const bytes = fs.readFileSync(path.join(work, 'piece.tar')), sha256 = createHash('sha256').update(bytes).digest('hex');
+    let fetches = 0;
+    const fetch = async () => { fetches++; return {ok: true, arrayBuffer: async () => bytes}; };
+    const piece = {name, archive: 'piece.tar', url: 'https://artifacts.home.romaine.life/piece.tar', sha256, members: ['bin/libclang.dll', 'lib/clang/23/include']};
+    const first = await installPiece(home, piece, {fetch}), dir = path.join(home, 'toolchain', name);
+    assert.deepEqual(first, {dir, fetched: true});
+    assert.equal(fs.readFileSync(path.join(dir, 'bin', 'libclang.dll'), 'utf8'), 'dll');
+    assert.ok(fs.existsSync(path.join(dir, 'lib', 'clang', '23', 'include', 'stddef.h')));
+    assert.ok(!fs.existsSync(path.join(dir, 'bin', 'clang-tidy.exe')));
+    assert.equal(fs.readFileSync(path.join(dir, '.ammon-sha256'), 'utf8'), sha256);
+    assert.deepEqual(await installPiece(home, piece, {fetch}), {dir, fetched: false});
+    assert.equal(fetches, 1);
+    // tar refuses a member the archive lacks, and nothing is left installed.
+    await assert.rejects(installPiece(path.join(work, 'other'), {...piece, members: ['bin/libclang.so']}, {fetch}), /exited|holds no/);
+    assert.deepEqual(fs.readdirSync(path.join(work, 'other', 'toolchain')), []);
+  } finally { fs.rmSync(work, {recursive: true, force: true}); }
 });
 
 test("Ammon's report: a step a line and a summary; a line cut short is dropped", () => {
