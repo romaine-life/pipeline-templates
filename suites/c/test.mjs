@@ -38,7 +38,7 @@ import {elapsed} from '../progress.mjs';
 import {machineSummary, phaseTimes, readRecords, span, startMeasure, note, measureFile} from '../rust/measure.mjs';
 import {eventFirstFill, guardLines, runAmmon, setupAmmon, takesTestKey} from './ammon.mjs';
 import {canonicalUses, checkUses, parseResolved, parseUses, placeUses, readUses, resolveUses, server, usesFile} from './uses.mjs';
-import {worldComponent, worldOwners} from './list.mjs';
+import {worldComponent, worldOwners, worldRoot} from './list.mjs';
 import {parseCompanions} from '../companions.mjs';
 import {buildChecker, checkerArgs, checkerHome, checkerPin, checkerSource, componentFiles} from './checker.mjs';
 import {config} from '../config.mjs';
@@ -80,9 +80,12 @@ export const prefixFile = 'prefix';
 // world component carries a prefix file and is held to the house checker (kb
 // c-world-zones-and-rules); C past the fence (romaine-life/ammon, romaine-life/c-checker, anvil)
 // keeps clang-tidy and the sanitizers.
-export {worldOwners, worldComponent};
+export {worldOwners, worldComponent, worldRoot};
+// A run that ran no test, where tests are the bar: every repository's but a world root's.
+export const untested = (repository, result) => !worldRoot(repository) && !result.steps.some(step => step.step === 'test');
+
 export function prefixProblem(repository, root) {
-  if (!worldComponent(repository)) return null;
+  if (!worldComponent(repository) || worldRoot(repository)) return null;
   const file = path.join(root, prefixFile);
   if (!fs.existsSync(file)) return `${prefixFile} (a world component carries a one-line ${prefixFile} file at its root, its names' prefix, empty for none; ${repository} has none)`;
   const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(line => line.trim());
@@ -209,7 +212,7 @@ async function main() {
       // A run that built nothing proved nothing: the repository holds no component Ammon reads
       // (src/, test/), or Ammon read it wrong. Either way it isn't a pass.
       else if (!result.summary?.steps) failures.push(`${label} (Ammon found nothing to build: no src/*.c or test/*.c)`);
-      else if (!result.steps.some(step => step.step === 'test')) failures.push(`${label} (no test ran: a component's tests are its bar, kb c-world-birth-playbook)`);
+      else if (untested(repository, result)) failures.push(`${label} (no test ran: a component's tests are its bar, kb c-world-birth-playbook)`);
       return result;
     };
     const prefixed = prefixProblem(repository, root);
@@ -235,7 +238,7 @@ async function main() {
     const built = await ammonRun(linux ? 'build, and tests under ASan, LSan and UBSan' : 'build, and tests under ASan and UBSan', common);
     if (declared.length || built.components?.length) {
       const seen = checkUses(name, canonicalUses(declared, resolved), built.components || []);
-      if (seen.unnamed.length) failures.push(`${usesFile} (${name} reads headers of ${seen.unnamed.join(', ')}, which its ${usesFile} doesn't name)`);
+      if (seen.unnamed.length && !worldRoot(repository)) failures.push(`${usesFile} (${name} reads headers of ${seen.unnamed.join(', ')}, which its ${usesFile} doesn't name)`);
       if (seen.unread.length) console.log(`::warning title=A use never read::${name}'s ${usesFile} names ${seen.unread.join(', ')}, whose headers nothing it compiled read`);
     }
 

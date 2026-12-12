@@ -10,7 +10,7 @@ import {canonicalUses, checkUses, hasC, outsideConfigs, parseResolved, parseUses
 import {outsideList} from '../c/list.mjs';
 import {fingerprint} from '../fingerprints.mjs';
 import {relevant} from '../input-patterns.mjs';
-import {prefixProblem, worldComponent} from '../c/test.mjs';
+import {prefixProblem, untested, worldComponent, worldRoot} from '../c/test.mjs';
 
 const suites = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sha = n => String(n).repeat(40).slice(0, 40);
@@ -238,8 +238,20 @@ test('a world component carries a one-line prefix file; a repository outside the
     assert.equal(prefixProblem('ix/base', dir), null);
     fs.writeFileSync(path.join(dir, 'prefix'), 'a_\nb_\n');
     assert.match(prefixProblem('ix/base', dir), /one line.*has 2/);
+    fs.rmSync(path.join(dir, 'prefix'));
+    assert.equal(prefixProblem('ix/ix', dir), null);
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
   assert.equal(relevant(['prefix'], 'c.test'), true);
+});
+// ORD-1116: ix/ix's pull requests (run 14140) failed prefix, "no test ran" and uses on every run.
+test("a world's root is held to none of a component's rules: no prefix file, tests or uses file asked", () => {
+  for (const repository of ['ix/ix', 'IX/ix']) assert.equal(worldRoot(repository), true, repository);
+  for (const repository of ['ix/base', 'ix/ix-tools', 'romaine-life/romaine-life', 'romaine-life/anvil']) assert.equal(worldRoot(repository), false, repository);
+  const built = {steps: [{step: 'compile', how: 'hit'}]}, tested = {steps: [{step: 'test', how: 'ran'}]};
+  assert.equal(untested('ix/ix', built), false);
+  assert.equal(untested('ix/base', built), true);
+  assert.equal(untested('romaine-life/anvil', built), true);
+  assert.equal(untested('ix/base', tested), false);
 });
 test('the house checker holds a world component (the ix organization) alone; C past the fence skips it', () => {
   for (const repository of ['ix/base', 'ix/guitar-tabs', 'IX/platform']) assert.equal(worldComponent(repository), true, repository);
