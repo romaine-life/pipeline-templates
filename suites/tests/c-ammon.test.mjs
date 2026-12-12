@@ -228,7 +228,7 @@ test("the cold guard's lines: refused steps are read apart from steps, and First
   } finally { fs.rmSync(root, {recursive: true, force: true}); }
 });
 
-test("an Ammon from machineHomeRelease on reads the machine's home; an older one is refused (ORD-1136, ORD-1144)", async () => {
+test("an Ammon reads the machine's home, and its toolchain is installed there (ORD-1136, ORD-1144)", async () => {
   const named = tag => ({name: `ammon-${tag}-linux-x86_64`});
   assert.equal(machineHomeRelease, 'v0.1.9');
   assert.equal(takesMachineHome(named('v0.1.8')), false);
@@ -244,8 +244,7 @@ test("an Ammon from machineHomeRelease on reads the machine's home; an older one
   assert.throws(() => machineHome({platform: 'win32', env: {ProgramData: 'E:\\none'}, read}), /names no Ammon home \(E:\\none\\ammon\\home: ENOENT\)/);
   assert.throws(() => machineHome({platform: 'linux', read: () => '# only a comment\n'}), /names no folder/);
 
-  // setupAmmon: the machine's home, with the toolchain in it, for an Ammon from machineHomeRelease;
-  // an older pin is refused before anything is fetched or installed.
+  // setupAmmon: the machine's home, with the toolchain in it.
   const pin = tag => ['windows', 'linux'].map(os => [
     `${os} name ammon-${tag}-${os}-x86_64`, `${os} archive ammon-${tag}-${os}-x86_64.zip`,
     `${os} url https://artifacts.home.romaine.life/general/snapshots/romaine-life/ammon/${tag}/ammon-${tag}-${os}-x86_64.zip`,
@@ -262,11 +261,5 @@ test("an Ammon from machineHomeRelease on reads the machine's home; an older one
       assert.equal(setup.home, home);
       assert.equal('env' in setup, false);
     }
-    const asked = [];
-    await assert.rejects(setupAmmon({resolve: async () => ({from: 'ix/ix', sha: 'c'.repeat(40), text: pin('v0.1.8')}),
-      install: async () => { asked.push('install'); return {ammon: path.join(dir, 'no-ammon'), fetched: false}; },
-      machine: () => { asked.push('machine'); return home; }, log: () => {}}),
-      /ammon-v0\.1\.8-\w+-x86_64 \(ix\/ix's release\/ammon\.pin\) is older than v0\.1\.9, the first Ammon whose home is the machine's/);
-    assert.deepEqual(asked, []);
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 });

@@ -8,8 +8,7 @@
 // the machine's one home, the folder named in %ProgramData%\ammon\home on a home PC (home-sync
 // writes it) or /etc/ammon/home on the cluster runner (its sidecar writes it). Ammon reads it
 // itself and keeps its cache under its own cap, its misses filled from the house store, so a job
-// sets no AMMON_HOME, no cap and no prune of its own. A pin from before machineHomeRelease, which
-// had none of this, is refused (setupAmmon; ORD-1144).
+// sets no AMMON_HOME, no cap and no prune of its own (ORD-1144).
 //
 // Which Ammon (ORD-926; romaine-life/ammon's README, "Which Ammon"): one pin, ix/ix's
 // release/ammon.pin, read as the outside list is (list.mjs ammonFile, outsideList), names a
@@ -237,7 +236,7 @@ export function guardLines({summary, cold = []}, reasons = []) {
 
 // The first Ammon release whose home is the machine's (ORD-1136): the folder named in the file
 // `home` in %ProgramData%\ammon (Windows) or /etc/ammon. It reads no AMMON_HOME or
-// AMMON_CACHE_CAP and refuses to build without the file. The suite builds with nothing older.
+// AMMON_CACHE_CAP and refuses to build without the file.
 export const machineHomeRelease = 'v0.1.9';
 export const takesMachineHome = release => releaseAtLeast(release, machineHomeRelease);
 // The folder holding the machine's Ammon files (home, store) on a platform.
@@ -369,16 +368,12 @@ export const takesCheckAll = release => releaseAtLeast(release, checkAllRelease)
 
 // The pinned Ammon ready to run on this runner, with the toolchain it pins, each kept.
 // phase(name, label, fn) times each (test.mjs's phase); cwd is the checkout it builds (whose own
-// release/ammon.pin, if any, it reads); machine gives the machine's home (machineHome). A pin
-// older than machineHomeRelease is refused: the suite keeps no runner home for it (ORD-1144).
+// release/ammon.pin, if any, it reads); machine gives the machine's home (machineHome).
 // Returns {ammon, home, toolchain, release: the pin's fields for this OS, pinned: resolveAmmon's,
 // line: describe's}.
 export async function setupAmmon({phase = (name, label, fn) => fn(), cwd = process.cwd(), log = console.log, resolve = resolveAmmon, install = installAmmon, machine = machineHome, toolchainPin = ammonToolchainPin, installTools = installToolchain} = {}) {
   const pinned = await phase('fetch', 'Ammon pin', () => resolve({cwd}));
   const release = ammonRelease(pinned.text);
-  if (!takesMachineHome(release)) {
-    throw new Error(`${release.name} (${pinned.from === 'checkout' ? "this checkout's" : `${pinned.from}'s`} ${ammonFile}) is older than ${machineHomeRelease}, the first Ammon whose home is the machine's; the suite builds with no older one (ORD-1144)`);
-  }
   const home = machine();
   log(`Ammon's home: ${home} (the machine's)`);
   const {ammon, fetched} = await phase('fetch', 'Ammon', () => install(release));

@@ -971,8 +971,7 @@ without the services never stands in for a run with them. tuimail's live tests a
     ammon-store-on-nas): the folder named in `%ProgramData%\ammon\home` on a home PC (home-sync
     writes it) or `/etc/ammon/home` on the cluster runner (`/var/cache/ammon`). Ammon reads it
     itself and keeps its cache under its own 20 GB cap, filling misses from the house store, so a
-    job sets no `AMMON_HOME`, no cap and no prune of its own. A pin older than `machineHomeRelease`
-    (v0.1.9) is refused (ORD-1144).
+    job sets no `AMMON_HOME`, no cap and no prune of its own (ORD-1144).
   - **The house store** (ORD-1075; romaine-life/ammon's README, The house store). Every build
     reads the house store after its own home: `ammon cache serve`, one pod on the home cluster
     with its data on the NAS (kb ammon-store-on-nas), at the address its machine names:
