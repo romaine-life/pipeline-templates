@@ -7,6 +7,7 @@ import os from 'node:os';
 import {pathToFileURL} from 'node:url';
 import crypto from 'node:crypto';
 import {goPrivate, gitConfigFile, forgejoSignIn} from '../go/environment.mjs';
+import {pruneBuildCache} from './build-cache.mjs';
 
 // Each image a section builds: its own, then each other one (layout.mjs, images), checked or
 // published in turn. A publish leaves their pins in .ci-image-pin, one line each, its own first.
@@ -190,6 +191,7 @@ export function buildImage(section, image) {
     args.push('--secret', 'id=forgejo-git,env=FORGEJO_GIT');
     goEnv.FORGEJO_GIT = gitConfigFile(forgejoSignIn(process.env.PRIVATE_GO_TOKEN));
   }
+  pruneBuildCache();
   run('docker', ['build', '--network', 'host', ...args, '-f', path.posix.join(context, 'Dockerfile'), '-t', image, context], {env: {...process.env, ...goEnv, DOCKER_BUILDKIT: '1'}});
 }
 

@@ -44,7 +44,10 @@ function probe(script, args = [], env = {}, cfg = {}, files = {}, inspect = () =
       CI_CACHE_ROOT:path.join(root,'cache'),CI_CARGO_LOCKED:'1',PROBE_LOG:log,BASE:'a'.repeat(40),GITHUB_EVENT_NAME:'push',DEFAULT_BRANCH:'main',GITHUB_REF:'refs/heads/main',
       GITHUB_REPOSITORY:'test/probe',GITHUB_SERVER_URL:'https://forgejo.romaine.life',GITHUB_SHA:'a'.repeat(40),GITHUB_RUN_ID:'1',VERSION:'v0.1.1',TOKEN:'test',PIN_TOKEN:'test',
       ACTIONS_ID_TOKEN_REQUEST_URL:'https://example.invalid/oidc?',ACTIONS_ID_TOKEN_REQUEST_TOKEN:'test',
-      CI_TOOL_HELM:'helm',CI_TOOL_GORELEASER:'goreleaser',CI_TOOL_KUSTOMIZE:'kustomize',CI_TOOL_KUBECONFORM:'kubeconform',...env}});
+      CI_TOOL_HELM:'helm',CI_TOOL_GORELEASER:'goreleaser',CI_TOOL_KUSTOMIZE:'kustomize',CI_TOOL_KUBECONFORM:'kubeconform',
+      // No Docker of the job's: the probe's docker answers every Docker call (build-cache.mjs reads
+      // the Engine API itself when the job's Docker has TLS certificates).
+      DOCKER_HOST:'',DOCKER_TLS_VERIFY:'',DOCKER_CERT_PATH:'',...env}});
     const trace = fs.existsSync(log) ? fs.readFileSync(log,'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
     inspect(root);
     return {result,trace};
@@ -200,7 +203,7 @@ test('image checks smoke once, publication skips smoke and queues the pin withou
   const cfg = {suites:['cluster-service']}, tracked = {PROBE_TRACKED:'k8s/deployment.yaml'};
   let check = probe('cluster-service/image.mjs',['check'],{...tracked,VERSION:''},cfg);
   assert.equal(check.result.status,0,check.result.stderr);
-  assert.deepEqual(check.trace.filter(t=>t.command==='docker').map(t=>t.args[0]),['build','run','image']);
+  assert.deepEqual(check.trace.filter(t=>t.command==='docker').map(t=>t.args[0]),['system','build','run','image']);
   const built=check.trace.find(t=>t.args?.[0]==='build').args.at(-2);
   assert.deepEqual(check.trace.at(-1).args,['image','rm',built],'the job removes the image it built');
   // Stamped with the tag its merge would take, the check keeps the image it built for that merge (PIPT-56).
@@ -209,7 +212,7 @@ test('image checks smoke once, publication skips smoke and queues the pin withou
   assert.equal(check.result.status,0,check.result.stderr);
   const build=check.trace.find(t=>t.args?.[0]==='build');
   assert.ok(build.args.includes('APP_VERSION=v0.1.2'));
-  assert.deepEqual(check.trace.filter(t=>t.command==='docker').map(t=>t.args[0]),['build','run','image','save','image']);
+  assert.deepEqual(check.trace.filter(t=>t.command==='docker').map(t=>t.args[0]),['system','build','run','image','save','image']);
   assert.deepEqual(record,{name:build.args.at(-2),id:`sha256:${'b'.repeat(64)}`,version:'v0.1.2'});
   // An image that stamps its commit is built again on the merge, so nothing is kept.
   check = probe('cluster-service/image.mjs',['check'],{...tracked,VERSION:'v0.1.2'},cfg,{Dockerfile:'FROM scratch\nARG SOURCE_SHA\n'});
