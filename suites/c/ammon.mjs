@@ -145,10 +145,12 @@ export async function installToolchain(home, pin) {
 // over several ({"kind": "component", "name", "key", "uses"}: key covers its own units and those
 // of every component it uses), and a last summary line ({"summary": true, "ok", "steps", "hits",
 // "ran", "failed", "ms", "key_ms", and "program_inputs_key": the program's link inputs with the
-// stamp unit left out, and "ammon": the Ammon that ran}). Returns {steps: [{how: ran, hit or FAIL, ms, step, label}], components:
-// [{name, key, uses}], summary}; a line cut short is dropped.
+// stamp unit left out, and "ammon": the Ammon that ran}). An Ammon with the cold guard (ORD-1082)
+// adds a line a step it refused ({"kind": "cold", "label", "why"}) and the summary's "explained"
+// and "refused". Returns {steps: [{how: ran, hit or FAIL, ms, step, label}], components:
+// [{name, key, uses}], cold: [{label, why}], summary}; a line cut short is dropped.
 export function readReport(text) {
-  const steps = [], components = [];
+  const steps = [], components = [], cold = [];
   let summary = null;
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
@@ -159,10 +161,36 @@ export function readReport(text) {
       if (record.program_inputs_key) summary.programInputsKey = record.program_inputs_key;
       // Which Ammon built it: a release's name, or `development` (romaine-life/ammon#28).
       if (record.ammon) summary.ammon = record.ammon;
+      if (record.refused !== undefined) Object.assign(summary, {explained: record.explained, refused: record.refused});
     } else if (record.kind === 'component') components.push({name: record.name, key: record.key, uses: record.uses || []});
+    else if (record.kind === 'cold') cold.push({label: record.label, why: record.why});
     else steps.push({how: record.hit ? 'hit' : record.exit === 0 ? 'ran' : 'FAIL', ms: record.ms, step: record.kind, label: record.label});
   }
-  return {steps, components, summary};
+  return {steps, components, cold, summary};
+}
+
+// `First-fill: <reason>` lines (kb run-build) in a pull request's body or a dispatch input: a
+// reason for the log, never a pass. The cold guard alone decides what may build, and no line, input
+// or variable switches it off.
+export const firstFillReasons = text => [...String(text || '').matchAll(/^[ \t]*First-fill:[ \t]*(.*\S)[ \t]*$/gim)].map(match => match[1]);
+
+// The reasons this run's pull request gives, from the event the runner wrote (a push or dispatch
+// has none).
+export function eventFirstFill(env = process.env) {
+  try { return firstFillReasons(JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8')).pull_request?.body); } catch { return []; }
+}
+
+// What the cold guard said of a run, for the log: the misses it saw causes for and the steps it
+// refused (none of a refused round ran), with any First-fill reasons beside them, which change
+// nothing. An Ammon before the guard says nothing, and neither does this.
+export function guardLines({summary, cold = []}, reasons = []) {
+  if (summary?.refused === undefined && !cold.length) return [];
+  const refused = summary?.refused ?? cold.length;
+  const lines = [`the cold guard: ${summary?.explained ?? 0} misses with a cause it saw; ${refused} refused`];
+  for (const step of cold) lines.push(`  refused ${step.label}: ${step.why}`);
+  if (reasons.length) lines.push(`First-fill, as given (only logged; the guard decides, kb run-build): ${reasons.join('; ')}`);
+  if (refused) lines.push(`::error title=Cold cache::Ammon refused ${refused} step${refused === 1 ? '' : 's'} with no cause it could see, before any of them ran (kb run-build): the cache is cold`);
+  return lines;
 }
 
 // A runner's Ammon cache has no size cap (kb warm-build-caches-not-size-limited: CI speed comes
@@ -300,7 +328,7 @@ export async function runAmmon(ammon, args, {cwd = process.cwd(), env = {}, rele
     child.on('error', error => { store.stop(); reject(error); });
     child.on('close', status => {
       store.stop();
-      let read = {steps: [], components: [], summary: null};
+      let read = {steps: [], components: [], cold: [], summary: null};
       try { read = readReport(fs.readFileSync(report, 'utf8')); } catch { /* no report: Ammon stopped before writing one */ }
       fs.rmSync(path.dirname(report), {recursive: true, force: true});
       if (args[0] !== 'pull') {

@@ -36,7 +36,7 @@ import {spawn, spawnSync} from 'node:child_process';
 import {buildJobs, childEnvironment, currentRepository, kept, request, run} from '../lib.mjs';
 import {elapsed} from '../progress.mjs';
 import {machineSummary, phaseTimes, readRecords, span, startMeasure, note, measureFile} from '../rust/measure.mjs';
-import {runAmmon, setupAmmon, takesTestKey} from './ammon.mjs';
+import {eventFirstFill, guardLines, runAmmon, setupAmmon, takesTestKey} from './ammon.mjs';
 import {canonicalUses, checkUses, parseResolved, parseUses, placeUses, readUses, resolveUses, server, usesFile} from './uses.mjs';
 import {worldComponent, worldOwners} from './list.mjs';
 import {parseCompanions} from '../companions.mjs';
@@ -144,7 +144,7 @@ export function costLines(r) {
   lines.push(`  phases: ${Object.entries(r.phases).filter(([, s]) => s).map(([phase, s]) => `${phase} ${elapsed(s * 1000)}`).join(', ') || 'none'}`);
   for (const run of r.runs) {
     const s = run.summary;
-    lines.push(`  ${clock(run.start)} to ${clock(run.end)}  ${run.label} (${elapsed(run.end - run.start)}, exit ${run.status})${s ? `: ${s.steps} steps, ${s.hits} hits, ${s.ran} ran, ${s.failed} failed; keys ${s.keyMs} ms` : ''}`);
+    lines.push(`  ${clock(run.start)} to ${clock(run.end)}  ${run.label} (${elapsed(run.end - run.start)}, exit ${run.status})${s ? `: ${s.steps} steps, ${s.hits} hits, ${s.ran} ran, ${s.failed} failed; keys ${s.keyMs} ms${s.refused !== undefined ? `; the cold guard: ${s.explained} misses explained, ${s.refused} refused` : ''}` : ''}`);
     const kinds = Object.entries(run.byKind).map(([kind, k]) => `${kind} ${k.ran} ran in ${elapsed(k.ms)}`).join(', ');
     if (kinds) lines.push(`    steps that ran, by kind (their own times, which overlap): ${kinds}`);
     if (run.slowest.length) lines.push(`    slowest: ${run.slowest.map(([name, ms]) => `${name} ${elapsed(ms)}`).join(', ')}`);
@@ -195,6 +195,7 @@ async function main() {
       home: pin => process.env.AMMON_HOME || kept(ammonHomeName(process.env, takesTestKey(pin) ? [] : tools))});
     const keyed = takesTestKey(release) ? testKey(name, tools) : [];
     const env = {AMMON_HOME: home, ...sanitizerEnv(), ...testToolEnvironment(tools)};
+    const firstFill = eventFirstFill();
     const ammonRun = async (label, args) => {
       console.log(`\n== ${label}: ammon ${args.join(' ')}`);
       const at = Date.now();
@@ -202,7 +203,9 @@ async function main() {
       const end = Date.now();
       span('build and test', label, at, end);
       note({kind: 'ammon', label, start: at, end, status: result.status, steps: result.steps, summary: result.summary});
-      if (result.status !== 0) failures.push(`${label} (ammon exited ${result.status})`);
+      for (const line of guardLines(result, firstFill)) console.log(line);
+      if (result.summary?.refused) failures.push(`${label} (the cache is cold: Ammon refused ${result.summary.refused} steps, kb run-build)`);
+      else if (result.status !== 0) failures.push(`${label} (ammon exited ${result.status})`);
       // A run that built nothing proved nothing: the repository holds no component Ammon reads
       // (src/, test/), or Ammon read it wrong. Either way it isn't a pass.
       else if (!result.summary?.steps) failures.push(`${label} (Ammon found nothing to build: no src/*.c or test/*.c)`);

@@ -15,6 +15,10 @@ name: Suite c world
         description: 'The batch as JSON: {"version":1,"root","commit","parent","tag","moved":[{"repo","from":{"version","digest"} or null,"to":{"version","digest"}}]} (c/world.mjs parseBatch)'
         type: string
         required: true
+      first_fill:
+        description: 'First-fill: <reason> lines (kb run-build), only logged beside what the cold guard decides; they let nothing build'
+        type: string
+        required: false
 # One batch of a root at a time; anvil never cancels one, and neither does a newer dispatch.
 concurrency:
   group: suite-c-world-${{ github.repository }}
@@ -73,6 +77,7 @@ jobs:
       id: test
       env:
         LIST: ${{ inputs.list }}
+        FIRST_FILL: ${{ inputs.first_fill }}
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
     # A batch that has failed stops: its other jobs end now, rather than build for a batch that
     # can't land (stop-run.mjs, PIPT-124). It cancels with the run's own token, which Forgejo lets
@@ -112,6 +117,7 @@ jobs:
       id: test
       env:
         LIST: ${{ inputs.list }}
+        FIRST_FILL: ${{ inputs.first_fill }}
         PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
     - if: failure()
       run: node _ci/suites/stop-run.mjs

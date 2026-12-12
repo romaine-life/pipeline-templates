@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import {suites} from '../lib.mjs';
-import {changeCost, checkMoved, lastRecord, memberTestKeys, memberTools, memberTopics, parseBatch, parseComponents, plan, reached, recordName, roleRecord, takeWorldFolder, testedComponents, unchanged, worldArgs} from '../c/world.mjs';
+import {batchFirstFill, batchPullRequests, changeCost, checkMoved, lastRecord, memberTestKeys, memberTools, memberTopics, parseBatch, parseComponents, plan, reached, recordName, roleRecord, takeWorldFolder, testedComponents, unchanged, worldArgs} from '../c/world.mjs';
 import os from 'node:os';
 import {toolsKey} from '../c/test.mjs';
 import {releasePlan} from '../release/plan.mjs';
@@ -107,9 +107,10 @@ test('a C release (release-c) is one part, built on Windows', () => {
   assert.deepEqual(releasePlan(cfg).matrix.include, [{id: 'c', toolchain: 'c', target: '', features: '', noDefault: false, runner: 'windows-latest'}]);
 });
 
-test("c/world.yml: the two inputs, a plan that attests, tests on both platforms, and the release kept as the root's release finds it", () => {
+test("c/world.yml: its inputs, a plan that attests, tests on both platforms, and the release kept as the root's release finds it", () => {
   const workflow = YAML.parse(fs.readFileSync(path.join(suites, 'c', 'world.yml'), 'utf8'));
-  assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ['batch', 'list']);
+  // anvil sends batch and list; first_fill, a reason only ever logged (kb run-build), is optional.
+  assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ['batch', 'list', 'first_fill']);
   assert.equal(workflow.concurrency['cancel-in-progress'], false, 'anvil never cancels a batch, and nor does a newer one');
   assert.deepEqual(Object.keys(workflow.jobs), ['plan', 'test-linux', 'test-windows', 'release']);
   const runs = job => workflow.jobs[job].steps.filter(step => step.run).map(step => step.run);
@@ -189,4 +190,21 @@ test("a world folder is one job's while it builds: two jobs at once never share 
     later.give(true);
     assert.deepEqual(fs.readdirSync(slots).sort(), ['slot-2']);
   } finally { fs.rmSync(slots, {recursive: true, force: true}); }
+});
+
+test("a batch's First-fill reasons: the dispatch input and the root's pull requests its commit names", async () => {
+  const message = 'World batch 7: 2 changes\n\n- Ammon v1.3.0 (anvil change 40, #812)\n- tuner: a filter (anvil change 41, #815)\n\nAnvil-World: ix/ix#7\n';
+  assert.deepEqual(batchPullRequests(message), [812, 815]);
+  const asked = [], logged = [];
+  const get = async address => {
+    asked.push(address);
+    if (address.endsWith('/815')) throw new Error('HTTP 500');
+    return {body: 'Moves ammon.pin.\nFirst-fill: Ammon moves, every key with it'};
+  };
+  const reasons = await batchFirstFill({repository: 'ix/ix', server: 'https://forgejo.test', input: 'First-fill: by hand', message, get, log: line => logged.push(line)});
+  assert.deepEqual(reasons, ['by hand', '#812: Ammon moves, every key with it']);
+  assert.deepEqual(asked, ['https://forgejo.test/api/v1/repos/ix/ix/pulls/812', 'https://forgejo.test/api/v1/repos/ix/ix/pulls/815']);
+  assert.match(logged.join('\n'), /#815's First-fill lines weren't read: HTTP 500/);
+  const workflow = YAML.parse(fs.readFileSync(path.join(suites, 'c', 'world.yml'), 'utf8'));
+  assert.equal(workflow.on.workflow_dispatch.inputs.first_fill.required, false);
 });

@@ -10,7 +10,7 @@ import {zipSync} from 'fflate';
 import {hash} from '../lib.mjs';
 import {fingerprint} from '../fingerprints.mjs';
 import {usesAmmon} from '../inputs.mjs';
-import {ammonPinned, ammonRelease, checkBuiltBy, installAmmon, mintStoreToken, pruneAge, pruneFile, readClock, readReport, resolveAmmon, runnerCacheCap, storeRole, storeTokenRelease, storeWriter, takesStoreToken, takesTestKey, tendHome, testKeyRelease, tick} from '../c/ammon.mjs';
+import {ammonPinned, ammonRelease, checkBuiltBy, eventFirstFill, firstFillReasons, guardLines, installAmmon, mintStoreToken, pruneAge, pruneFile, readClock, readReport, resolveAmmon, runnerCacheCap, storeRole, storeTokenRelease, storeWriter, takesStoreToken, takesTestKey, tendHome, testKeyRelease, tick} from '../c/ammon.mjs';
 
 const keeper = 'https://artifacts.home.romaine.life/general/snapshots/romaine-life/ammon/v1.2.0';
 const zipOf = (name, files) => Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([file, data]) => [`${name}/${file}`, Buffer.from(data)]))));
@@ -216,4 +216,36 @@ test("a job that can't write builds without --store-token, and a refused sign-in
   const refused = await storeWriter({name: 'ammon-v0.1.2-linux-x86_64'}, {env, log: line => said.push(line), mint: async () => { throw new Error('OpenBao sign-in as ammon-store: HTTP 400'); }});
   assert.deepEqual(refused.args, []);
   assert.deepEqual(said, ['Not writing the house build cache: OpenBao sign-in as ammon-store: HTTP 400']);
+});
+
+test("the cold guard's lines: refused steps are read apart from steps, and First-fill only logs", () => {
+  const report = [
+    '{"kind":"compile","label":"ix/a, unity of 2 files [test-address]","ms":1,"hit":true,"exit":0}',
+    '{"kind":"cold","label":"ix/b, unity of 1 files [test-address]","why":"unchanged since it was last built here, but the cache lost it"}',
+    '{"summary":true,"ok":false,"steps":2,"hits":1,"ran":0,"failed":0,"ms":1,"key_ms":0,"explained":0,"refused":1}',
+  ].join('\n');
+  const read = readReport(report);
+  assert.equal(read.steps.length, 1);
+  assert.deepEqual(read.cold, [{label: 'ix/b, unity of 1 files [test-address]', why: 'unchanged since it was last built here, but the cache lost it'}]);
+  assert.equal(read.summary.refused, 1);
+  assert.equal(read.summary.explained, 0);
+  const reasons = firstFillReasons('Moves the toolchain.\n\nFirst-fill: the toolchain pin moves\n  first-fill:   a new component  \nnot First-fill: this');
+  assert.deepEqual(reasons, ['the toolchain pin moves', 'a new component']);
+  const lines = guardLines(read, reasons).join('\n');
+  assert.match(lines, /0 misses with a cause it saw; 1 refused/);
+  assert.match(lines, /refused ix\/b, unity of 1 files \[test-address\]: unchanged since/);
+  assert.match(lines, /First-fill, as given \(only logged; the guard decides, kb run-build\): the toolchain pin moves; a new component/);
+  assert.match(lines, /::error title=Cold cache::Ammon refused 1 step with no cause/);
+  // A warm run says what it explained and raises nothing; an Ammon before the guard says nothing.
+  const warm = guardLines(readReport('{"summary":true,"ok":true,"steps":5,"hits":3,"ran":2,"failed":0,"ms":1,"key_ms":0,"explained":2,"refused":0}\n'));
+  assert.deepEqual(warm, ['the cold guard: 2 misses with a cause it saw; 0 refused']);
+  assert.deepEqual(guardLines(readReport('{"summary":true,"ok":true,"steps":5,"hits":5,"ran":0,"failed":0,"ms":1,"key_ms":0}\n')), []);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'c-first-fill-')), event = path.join(root, 'event.json');
+  try {
+    fs.writeFileSync(event, JSON.stringify({pull_request: {body: 'First-fill: a new library'}}));
+    assert.deepEqual(eventFirstFill({GITHUB_EVENT_PATH: event}), ['a new library']);
+    fs.writeFileSync(event, JSON.stringify({ref: 'refs/heads/main'}));
+    assert.deepEqual(eventFirstFill({GITHUB_EVENT_PATH: event}), []);
+    assert.deepEqual(eventFirstFill({}), []);
+  } finally { fs.rmSync(root, {recursive: true, force: true}); }
 });
