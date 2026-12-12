@@ -41,7 +41,7 @@ test("the pin is the checkout's own, else ix/ix's on its branch", async () => {
   const get = async (url, options) => {
     asked.push(url);
     assert.equal(options.token, 't');
-    if (url === `${base}/api/v1/repos/ix/ix/branches/c-ixexe`) return {commit: {id: 'a'.repeat(40)}};
+    if (url === `${base}/api/v1/repos/ix/ix/branches/main`) return {commit: {id: 'a'.repeat(40)}};
     if (url === `${base}/api/v1/repos/ix/ix/raw/release/ammon.pin?ref=${'a'.repeat(40)}`) return pinText;
     return null;
   };
@@ -54,7 +54,7 @@ test("the pin is the checkout's own, else ix/ix's on its branch", async () => {
     asked.length = 0;
     assert.deepEqual(await resolveAmmon({cwd: root, token: 't', get, base}), {from: 'checkout', sha: null, text: 'own'});
     assert.deepEqual(asked, []);
-    await assert.rejects(resolveAmmon({cwd: elsewhere, token: 't', get: async () => null, base}), /ix\/ix has no branch c-ixexe/);
+    await assert.rejects(resolveAmmon({cwd: elsewhere, token: 't', get: async () => null, base}), /ix\/ix has no branch main/);
   } finally {
     fs.rmSync(elsewhere, {recursive: true, force: true});
     fs.rmSync(root, {recursive: true, force: true});

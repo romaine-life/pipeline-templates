@@ -952,7 +952,9 @@ without the services never stands in for a run with them. tuimail's live tests a
 - **Ammon and the pinned toolchain** (`c/ammon.mjs`). Ammon, the C build engine
   (romaine-life/ammon, ORD-130), is the released one ix/ix's `release/ammon.pin` names (ORD-926;
   Ammon's README, "Which Ammon"):
-  - **The pin.** It is read from ix/ix's `c-ixexe` branch, as the outside list is (`c/list.mjs`).
+  - **The pin.** It is read from ix/ix's `main`, as the outside list is (`c/list.mjs`): the pin
+    its pull requests and anvil's batches move, so a component's check builds with the Ammon
+    the world builds with (ORD-1126).
     A checkout that holds its own `release/ammon.pin`, the world's root, uses that one, as
     Ammon's own guard requires. The suite carries no Ammon version of its own and never builds
     Ammon from source: a new Ammon is a new pin in ix/ix.

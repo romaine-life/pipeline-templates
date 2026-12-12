@@ -24,11 +24,12 @@ export function parseComponents(text) {
 // world its build reads, one pin each, in ix/ix's release/outside.pin (Ammon's pin format). A
 // world component names the libraries it uses in its uses file, by name, and Ammon builds them
 // from this list alone (`--outside <file>`), refusing a component's own outside.pin and a name the
-// list doesn't pin. The list is read from the root's c-ixexe branch until that lands; then
-// `branch` is main. A pull request of the root that a component's depends on (a new pin, a new
-// version) is read at its head instead.
+// list doesn't pin. The list is read from the root's main, the one its pull requests and anvil's
+// batches move (ORD-1126: read from c-ixexe, a component's check built with the Ammon pinned
+// there, v0.1.1, not the world's). A pull request of the root that a component's depends on (a new
+// pin, a new version) is read at its head instead.
 export const outsideFile = 'release/outside.pin';
-export const outsideList = {repository: 'ix/ix', branch: 'c-ixexe'};
+export const outsideList = {repository: 'ix/ix', branch: 'main'};
 // The Ammon every C build uses (ORD-926; romaine-life/ammon's README, "Which Ammon"): a released
 // Ammon for each OS, pinned beside the outside list and read from the same branch (c/ammon.mjs).
 export const ammonFile = 'release/ammon.pin';
