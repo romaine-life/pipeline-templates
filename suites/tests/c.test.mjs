@@ -188,6 +188,9 @@ test('a C component with a service- topic runs its Linux tests with the services
   assert.equal(toolsKey(['hexdump', 'bash']), `bash-${testToolDefs.bash.version}+hexdump`);
   assert.deepEqual(testKey('ix/shell', ['hexdump', 'bash']), ['--test-key', `ix/shell=bash-${testToolDefs.bash.version}+hexdump`]);
   assert.deepEqual(testKey('ix/tuner', []), []);
+  // check-services shares the machine's home, so its runs are keyed apart (ORD-550, ORD-1144).
+  assert.deepEqual(testKey('ix/tuner', [], true), ['--test-key', 'ix/tuner=services']);
+  assert.deepEqual(testKey('ix/shell', ['bash'], true), ['--test-key', `ix/shell=bash-${testToolDefs.bash.version}+services`]);
   // Without one, nothing changes: both platforms' own jobs.
   assert.deepEqual(testJobs('c', resolve({suites: ['c']}, [], 'ix/trial'), () => true), {platforms: ['ubuntu-latest', 'windows-latest'], linux: true, windows: true, services: false});
 });

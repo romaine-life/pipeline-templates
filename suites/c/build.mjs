@@ -25,8 +25,7 @@ import {lastRecord, listFile, pullComponents, recordName, roleRecord, unchanged,
 const repository = currentRepository(), name = repository.split('/').pop();
 const version = process.env.VERSION, sha = process.env.GITHUB_SHA;
 if (!/^[\w.+-]+$/.test(version || '')) throw new Error('a C release build stamps VERSION, the tag it releases as');
-const home = process.env.AMMON_HOME || kept('ammon'), env = {AMMON_HOME: home};
-const {ammon, release} = await setupAmmon({phase, home});
+const {ammon, release, env} = await setupAmmon({phase, home: () => process.env.AMMON_HOME || kept('ammon')});
 // Each Ammon run into the job's measure (CI_MEASURE, c/world.mjs release's), for its cost report.
 const measured = async (label, kind, run) => {
   const at = Date.now(), result = await run(), end = Date.now();

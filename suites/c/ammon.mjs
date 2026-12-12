@@ -1,8 +1,15 @@
 // Ammon, the C build engine (romaine-life/ammon, ORD-130; kb c-world-build), on a runner: the
 // released Ammon the world pins, and the toolchain that Ammon pins (kb c-world-compiler-clang,
-// c-world-windows-abi-mingw). Everything is kept on the runner (lib.mjs kept): each pinned Ammon
-// and the toolchain are fetched once per runner, and Ammon's own step cache (AMMON_HOME/cache)
-// stays warm between jobs, so no C job starts cold.
+// c-world-windows-abi-mingw). Everything is kept on the runner: each pinned Ammon is fetched once
+// per runner (lib.mjs kept), and the toolchain and Ammon's own step cache stay warm in Ammon's
+// home, so no C job starts cold.
+//
+// Ammon's home (romaine-life/ammon's README, Using it; kb one-ammon-home-per-pc-no-junctions):
+// from v0.1.9 it is the machine's one home, the folder named in %ProgramData%\ammon\home on a
+// home PC (home-sync writes it) or /etc/ammon/home on the cluster runner (its sidecar writes it).
+// Ammon reads it itself and keeps its cache under its own cap, so a job sets no AMMON_HOME, no cap
+// and no prune of its own. An older Ammon (a pin from before v0.1.9) still gets a home of the
+// runner's own in AMMON_HOME, uncapped and pruned after each build (tendHome), as before.
 //
 // Which Ammon (ORD-926; romaine-life/ammon's README, "Which Ammon"): one pin, ix/ix's
 // release/ammon.pin, read as the outside list is (list.mjs ammonFile, outsideList), names a
@@ -135,7 +142,7 @@ export async function installAmmon(pin, {root = kept('c/ammon-release'), fetch =
   } finally { fs.rmSync(unpack, {recursive: true, force: true}); }
   return {ammon: path.join(dir, program), fetched: true};
 }
-// The pinned toolchain in AMMON_HOME, as `ammon toolchain` installs it, with its libclang piece when
+// The pinned toolchain in Ammon's home, as `ammon toolchain` installs it, with its libclang piece when
 // the pin names one (Ammon's check steps load it, ORD-1137). Returns {dir, fetched, libclang: the
 // piece's folder, or null}.
 export async function installToolchain(home, pin, {fetch = waitingFetch} = {}) {
@@ -233,7 +240,32 @@ export function guardLines({summary, cold = []}, reasons = []) {
 // than one world pass stores (about 50 GB on Windows, 33 GB and 14 GB for Linux's ASan and TSan
 // passes), so each batch evicted the last one's entries and rebuilt nearly everything (ORD-1072).
 // AMMON_CACHE_CAP on the runner still overrides it.
+// An Ammon from machineHomeRelease on has its own cap and reads neither.
 export const runnerCacheCap = 'none';
+
+// The first Ammon release whose home is the machine's (ORD-1136): the folder named in the file
+// `home` in %ProgramData%\ammon (Windows) or /etc/ammon. It reads no AMMON_HOME or
+// AMMON_CACHE_CAP and refuses to build without the file.
+export const machineHomeRelease = 'v0.1.9';
+export const takesMachineHome = release => releaseAtLeast(release, machineHomeRelease);
+// The folder holding the machine's Ammon files (home, store) on a platform.
+export const machineDir = (platform = process.platform, env = process.env) =>
+  platform === 'win32' ? path.win32.join(env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData', 'ammon') : '/etc/ammon';
+// The machine's Ammon home, as Ammon reads it: the file's first line that isn't blank or a #
+// comment. A runner without the file can't build with that Ammon, and says which file it lacks.
+export function machineHome({platform = process.platform, env = process.env, read = file => fs.readFileSync(file, 'utf8')} = {}) {
+  const file = (platform === 'win32' ? path.win32 : path.posix).join(machineDir(platform, env), 'home');
+  let text;
+  try { text = read(file); } catch (error) {
+    throw new Error(`this runner names no Ammon home (${file}: ${error.code || error.message}); an Ammon from ${machineHomeRelease} refuses to build without it (home-sync writes it on a PC, the runner's sidecar on the cluster)`);
+  }
+  const home = String(text).split(/\r?\n/).map(line => line.trim()).find(line => line && !line.startsWith('#'));
+  if (!home) throw new Error(`${file} names no folder: an Ammon from ${machineHomeRelease} refuses to build without one`);
+  return home;
+}
+// The environment a job's Ammon runs take for its home: AMMON_HOME for an older Ammon, nothing
+// for one that reads the machine's home.
+export const homeEnv = (release, home) => takesMachineHome(release) ? {} : {AMMON_HOME: home};
 
 // What bounds the disk instead: only what no build uses again is removed (kb
 // ci-node-disk-warm-caches-stay). Every hit marks its entry, and a world batch hits everything the
@@ -351,11 +383,14 @@ export async function storeWriter(release, {env = process.env, mint = mintStoreT
 }
 
 // One Ammon run, its output passed through as it comes, and its report read: {status, steps,
-// summary}. A build (not a pull) tends its home after it (tendHome), and, given the pin's release,
-// writes the house build cache when this job may (storeWriter).
+// summary}. env carries the home's environment (homeEnv): with AMMON_HOME in it (an Ammon before
+// machineHomeRelease), the run is uncapped and a build (not a pull) tends that home after it
+// (tendHome); without, Ammon keeps its own home. Given the pin's release, it writes the house build
+// cache when this job may (storeWriter).
 export async function runAmmon(ammon, args, {cwd = process.cwd(), env = {}, release = null, writer = storeWriter} = {}) {
   const report = path.join(fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'ammon-report-')), 'report.jsonl');
-  const capped = {AMMON_CACHE_CAP: process.env.AMMON_CACHE_CAP || runnerCacheCap, ...env};
+  const ownHome = env.AMMON_HOME || null;
+  const capped = ownHome ? {AMMON_CACHE_CAP: process.env.AMMON_CACHE_CAP || runnerCacheCap, ...env} : env;
   const store = release && args[0] !== 'pull' ? await writer(release) : {args: [], stop() {}};
   const start = Date.now();
   return new Promise((resolve, reject) => {
@@ -366,8 +401,8 @@ export async function runAmmon(ammon, args, {cwd = process.cwd(), env = {}, rele
       let read = {steps: [], components: [], cold: [], summary: null};
       try { read = readReport(fs.readFileSync(report, 'utf8')); } catch { /* no report: Ammon stopped before writing one */ }
       fs.rmSync(path.dirname(report), {recursive: true, force: true});
-      if (args[0] !== 'pull') {
-        try { tendHome(ammon, capped.AMMON_HOME || process.env.AMMON_HOME, {start, env: capped}); } catch (error) { console.log(`Tending Ammon's home failed: ${error.message}`); }
+      if (ownHome && args[0] !== 'pull') {
+        try { tendHome(ammon, ownHome, {start, env: capped}); } catch (error) { console.log(`Tending Ammon's home failed: ${error.message}`); }
       }
       resolve({status, ...read});
     });
@@ -409,13 +444,16 @@ export const takesTestKey = release => releaseAtLeast(release, testKeyRelease);
 
 // The pinned Ammon ready to run on this runner, with the toolchain it pins, each kept.
 // phase(name, label, fn) times each (test.mjs's phase); cwd is the checkout it builds (whose own
-// release/ammon.pin, if any, it reads); home is the home's folder, or a function of the release
-// that gives it. Returns {ammon, home, toolchain, release: the pin's fields for this OS, pinned:
-// resolveAmmon's, line: describe's}.
-export async function setupAmmon({phase = (name, label, fn) => fn(), home = process.env.AMMON_HOME || kept('ammon'), cwd = process.cwd(), log = console.log, resolve = resolveAmmon, install = installAmmon} = {}) {
+// release/ammon.pin, if any, it reads); home is the home's folder for an Ammon before
+// machineHomeRelease, or a function of the release that gives it (one from machineHomeRelease
+// takes the machine's, machine()). Returns {ammon, home, env: the runs' homeEnv, toolchain,
+// release: the pin's fields for this OS, pinned: resolveAmmon's, line: describe's}.
+export async function setupAmmon({phase = (name, label, fn) => fn(), home = () => process.env.AMMON_HOME || kept('ammon'), cwd = process.cwd(), log = console.log, resolve = resolveAmmon, install = installAmmon, machine = machineHome} = {}) {
   const pinned = await phase('fetch', 'Ammon pin', () => resolve({cwd}));
   const release = ammonRelease(pinned.text);
-  if (typeof home === 'function') home = home(release);
+  if (takesMachineHome(release)) home = machine();
+  else if (typeof home === 'function') home = home(release);
+  log(`Ammon's home: ${home}${takesMachineHome(release) ? " (the machine's)" : ' (AMMON_HOME)'}`);
   const {ammon, fetched} = await phase('fetch', 'Ammon', () => install(release));
   log(fetched ? `Ammon: fetched ${release.name} into ${path.dirname(ammon)}` : `Ammon: kept ${ammon}`);
   const pin = ammonToolchainPin(ammon), line = describe(release, pinned, pin);
@@ -423,5 +461,5 @@ export async function setupAmmon({phase = (name, label, fn) => fn(), home = proc
   const toolchain = await phase('fetch', 'toolchain', () => installToolchain(home, pin));
   log(toolchain.fetched ? `toolchain: fetched and unpacked into ${toolchain.dir}` : `toolchain: kept in ${toolchain.dir}`);
   if (toolchain.libclang) log(`toolchain: libclang in ${toolchain.libclang}`);
-  return {ammon, home, toolchain, release, pinned, line};
+  return {ammon, home, env: homeEnv(release, home), toolchain, release, pinned, line};
 }

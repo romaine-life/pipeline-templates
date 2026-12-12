@@ -293,10 +293,10 @@ export async function test({platform = process.platform} = {}) {
     // one every job warms; an Ammon older than --test-key gets one named by the tools, as before.
     const members = await memberTopics(parseComponents(fs.readFileSync(listFile, 'utf8')));
     const tools = memberTools(members, platform);
-    const {ammon, release, home} = await setupAmmon({phase,
+    const {ammon, release, env: homeVars} = await setupAmmon({phase,
       home: pin => process.env.AMMON_HOME || kept(ammonHomeName(process.env, takesTestKey(pin) ? [] : tools))});
     const keyed = takesTestKey(release) ? memberTestKeys(members, platform) : [];
-    const env = {AMMON_HOME: home, ...sanitizerEnv(platform), ...testToolEnvironment(tools, platform)};
+    const env = {...homeVars, ...sanitizerEnv(platform), ...testToolEnvironment(tools, platform)};
     const slot = takeWorldFolder(repository, 'test'), {folder} = slot;
     process.once('exit', () => slot.give(true));
     const firstFill = await batchFirstFill();
