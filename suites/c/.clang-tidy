@@ -1,7 +1,11 @@
 # clang-tidy's checks for every C component's pull request (suites/c/test.mjs, ORD-132; kb
-# c-world-verification: "On every change: ... clang-tidy"). The suite holds them, so every
-# component is checked alike; a repository carries no .clang-tidy of its own. Every warning is an
-# error.
+# c-world-verification: "On every change: ... clang-tidy"). Every component is checked alike; a
+# repository carries no .clang-tidy of its own. Every warning is an error.
+#
+# A copy. The checks live in c-checker now, beside the house rules (romaine-life/c-checker
+# src/clang-tidy.yaml, printed by `c-checker tidy-config`; kb c-checks-are-part-of-ammons-build,
+# ORD-1135). This copy stays until Ammon runs clang-tidy itself on what it compiles (ORD-1137),
+# when it goes with test.mjs's clang-tidy loop. Until then a change to the checks is made in both.
 #
 # Left out, each for a reason the house rules give:
 # - bugprone-easily-swappable-parameters: (pointer, length) pairs and output parameters are the
