@@ -227,4 +227,34 @@ test("the job's cost report names its phases, each Ammon run's steps and the che
   assert.match(lines, /4 steps, 1 hits, 3 ran, 1 failed/);
   assert.match(lines, /hello_test \[address\] .*FAILED/);
   assert.match(lines, /house checker: not run; none pinned yet \(ORD-131\)/);
+  // An Ammon before romaine-life/ammon#44 says nothing of the store.
+  assert.equal(report.runs[0].store, undefined);
+  assert.doesNotMatch(lines, /house store:|DEFECT/);
+});
+
+test("Ammon's report names each store hit's writer and the test programs linked whose runs then hit (ORD-1144)", () => {
+  const text = [
+    '{"kind":"compile","label":"trial [unity]","ms":1.0,"hit":true,"exit":0,"writer":"upstairspc ci-job-7"}',
+    '{"kind":"compile","label":"trial/test/a_test.c","ms":1.0,"hit":true,"exit":0,"writer":"upstairspc ci-job-7"}',
+    '{"kind":"compile","label":"trial/x.c","ms":1.0,"hit":true,"exit":0}',
+    '{"kind":"link","label":"trial/test/a_test [address]","ms":90.0,"hit":false,"exit":0}',
+    '{"kind":"test","label":"trial/test/a_test [address]","ms":0.2,"hit":true,"exit":0,"writer":"nelsonpc ci-job-9","relinked":true}',
+    '{"summary":true,"ok":true,"steps":5,"hits":4,"ran":1,"failed":0,"ms":100.0,"key_ms":1.0,"store_hits":3,"store_elsewhere":2,"relinked":1}',
+  ].join('\n');
+  const read = readReport(text);
+  assert.deepEqual(read.steps[0], {how: 'hit', ms: 1, step: 'compile', label: 'trial [unity]', writer: 'upstairspc ci-job-7'});
+  assert.deepEqual(read.steps[2], {how: 'hit', ms: 1, step: 'compile', label: 'trial/x.c'});
+  assert.deepEqual(read.steps[4], {how: 'hit', ms: 0.2, step: 'test', label: 'trial/test/a_test [address]', writer: 'nelsonpc ci-job-9', relinked: true});
+  assert.equal(read.summary.storeHits, 3);
+  assert.equal(read.summary.storeElsewhere, 2);
+  assert.equal(read.summary.relinked, 1);
+  const t = 1_800_000_000_000;
+  const report = costReport([{kind: 'ammon', label: 'tests', start: t, end: t + 1000, status: 0, steps: read.steps, summary: read.summary}], {job: 'c win32', start: t, end: t + 1000});
+  assert.deepEqual(report.runs[0].store, {hits: 3, elsewhere: 2, writers: [['upstairspc ci-job-7', 2], ['nelsonpc ci-job-9', 1]], relinked: ['trial/test/a_test [address]']});
+  const lines = costLines(report).join('\n');
+  assert.match(lines, /house store: 3 hits, 2 written on another machine; writers: upstairspc ci-job-7 \(2\), nelsonpc ci-job-9 \(1\)/);
+  assert.match(lines, /DEFECT, 1 test program linked whose run then hit \(should be 0, ORD-1144\): trial\/test\/a_test \[address\]/);
+  // None relinked: no flag.
+  const clean = costReport([{kind: 'ammon', label: 'tests', start: t, end: t + 1000, status: 0, steps: read.steps.map(({relinked, ...step}) => step), summary: {...read.summary, relinked: 0}}], {job: 'c win32', start: t, end: t + 1000});
+  assert.doesNotMatch(costLines(clean).join('\n'), /DEFECT/);
 });

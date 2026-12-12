@@ -121,8 +121,20 @@ function tidy(clangTidy, files, {root, jobs}) {
   });
 }
 
+// An Ammon run's use of the house store, from an Ammon that reports it (romaine-life/ammon#44,
+// ORD-1144): its hits, those another machine wrote, who wrote them (each writer, "<machine> <job>",
+// with its count, the most first), and the test programs it linked whose runs then hit, which
+// should be none. Null from an older Ammon.
+export function storeCost(steps, summary) {
+  if (summary?.storeHits === undefined) return null;
+  const writers = new Map();
+  for (const step of steps) if (step.writer !== undefined) writers.set(step.writer, (writers.get(step.writer) || 0) + 1);
+  return {hits: summary.storeHits, elsewhere: summary.storeElsewhere, writers: [...writers].sort((a, b) => b[1] - a[1]).slice(0, 10),
+    relinked: steps.filter(step => step.relinked).map(step => step.label)};
+}
+
 // The job's report from its records: phases, each Ammon run with its steps by kind and its
-// slowest, the tests, the machine.
+// slowest, the tests, its use of the house store, the machine.
 export function costReport(records, {job, start, end}) {
   const runs = records.filter(r => r.kind === 'ammon').map(r => {
     const byKind = {};
@@ -132,9 +144,12 @@ export function costReport(records, {job, start, end}) {
       if (step.how === 'ran') entry.ran++; else if (step.how === 'hit') entry.hits++; else entry.failed++;
     }
     for (const entry of Object.values(byKind)) entry.ms = Math.round(entry.ms);
-    return {label: r.label, start: r.start, end: r.end, status: r.status, summary: r.summary, byKind,
+    const run = {label: r.label, start: r.start, end: r.end, status: r.status, summary: r.summary, byKind,
       slowest: r.steps.filter(step => step.step !== 'test').sort((a, b) => b.ms - a.ms).slice(0, 10).map(step => [`${step.step} ${step.label}`, Math.round(step.ms)]),
       tests: r.steps.filter(step => step.step === 'test').map(step => [step.label, Math.round(step.ms), step.how])};
+    const store = storeCost(r.steps, r.summary);
+    if (store) run.store = store;
+    return run;
   });
   return {v: 1, job, start, end, phases: phaseTimes(records, start, end), runs,
     checks: records.filter(r => r.kind === 'check').map(({name, status, files, failed, note: why}) => ({name, status, files, failed, note: why})),
@@ -152,6 +167,11 @@ export function costLines(r) {
     if (kinds) lines.push(`    steps that ran, by kind (their own times, which overlap): ${kinds}`);
     if (run.slowest.length) lines.push(`    slowest: ${run.slowest.map(([name, ms]) => `${name} ${elapsed(ms)}`).join(', ')}`);
     if (run.tests.length) lines.push(`    tests: ${run.tests.map(([name, ms, how]) => `${name} ${how === 'hit' ? 'cached' : elapsed(ms)}${how === 'FAIL' ? ' FAILED' : ''}`).join(', ')}`);
+    if (run.store) {
+      const st = run.store;
+      lines.push(`    house store: ${st.hits} hits, ${st.elsewhere} written on another machine${st.writers.length ? `; writers: ${st.writers.map(([writer, n]) => `${writer} (${n})`).join(', ')}` : ''}`);
+      if (st.relinked.length) lines.push(`    DEFECT, ${st.relinked.length} test program${st.relinked.length === 1 ? '' : 's'} linked whose run${st.relinked.length === 1 ? '' : 's'} then hit (should be 0, ORD-1144): ${st.relinked.join(', ')}`);
+    }
   }
   for (const check of r.checks) lines.push(`  ${check.name}: ${check.status}${check.files !== undefined ? ` (${check.files} files${check.failed?.length ? `; failed: ${check.failed.join(', ')}` : ''})` : ''}${check.note ? `; ${check.note}` : ''}`);
   if (r.machine) lines.push(`  machine: free memory ${r.machine.freeMin} MB at least (median ${r.machine.freeMedian}), hard faults ${r.machine.faultsMax}/s at most, CPU ${r.machine.cpuMean}% on average (${r.machine.cpuMax}% at most)`);

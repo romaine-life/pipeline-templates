@@ -204,9 +204,17 @@ export function readReport(text) {
       // Which Ammon built it: a release's name, or `development` (romaine-life/ammon#28).
       if (record.ammon) summary.ammon = record.ammon;
       if (record.refused !== undefined) Object.assign(summary, {explained: record.explained, refused: record.refused});
+      // The house store's part (romaine-life/ammon#44, ORD-1144): its hits, those another machine
+      // wrote, and test programs linked whose runs then hit, which should be none.
+      if (record.store_hits !== undefined) Object.assign(summary, {storeHits: record.store_hits, storeElsewhere: record.store_elsewhere, relinked: record.relinked});
     } else if (record.kind === 'component') components.push({name: record.name, key: record.key, uses: record.uses || []});
     else if (record.kind === 'cold') cold.push({label: record.label, why: record.why});
-    else steps.push({how: record.hit ? 'hit' : record.exit === 0 ? 'ran' : 'FAIL', ms: record.ms, step: record.kind, label: record.label});
+    else {
+      const step = {how: record.hit ? 'hit' : record.exit === 0 ? 'ran' : 'FAIL', ms: record.ms, step: record.kind, label: record.label};
+      if (record.writer !== undefined) step.writer = record.writer; // a store hit's: "<machine> <job>"
+      if (record.relinked) step.relinked = true;
+      steps.push(step);
+    }
   }
   return {steps, components, cold, summary};
 }
