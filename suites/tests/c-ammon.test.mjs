@@ -10,7 +10,7 @@ import {zipSync} from 'fflate';
 import {hash} from '../lib.mjs';
 import {fingerprint} from '../fingerprints.mjs';
 import {usesAmmon} from '../inputs.mjs';
-import {ammonPinned, ammonRelease, checkBuiltBy, eventFirstFill, firstFillReasons, guardLines, homeEnv, installAmmon, machineDir, machineHome, machineHomeRelease, mintStoreToken, pruneAge, pruneFile, readClock, readReport, resolveAmmon, runnerCacheCap, setupAmmon, storeRole, storeTokenRelease, storeWriter, takesMachineHome, takesStoreToken, takesTestKey, tendHome, testKeyRelease, tick} from '../c/ammon.mjs';
+import {ammonPinned, ammonRelease, checkBuiltBy, eventFirstFill, firstFillReasons, guardLines, homeEnv, installAmmon, machineDir, machineHome, machineHomeRelease, mintStoreToken, pruneAge, pruneFile, readClock, readReport, resolveAmmon, runnerCacheCap, setupAmmon, storeRole, storeTokenRelease, storeWriter, checkAllRelease, takesCheckAll, takesMachineHome, takesStoreToken, takesTestKey, tendHome, testKeyRelease, tick} from '../c/ammon.mjs';
 
 const keeper = 'https://artifacts.home.romaine.life/general/snapshots/romaine-life/ammon/v1.2.0';
 const zipOf = (name, files) => Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([file, data]) => [`${name}/${file}`, Buffer.from(data)]))));
@@ -149,6 +149,15 @@ test('an Ammon from testKeyRelease on takes --test-key; an older one, or an unre
   assert.equal(takesTestKey({name: 'ammon-v0.10.0-windows-x86_64'}), true);
   assert.equal(takesTestKey({name: 'ammon-dev-linux-x86_64'}), false);
   assert.equal(takesTestKey(null), false);
+});
+
+test('an Ammon from checkAllRelease on checks every world component; v0.1.11, the last before it, does not (ORD-1148)', () => {
+  const named = tag => ({name: `ammon-${tag}-windows-x86_64`});
+  assert.equal(takesCheckAll(named(checkAllRelease)), true);
+  assert.equal(takesCheckAll(named('v0.1.11')), false);
+  assert.equal(takesCheckAll(named('v0.2.0')), true);
+  assert.equal(takesCheckAll({name: 'ammon-dev-linux-x86_64'}), false);
+  assert.equal(takesCheckAll(null), false);
 });
 
 test("the house build cache: an Ammon from storeTokenRelease on writes it; an older one doesn't (ORD-1075)", () => {

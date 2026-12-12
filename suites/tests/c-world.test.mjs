@@ -99,6 +99,8 @@ test("Ammon builds the root with every pulled component", () => {
   assert.deepEqual(worldArgs({name: 'ix', folder: '/kept/c/world/ix.ix/test', jobs: 8}), ['.', '--name', 'ix', '--components', '/kept/c/world/ix.ix/test', '-j', '8']);
   // A root carrying the world's outside list builds every library from it.
   assert.deepEqual(worldArgs({name: 'ix', folder: '/f', jobs: 8, outside: '/root/release/outside.pin'}), ['.', '--name', 'ix', '--components', '/f', '--outside', '/root/release/outside.pin', '-j', '8']);
+  // An Ammon that takes --check-all runs every component's house checks in the world build.
+  assert.deepEqual(worldArgs({name: 'ix', folder: '/f', jobs: 8, outside: '/o.pin', checkAll: true}), ['.', '--name', 'ix', '--components', '/f', '--outside', '/o.pin', '--check-all', '-j', '8']);
 });
 
 test('a C release (release-c) is one part, built on Windows', () => {

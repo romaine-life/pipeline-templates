@@ -442,6 +442,12 @@ export function releaseAtLeast(release, tag) {
 }
 export const takesTestKey = release => releaseAtLeast(release, testKeyRelease);
 
+// The first Ammon release that takes --check-all: a world build runs the house checks of every
+// component, each file with its own build's arguments, not only the main one's (ORD-1148, the
+// world scan as part of Ammon, kb no-one-off-processes). The world's test job passes it (c/world.mjs).
+export const checkAllRelease = 'v0.1.12';
+export const takesCheckAll = release => releaseAtLeast(release, checkAllRelease);
+
 // The pinned Ammon ready to run on this runner, with the toolchain it pins, each kept.
 // phase(name, label, fn) times each (test.mjs's phase); cwd is the checkout it builds (whose own
 // release/ammon.pin, if any, it reads); home is the home's folder for an Ammon before
