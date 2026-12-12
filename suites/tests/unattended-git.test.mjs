@@ -15,7 +15,12 @@ test('the job\'s git keeps the PC\'s global settings but no credential helper', 
     fs.writeFileSync(path.join(home, '.gitconfig'), '[user]\n\tname = PC user\n[credential]\n\thelper = manager\n');
     const set = unattendedGit(path.join(home, 'job'), {}, home);
     const env = {...process.env, ...set, GIT_CONFIG_NOSYSTEM: '1'};
+    // The runner's own config comes out too: the Windows runners give every job
+    // GIT_CONFIG_PARAMETERS='credential.helper=' (forgejo-runner#35, kb
+    // windows-runner-jobs-no-user-credential), which would add an empty helper of its own.
     delete env.GIT_CONFIG_COUNT;
+    delete env.GIT_CONFIG_PARAMETERS;
+    delete env.GIT_CONFIG_PARAMETERS;
     assert.equal(git(['config', 'user.name'], env).stdout.trim(), 'PC user');
     assert.deepEqual(git(['config', '--get-all', 'credential.helper'], env).stdout.split('\n'), ['manager', '', '']);
     assert.deepEqual([set.GIT_TERMINAL_PROMPT, set.GCM_INTERACTIVE, set.GIT_HTTP_LOW_SPEED_LIMIT, set.GIT_HTTP_LOW_SPEED_TIME], ['0', 'never', '10', '60']);

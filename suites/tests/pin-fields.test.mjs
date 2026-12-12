@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import YAML from 'yaml';
 import os from 'node:os';
 import path from 'node:path';
-import {updatePin} from '../cluster-service/pin-fields.mjs';
+import {pinStanding, updatePin} from '../cluster-service/pin-fields.mjs';
 import {imagePins, pinFile} from '../layout.mjs';
 import {pinnedImage} from '../release.mjs';
 
@@ -117,4 +117,22 @@ test("the pinned release's tag is read from a chart's separate fields", () => {
     fs.writeFileSync('values.yaml', chartValues('v0.1.0', 'c'.repeat(64)));
     assert.equal(pinnedImage({image: chartImage, pinFile: 'values.yaml'}), `${chartImage}:v0.1.0@sha256:${'c'.repeat(64)}`);
   } finally { process.chdir(cwd); fs.rmSync(root, {recursive: true, force: true}); }
+});
+// No pin path moves a pin back or opens a PR for nothing (PIPT-151, kb
+// release-forward-only-nothing-twice): anvil's late push run 977 pinned v0.1.74 over v0.1.75 (#160).
+test('a pin only moves forward, and a pin of the image already pinned moves nothing', () => {
+  const image='forgejo.romaine.life/romaine-life/anvil',at=(tag,digest='a')=>`${image}:${tag}@sha256:${digest.repeat(64)}`;
+  const file=pin=>`spec:\n  containers:\n  - image: ${pin}\nrelease:\n  tag: x\n  date: '2026-12-11T00:00:00Z'\n`;
+  // An older release against a newer pin is refused, by number: v0.1.10 is newer than v0.1.9.
+  assert.equal(pinStanding(file(at('v0.1.75')),image,at('v0.1.74','b')),'newer');
+  assert.equal(pinStanding(file(at('v0.1.10')),image,at('v0.1.9','b')),'newer');
+  // The same release and digest is nothing to pin, though its release fields would change.
+  assert.equal(pinStanding(file(at('v0.1.74','b')),image,at('v0.1.74','b')),'same');
+  // A newer release pins as now, and so does a new digest under the same tag.
+  assert.equal(pinStanding(file(at('v0.1.74')),image,at('v0.1.75','b')),null);
+  assert.equal(pinStanding(file(at('v0.1.74')),image,at('v0.1.74','b')),null);
+  // A chart's separate tag and digest fields are read the same way.
+  const chart=`image:\n  registry: forgejo.romaine.life\n  repository: romaine-life/anvil\n  tag: v0.1.75\n  digest: sha256:${'a'.repeat(64)}\n`;
+  assert.equal(pinStanding(chart,image,at('v0.1.74','b')),'newer');
+  assert.equal(pinStanding(chart,image,at('v0.1.75')),'same');
 });

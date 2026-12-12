@@ -79,6 +79,15 @@ function nextTag(names, {series = '', component = '', suffix = ''} = {}) {
   return `${resolved}.${tags.length ? tags[0].number + 1 : 0}${suffix}`;
 }
 
+// Whether sha is an ancestor of newest: Forgejo's compare of newest...sha lists the commits sha
+// has past their merge base, none when sha is newest's ancestor.
+async function isAncestor(call, newest, sha) {
+  const response = await call('GET', `/compare/${newest}...${sha}?files=false&verification=false`);
+  if (!response.ok) throw new Error(`GET /compare/${newest.slice(0, 12)}...${sha.slice(0, 12)}: HTTP ${response.status}`);
+  const compared = await response.json();
+  return Number(compared.total_commits ?? compared.commits?.length ?? 0) === 0;
+}
+
 async function releaseVersion({api, token, series, component = '', suffix = '', publish, sha, pullRequest, run, fetch = waitingFetch, log = console.log}) {
   if (!token) throw new Error('missing token');
   const headers = {Authorization: `token ${token}`, 'Content-Type': 'application/json'};
@@ -114,6 +123,15 @@ async function releaseVersion({api, token, series, component = '', suffix = '', 
     for (let attempt = 0; attempt < 10; attempt++) {
       const tags = await numbered();
       const mine = tags.find(t => t.sha === sha);
+      // A release only moves forward (kb release-forward-only-nothing-twice): a commit that is an
+      // ancestor of the newest tag's commit gets no tag, whether it has one already or not. A late
+      // push run of older code would otherwise take a newer number (anvil v0.1.75 on f1446ba,
+      // PIPT-151) or deliver an older release again (ix/ix world batches). The newest tag's own
+      // commit still returns its tag, so a re-run of the current release is harmless.
+      const newest = tags[0];
+      if (newest && newest.sha && newest.sha !== sha && await isAncestor(call, newest.sha, sha)) {
+        throw new Error(`${sha} is older than ${newest.name} (${newest.sha}), the newest release: a release only moves forward, so nothing is tagged`);
+      }
       if (mine) {
         log(`${sha} is already ${mine.name}`);
         return {version: mine.name, tag: mine.name, reserved: false, next: mine.name};
