@@ -39,6 +39,14 @@ export const ammonFile = 'release/ammon.pin';
 // carries its own outside.pin and keeps clang-tidy and the sanitizers.
 export const worldOwners = ['ix'];
 export const worldComponent = repository => worldOwners.includes(String(repository).split('/')[0].toLowerCase());
+// A world's root (ix/ix): its list and its release, built whole by the world run (c/world.mjs). Its
+// pull request moves the list, so the rules a component is held to (a prefix file, tests as its
+// bar, a uses file naming what it reads) aren't the root's: it reads every component through the
+// list (ORD-1116: each root pull request failed all three, so its check was red for nothing).
+export const worldRoot = repository => {
+  const [owner, name] = String(repository).toLowerCase().split('/');
+  return worldOwners.includes(owner) && name === owner;
+};
 // A library's name in a uses file: a line without a slash (a component is <owner/repo>), as Ammon
 // reads it.
 export const libraryPattern = /^[\w.-]+$/;
