@@ -1029,6 +1029,28 @@ The job ends with where its time went: each phase, each Ammon run with its steps
 printed as a `C_COST_V1 <json>` line and written to the step's `cost` output (ORD-125's bar,
 as `rust/measure.mjs` does for a world batch).
 
+#### Ammon's pull request: the world gate (ORD-1154)
+
+No change to Ammon's rules lands unless the whole world passes it (ORD-1143, Q-15 B). On
+romaine-life/ammon's pull requests alone (`c/list.mjs` `gatesWorld`), `world-gate-linux` and
+`world-gate-windows` run `c/gate.mjs` on each platform its tests run on, whenever its tests'
+inputs changed; a recorded pass of the tests doesn't skip them, since it never said the world
+passes the change's rules:
+
+1. The pinned Ammon builds the pull request's Ammon, its program alone
+   (`ammon . --name romaine-life/ammon --no-tests`, `out/debug/bin`), and that Ammon's toolchain
+   pin is installed in the machine's home.
+2. ix/ix at main is checked out with the read token, and the pinned Ammon pulls every component
+   its `release/components` lists with it (a job's own token gets 401 from the package registry).
+3. The pull request's Ammon builds the world as Ammon's README says a rules change is tried:
+   `ammon . --name ix --components <folder> --outside release/outside.pin --check-all`. A file
+   that doesn't parse, or a finding, fails the job.
+
+It reads the house store and never writes it: no run gets `--store-token`, since the Ammon under
+change made the steps. The job's `C_COST_V1` report carries a `world gate` line: the check steps
+that ran and anything else that ran. A rules-only change should rerun checks alone (a check's key
+holds the rules' version and nothing else of Ammon), so anything beyond is a finding on ORD-1143.
+
 ### A C world's batch and release (ORD-136)
 
 `c/world.yml` is a C world's batch: the C counterpart of `default/group.yml`'s world part and

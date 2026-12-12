@@ -205,7 +205,7 @@ export async function batchFirstFill({repository = currentRepository(), server =
   return reasons;
 }
 
-async function ammonJob(job, body) {
+export async function ammonJob(job, body) {
   const {start, stop} = startMeasure(job);
   const failures = [];
   try { await body(failures); } catch (error) { failures.push(error.message); console.error(error.stack || error.message); } finally {

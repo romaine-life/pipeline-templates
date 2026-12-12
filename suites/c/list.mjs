@@ -50,3 +50,9 @@ export const worldRoot = repository => {
 // A library's name in a uses file: a line without a slash (a component is <owner/repo>), as Ammon
 // reads it.
 export const libraryPattern = /^[\w.-]+$/;
+
+// The world gate (c/gate.mjs, ORD-1154; ORD-1143, Q-15 B): Ammon's own pull requests build the
+// world with --check-all, using the Ammon under change, so no change to its rules lands unless the
+// whole world passes it. Here, importing nothing, so the scope job (inputs.mjs) reads it too.
+export const ammonRepository = 'romaine-life/ammon';
+export const gatesWorld = repository => String(repository).toLowerCase() === ammonRepository;
