@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import os from 'node:os';
 import {tar} from '../tools.mjs';
-import {ammonHomeName, costLines, costReport, ownSources, sanitizerEnv, testKey, toolsKey} from '../c/test.mjs';
+import {costLines, costReport, ownSources, sanitizerEnv, testKey, toolsKey} from '../c/test.mjs';
 import {buildInputs} from '../build-inputs.mjs';
 import {relevant} from '../input-patterns.mjs';
 import fs from 'node:fs';
@@ -175,16 +175,8 @@ test('a C component with a service- topic runs its Linux tests with the services
   assert.equal(workflow.jobs.scope.outputs['has-services'], '${{ steps.scope.outputs.has-services }}');
   assert.equal(workflow.jobs.scope.outputs['service-test'], '${{ steps.scope.outputs.service-test }}');
   assert.ok(workflow.jobs['reused-checks'].needs.includes('check-services'));
-  // Its Ammon home is its own: a test run cached without the services never stands in for one with them.
-  assert.equal(ammonHomeName({CI_SERVICE_NETWORK: 'ci-services-0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'}), 'ammon-services');
-  assert.equal(ammonHomeName({}), 'ammon');
-  // So is a job's with test tools, by each tool and its version (ORD-859).
-  assert.equal(ammonHomeName({}, ['bash', 'hexdump']), `ammon-bash-${testToolDefs.bash.version}-hexdump`);
-  assert.equal(ammonHomeName({CI_SERVICE_NETWORK: 'x'}, ['hexdump']), 'ammon-services-hexdump');
-  // In sorted order, whatever order the topics gave, so a pull request's home is the batch's.
-  assert.equal(ammonHomeName({}, ['hexdump', 'bash']), ammonHomeName({}, ['bash', 'hexdump']));
-  // With an Ammon that takes --test-key, the tools are in the component's test runs' keys instead,
-  // and the home is plain ammon (ORD-1072).
+  // A test tool is in the component's test runs' keys, each with its version, in sorted order
+  // whatever order the topics gave, so a pull request's runs are the batch's (ORD-859, ORD-1072).
   assert.equal(toolsKey(['hexdump', 'bash']), `bash-${testToolDefs.bash.version}+hexdump`);
   assert.deepEqual(testKey('ix/shell', ['hexdump', 'bash']), ['--test-key', `ix/shell=bash-${testToolDefs.bash.version}+hexdump`]);
   assert.deepEqual(testKey('ix/tuner', []), []);

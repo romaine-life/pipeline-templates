@@ -967,15 +967,15 @@ without the services never stands in for a run with them. tuimail's live tests a
     `ammon toolchain --pin`: llvm-mingw on Windows, LLVM on Linux (kb c-world-compiler-clang,
     c-world-windows-abi-mingw). The suite fetches it through Artifact Keeper once per runner and
     checks its SHA-256.
-  - **The cache.** Ammon's step cache (`AMMON_HOME`) stays warm between jobs, with no size cap
-    (`AMMON_CACHE_CAP=none`, `runnerCacheCap`; kb warm-build-caches-not-size-limited). A 20G cap
-    was smaller than one world pass, so every batch rebuilt nearly everything (ORD-1072). What
-    bounds the disk is removing only what no build uses again: once an hour, after a build, the
-    home is pruned of entries no build used in the last day of activity (`ammon cache prune
-    --older-than`, `tendHome`), where an idle spell of more than an hour doesn't count, so a quiet
-    weekend never empties it. Each home keeps that clock in `ci-prune.json`.
+  - **The cache.** Ammon's home is the machine's one home (kb one-ammon-home-per-pc-no-junctions,
+    ammon-store-on-nas): the folder named in `%ProgramData%\ammon\home` on a home PC (home-sync
+    writes it) or `/etc/ammon/home` on the cluster runner (`/var/cache/ammon`). Ammon reads it
+    itself and keeps its cache under its own 20 GB cap, filling misses from the house store, so a
+    job sets no `AMMON_HOME`, no cap and no prune of its own. A pin older than `machineHomeRelease`
+    (v0.1.9) is refused (ORD-1144).
   - **The house store** (ORD-1075; romaine-life/ammon's README, The house store). Every build
-    reads upstairspc's `ammon cache serve` after its own home, at the address its machine names:
+    reads the house store after its own home: `ammon cache serve`, one pod on the home cluster
+    with its data on the NAS (kb ammon-store-on-nas), at the address its machine names:
     `/etc/ammon/store` on the cluster runner, `%ProgramData%\ammon\store` on a home PC. Only the
     checks (`ci.yml`) and a world's batch (`world.yml`) write to it. Before each build (not a
     pull), the job signs in to OpenBao with its own Forgejo identity: a pull request's job as
