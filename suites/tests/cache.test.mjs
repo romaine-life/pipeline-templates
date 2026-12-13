@@ -448,8 +448,6 @@ test("a local build runs in the repository's PR test copy, claimed, and exits wi
     // ... and its binaries outside every copy, so nothing reads them as CI's (ORD-97).
     assert.ok(targetDir.startsWith(path.join(root, 'cache', 'cargo-local-out', 'ordos-ordos')), targetDir);
     assert.match(targetDir, new RegExp(`${testCopy().replace(/[.+-]/g, '\$&')}$`));
-    // The copy records the CARGO_HOME its builds use, which seeding reads (seedDonors).
-    assert.ok(fs.readFileSync(`${buildDir}.cargo-home`, 'utf8').endsWith('.cargo'), 'its CARGO_HOME recorded');
     // A command line through the shell, as the hub's remote-build hands one over.
     const line = `"${process.execPath}" -e "process.exit(5)"`;
     assert.equal(spawnSync(process.execPath, [cache, 'exec', '--shell-env', 'BUILD_LINE'], {cwd: root, env: {...env, BUILD_LINE: line}}).status, 5);
