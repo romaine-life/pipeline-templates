@@ -110,17 +110,16 @@ test('a C release (release-c) is one part, built on Windows', () => {
   assert.deepEqual(releasePlan(cfg).matrix.include, [{id: 'c', toolchain: 'c', target: '', features: '', noDefault: false, runner: 'windows-latest'}]);
 });
 
-test("c/world.yml: its inputs, a plan that attests, tests on both platforms, and the release kept as the root's release finds it", () => {
+test("c/world.yml: its inputs, a plan that attests, tests on Windows alone while Linux is paused (kb c-world-linux-paused), and the release kept as the root's release finds it", () => {
   const workflow = YAML.parse(fs.readFileSync(path.join(suites, 'c', 'world.yml'), 'utf8'));
   // anvil sends batch and list; first_fill, a reason only ever logged (kb run-build), is optional.
   assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ['batch', 'list', 'first_fill']);
   assert.equal(workflow.concurrency['cancel-in-progress'], false, 'anvil never cancels a batch, and nor does a newer one');
-  assert.deepEqual(Object.keys(workflow.jobs), ['plan', 'test-linux', 'test-windows', 'release']);
+  assert.deepEqual(Object.keys(workflow.jobs), ['plan', 'test-windows', 'release']);
   const runs = job => workflow.jobs[job].steps.filter(step => step.run).map(step => step.run);
   assert.ok(runs('plan').includes('node _ci/suites/c/world.mjs plan'));
-  assert.equal(workflow.jobs['test-linux']['runs-on'], 'ubuntu-latest');
   assert.equal(workflow.jobs['test-windows']['runs-on'], 'windows-latest');
-  for (const job of ['test-linux', 'test-windows']) assert.ok(runs(job).includes('node _ci/suites/c/world.mjs test'));
+  for (const job of ['test-windows']) assert.ok(runs(job).includes('node _ci/suites/c/world.mjs test'));
   // findWorldRelease counts the jobs named release, and reads the plan job's log.
   const release = workflow.jobs.release;
   assert.equal(release['runs-on'], 'windows-latest');
@@ -138,7 +137,7 @@ test("c/world.yml: its inputs, a plan that attests, tests on both platforms, and
 // failed batch's other jobs ran on.
 test("c/world.yml: each building job, on failure, cancels its own run with the run's own token", () => {
   const workflow = YAML.parse(fs.readFileSync(path.join(suites, 'c', 'world.yml'), 'utf8'));
-  for (const name of ['test-linux', 'test-windows', 'release']) {
+  for (const name of ['test-windows', 'release']) {
     const steps = workflow.jobs[name].steps;
     const stop = steps.filter(step => step.run === 'node _ci/suites/stop-run.mjs');
     assert.equal(stop.length, 1, `${name} has one stop step`);

@@ -142,12 +142,18 @@ test('LeakSanitizer is asked for on Linux and never on Windows, whose ASan refus
   for (const platform of ['linux', 'win32']) assert.match(sanitizerEnv(platform).UBSAN_OPTIONS, /halt_on_error=1/);
 });
 
-test('a C component is tested on both platforms, with no topic to choose them', () => {
+test('a C component is tested on Windows alone while Linux is paused (kb c-world-linux-paused)', () => {
   const cfg = resolve({suites: ['c']}, [], 'ix/trial');
-  assert.deepEqual(cfg.c.platforms, ['ubuntu-latest', 'windows-latest']);
-  assert.deepEqual(checkVariants('c', cfg).map(v => v.key), ['c.test/ubuntu-latest', 'c.test/windows-latest']);
+  assert.deepEqual(cfg.c.platforms, ['windows-latest']);
+  assert.deepEqual(checkVariants('c', cfg).map(v => v.key), ['c.test/windows-latest']);
   assert.equal(nativeJob('c.test', 'ubuntu-latest'), 'check-test-linux');
   assert.equal(nativeJob('c.test', 'windows-latest'), 'check-test-windows');
+});
+
+test('a C program that runs on both is tested on both (c-test-linux with c-test-windows)', () => {
+  const cfg = resolve({suites: ['c']}, ['c-test-linux', 'c-test-windows'], 'ix/homesvc');
+  assert.deepEqual(cfg.c.platforms, ['ubuntu-latest', 'windows-latest']);
+  assert.deepEqual(checkVariants('c', cfg).map(v => v.key), ['c.test/ubuntu-latest', 'c.test/windows-latest']);
 });
 
 // tuimail's live tests run against GreenMail (ORD-550): with a service- topic, a C component's
@@ -158,7 +164,7 @@ test('a C component with a service- topic runs its Linux tests with the services
   assert.ok(cfg.service.greenmail);
   assert.deepEqual(checkVariants('c', cfg).map(v => v.key), ['c.test/windows-latest', 'c.test/services']);
   assert.equal(nativeJob('c.test', 'services'), 'check-services');
-  assert.deepEqual(testJobs('c', cfg, () => true), {platforms: ['ubuntu-latest', 'windows-latest'], linux: false, windows: true, services: true});
+  assert.deepEqual(testJobs('c', cfg, () => true), {platforms: ['windows-latest'], linux: false, windows: true, services: true});
   const workflow = YAML.parse(fs.readFileSync(path.join(suites, 'c', 'ci.yml'), 'utf8'));
   const job = workflow.jobs['check-services'], runs = job.steps.map(step => step.run).filter(Boolean);
   assert.equal(job['runs-on'], 'ubuntu-latest');
@@ -175,8 +181,8 @@ test('a C component with a service- topic runs its Linux tests with the services
   // check-services shares the machine's home, so its runs are keyed apart (ORD-550, ORD-1144).
   assert.deepEqual(testKey('ix/tuner', [], true), ['--test-key', 'ix/tuner=services']);
   assert.deepEqual(testKey('ix/shell', ['bash'], true), ['--test-key', `ix/shell=bash-${testToolDefs.bash.version}+services`]);
-  // Without one, nothing changes: both platforms' own jobs.
-  assert.deepEqual(testJobs('c', resolve({suites: ['c']}, [], 'ix/trial'), () => true), {platforms: ['ubuntu-latest', 'windows-latest'], linux: true, windows: true, services: false});
+  // Without one, nothing changes: Windows' own job alone while Linux is paused.
+  assert.deepEqual(testJobs('c', resolve({suites: ['c']}, [], 'ix/trial'), () => true), {platforms: ['windows-latest'], linux: false, windows: true, services: false});
 });
 
 test('a C program outside the world that runs on Linux alone is tested on Linux alone (c-test-linux)', () => {

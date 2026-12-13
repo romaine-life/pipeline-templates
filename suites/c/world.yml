@@ -52,43 +52,8 @@ jobs:
     outputs:
       release: ${{ steps.plan.outputs.release }}
       suite-sha: ${{ steps.plan.outputs.suite-sha }}
-  test-linux:
-    enable-openid-connect: true
-    runs-on: ubuntu-latest
-    needs: plan
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        persist-credentials: false
-    - uses: actions/checkout@v4
-      with:
-        repository: romaine-life/pipeline-templates
-        ref: ${{ needs.plan.outputs.suite-sha }}
-        path: _ci
-        persist-credentials: false
-    - uses: ./_ci/actions/suite
-      with:
-        token: ${{ github.token }}
-    - id: forgejo-read
-      uses: ./_ci/actions/forgejo-token
-      with:
-        access: read
-    - run: node _ci/suites/c/world.mjs test
-      id: test
-      env:
-        LIST: ${{ inputs.list }}
-        FIRST_FILL: ${{ inputs.first_fill }}
-        PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
-    # A batch that has failed stops: its other jobs end now, rather than build for a batch that
-    # can't land (stop-run.mjs, PIPT-124). It cancels with the run's own token, which Forgejo lets
-    # write its own repository's runs (a batch is never a fork's); the suites' write integration
-    # admits only main, and a batch runs on anvil/world (ORD-135).
-    - if: failure()
-      run: node _ci/suites/stop-run.mjs
-      env:
-        TOKEN: ${{ github.token }}
-    outputs:
-      cost: ${{ steps.test.outputs.cost }}
+  # No test-linux while Linux is paused (kb c-world-linux-paused, Nelson 2026-12-12): the world is
+  # built and tested on Windows alone; nothing he runs uses it on Linux yet.
   test-windows:
     enable-openid-connect: true
     runs-on: windows-latest

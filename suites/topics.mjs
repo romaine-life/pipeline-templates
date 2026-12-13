@@ -37,8 +37,8 @@ export const testToolNames = Object.keys(testToolDefs);
 export const setsTopic = 'anvil-sets';
 export const settingTopics = [
   ...testTools.flatMap(tool => [`${tool}-test-linux`, `${tool}-test-windows`]),
-  // c-test-linux: a C program outside the world that runs on Linux alone (resolve, below).
-  'c-test-linux',
+  // c-test-linux: a C program that runs on Linux (resolve, below); with c-test-windows, on both.
+  'c-test-linux', 'c-test-windows',
   // c-release-linux: a C release built on Linux too (release/plan.mjs), for a toolchain piece CI
   // runs on both (romaine-life/ammon).
   'c-release-linux',
@@ -79,12 +79,11 @@ export function resolve(entry, topics, repo = 'owner/repo') {
     const linux = on.has(`${tool}-test-linux`), windows = on.has(`${tool}-test-windows`);
     if (linux || windows) section(tool).platforms = [...(linux || !windows ? ['ubuntu-latest'] : []), ...(windows ? ['windows-latest'] : [])];
   }
-  // A C component is tested on Windows and Linux alike, always, with no topic to choose (kb
-  // c-world-platforms: Linux from the first commit, so the world never drifts into Windows-only).
-  // c-test-linux is for a C program outside the world that only runs on Linux, a cluster service
-  // calling POSIX itself (anvil, ORD-135; kb ix-build-call-os-through-platform): its tests run on
-  // Linux alone. No world component carries it.
-  if (cfg.suites?.includes('c')) section('c').platforms = on.has('c-test-linux') ? ['ubuntu-latest'] : ['ubuntu-latest', 'windows-latest'];
+  // A C component is tested on Windows alone while Linux is paused (kb c-world-linux-paused,
+  // Nelson 2026-12-12: nothing he runs uses the world on Linux yet). c-test-linux is for a C
+  // program that runs on Linux: alone, one outside the world that only runs there (anvil, ORD-135);
+  // with c-test-windows, one that runs on both (Ammon in the store pod, homesvc on the NAS).
+  if (cfg.suites?.includes('c')) section('c').platforms = on.has('c-test-linux') ? (on.has('c-test-windows') ? ['ubuntu-latest', 'windows-latest'] : ['ubuntu-latest']) : ['windows-latest'];
   if (on.has('go-race')) section('go').race = ['./...'];
   // Go code whose tests run cargo (merge-queue's Cargo bumps): its test jobs set up the pinned Rust
   // toolchain (actions/rust-toolchain), as release-tofu-provider's set up tofu.

@@ -21,7 +21,9 @@ test("the c scope gates Ammon's pull request on each platform its tests run on, 
   const scope = async (repository, topics, event = 'pull_request') => (await suiteScope('c', {cfg: config(repository, topics, {files: [], read: () => null}),
     files: ['src/rules.c'], base: 'HEAD', repository, event, passed: () => false})).outputs;
   const gate = outputs => [outputs['world-gate-linux'], outputs['world-gate-windows']];
-  assert.deepEqual(gate(await scope('romaine-life/ammon', ['ci-c', 'ci-release'])), ['true', 'true']);
+  assert.deepEqual(gate(await scope('romaine-life/ammon', ['ci-c', 'ci-release', 'c-test-linux', 'c-test-windows'])), ['true', 'true']);
+  // While Linux is paused (kb c-world-linux-paused), a C repository without the topics is gated on Windows alone.
+  assert.deepEqual(gate(await scope('romaine-life/ammon', ['ci-c', 'ci-release'])), ['false', 'true']);
   assert.deepEqual(gate(await scope('romaine-life/ammon', ['ci-c', 'c-test-linux'])), ['true', 'false']);
   // A push to main isn't a pull request: the gate is a pull request's.
   assert.deepEqual(gate(await scope('romaine-life/ammon', ['ci-c'], 'push')), ['false', 'false']);
@@ -85,7 +87,7 @@ test("the c suite's gate jobs: Ammon's pull request, ix/ix checked out with the 
 });
 
 test("a recorded pass of the tests doesn't skip the gate: it never said the world passes the change's rules", async () => {
-  const cfg = config('romaine-life/ammon', ['ci-c'], {files: [], read: () => null});
+  const cfg = config('romaine-life/ammon', ['ci-c', 'c-test-linux', 'c-test-windows'], {files: [], read: () => null});
   const {outputs} = await suiteScope('c', {cfg, files: ['src/rules.c'], base: 'HEAD', repository: 'romaine-life/ammon', event: 'pull_request', passed: () => true});
   assert.deepEqual([outputs['test-linux'], outputs['test-windows']], ['false', 'false']);
   assert.deepEqual([outputs['world-gate-linux'], outputs['world-gate-windows']], ['true', 'true']);
