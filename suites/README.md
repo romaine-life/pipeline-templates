@@ -85,7 +85,8 @@ A CI selection is a property of the repository: one of its Forgejo topics. A sui
 running repository's topics from Forgejo's API when it runs, never from the pull request's
 checkout, so a change can't alter its own gate: the suite action reads them with the job's
 token into `CI_TOPICS` (the suites pass it `token: ${{ github.token }}`), and `pull-request check`
-reads them with the PC's Forgejo sign-in (`FORGEJO_TOKEN`, else git's credential helper).
+reads them with the token it signs for the PC (`FORGEJO_TOKEN`, OpenBao's `forgejo-repo-read`),
+never git's credential helper, which holds Nelson's own sign-in.
 A check's fingerprint includes them, so a topic change never reuses an earlier pass.
 Without its topic a setting is off. `topics.mjs` lists them.
 

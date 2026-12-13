@@ -5,7 +5,6 @@
 // once per job into CI_TOPICS; pull-request check reads them the same way before it runs the checks.
 import fs from 'node:fs';
 import path from 'node:path';
-import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {request} from './lib.mjs';
 import {serviceImages, testToolDefs} from './conventions.mjs';
@@ -177,15 +176,13 @@ export async function ownedRepositories({token = process.env.TOKEN, base = serve
   return found;
 }
 
-// A PC's sign-in to Forgejo, as the pr tools find it (agent-tools/forgejo): FORGEJO_TOKEN,
-// else the token git's credential helper holds for the host, never prompting.
-export function localToken(host = new URL(server()).host) {
-  if (process.env.FORGEJO_TOKEN) return process.env.FORGEJO_TOKEN;
-  const result = spawnSync('git', ['credential', 'fill'], {input: `protocol=https\nhost=${host}\n\n`, encoding: 'utf8',
-    env: {...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never'}});
-  const token = result.status === 0 ? result.stdout.match(/^password=(.*)$/m)?.[1] : '';
-  if (!token) throw new Error(`no sign-in for ${host}: set FORGEJO_TOKEN or store a Forgejo token in git's credential helper`);
-  return token;
+// A local check's read of Forgejo: FORGEJO_TOKEN, which pull-request check sets to the token
+// OpenBao signs for the PC's role forgejo-repo-read (ix/pull-request PR-8). Never git's credential
+// helper: what it holds for the host is Nelson's own sign-in, which nothing else may use
+// (kb per-pc-forgejo-token-and-cluster-ssh), so without the token the check stops.
+export function localToken(host = new URL(server()).host, env = process.env) {
+  if (env.FORGEJO_TOKEN) return env.FORGEJO_TOKEN;
+  throw new Error(`no token to read ${host} with: run the check with pull-request check, which signs one for this PC (OpenBao role forgejo-repo-read)`);
 }
 
 // The suite action, given the job's token: the running repository's topics, into CI_TOPICS
