@@ -49,15 +49,20 @@ export const gateArgs = ({folder, jobs, outside}) => worldArgs({name: worldRootN
 // Every run here reads the store alone: no --store-token, whatever the job's identity.
 export const readOnly = async () => ({args: [], stop() {}});
 
+// Ammon's house-check steps: a file's check (`check`) and the component's check after its files'
+// (`checks`, README "The house checks"). Both keys carry the rules' version, so both rerun on a
+// rules change (seen on romaine-life/ammon#43's first gate run, which called the 103 `checks` steps
+// a finding, ORD-1154).
+export const checkKinds = new Set(['check', 'checks']);
 // What a run's steps ran beyond the house checks, by kind ({kind: count}); hits aren't counted.
 export function beyondChecks(steps) {
   const out = {};
-  for (const step of steps || []) if (step.how !== 'hit' && step.step !== 'check') out[step.step] = (out[step.step] || 0) + 1;
+  for (const step of steps || []) if (step.how !== 'hit' && !checkKinds.has(step.step)) out[step.step] = (out[step.step] || 0) + 1;
   return out;
 }
 // The gate's cost line: the checks that ran, and what else ran, which a rules-only change shouldn't.
 export function gateLine(steps) {
-  const checks = (steps || []).filter(step => step.step === 'check' && step.how !== 'hit').length;
+  const checks = (steps || []).filter(step => checkKinds.has(step.step) && step.how !== 'hit').length;
   const hits = (steps || []).filter(step => step.how === 'hit').length;
   const beyond = Object.entries(beyondChecks(steps));
   return `the world gate: ${checks} check steps ran, ${hits} steps hit; ${beyond.length ? `ran beyond the checks: ${beyond.map(([kind, n]) => `${kind} ${n}`).join(', ')} (a rules-only Ammon change should rerun checks alone; ORD-1143)` : 'nothing ran beyond the checks'}`;

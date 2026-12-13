@@ -52,10 +52,12 @@ test('the gate reads the house store and never writes it: no run gets --store-to
 test('the gate says what ran beyond the house checks, which a rules-only change should not run', () => {
   const steps = [
     {step: 'check', how: 'ran'}, {step: 'check', how: 'ran'}, {step: 'check', how: 'hit'},
+    {step: 'checks', how: 'ran'},
     {step: 'compile', how: 'hit'}, {step: 'link', how: 'hit'},
   ];
+  // A component's check (`checks`) is a house check too, not a step beyond them.
   assert.deepEqual(beyondChecks(steps), {});
-  assert.equal(gateLine(steps), 'the world gate: 2 check steps ran, 3 steps hit; nothing ran beyond the checks');
+  assert.equal(gateLine(steps), 'the world gate: 3 check steps ran, 3 steps hit; nothing ran beyond the checks');
   const rebuilt = [...steps, {step: 'compile', how: 'ran'}, {step: 'compile', how: 'FAIL'}, {step: 'link', how: 'ran'}];
   assert.deepEqual(beyondChecks(rebuilt), {compile: 2, link: 1});
   assert.match(gateLine(rebuilt), /ran beyond the checks: compile 2, link 1 \(a rules-only Ammon change should rerun checks alone; ORD-1143\)$/);
