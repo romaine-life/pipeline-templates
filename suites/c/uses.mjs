@@ -263,11 +263,14 @@ export async function placeUses(all, {folder, token, clone, pull, get = request,
 }
 
 // A world component's release that isn't its world's root (c/build.mjs, ORD-1171: ix/source): its
-// uses resolved and placed as its pull request's check does (resolveUses, placeUses), with no
-// companions, since a release builds what has landed. Ammon's --with and --outside arguments; none
-// for a component whose uses file names nothing.
-export async function releaseUses({repo, text, token, folder, pull, clone, get = request, base = server(), log = console.log}) {
-  const uses = await resolveUses({repo, text, token, get, base, log});
+// uses resolved and placed as its pull request's check does (resolveUses, placeUses), its
+// companions included: the pull request's check-build is the build its landing delivers (reused,
+// not rebuilt), and a companion lands with it in the same anvil change, as the Rust and Go
+// releases take theirs. Without them ix/source v0.1.19 shipped ix/netclient's listed version, not
+// the fix its change carried (ORD-1171). Ammon's --with and --outside arguments; none for a
+// component whose uses file names nothing.
+export async function releaseUses({repo, text, companions = [], token, folder, pull, clone, get = request, base = server(), log = console.log}) {
+  const uses = await resolveUses({repo, text, companions, token, get, base, log});
   return uses.length ? placeUses(uses, {folder, token, clone, pull, get, base}) : [];
 }
 

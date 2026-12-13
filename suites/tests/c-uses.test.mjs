@@ -183,8 +183,8 @@ test('each use is put where Ammon reads it, cloned or pulled, and named to Ammon
 });
 
 // A world component that isn't the root releases against its uses (c/build.mjs, ORD-1171): the
-// world's list and outside pins, resolved and placed as its pull request's check does, with no
-// companions.
+// world's list and outside pins, resolved and placed as its pull request's check does, its
+// change's companions included.
 test("a non-root component's release takes its uses from the world's list, its mains and the outside pins", async () => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'c-release-uses-'));
   try {
@@ -192,7 +192,7 @@ test("a non-root component's release takes its uses from the world's list, its m
       list: `ix/logline v0.1.4 ${digest(7)}\n`,
       repos: {
         'ix/platform': {name: 'ix/platform', main: sha(1), uses: {[sha(1)]: 'ix/logline\n'}},
-        'ix/logline': {name: 'ix/logline', main: sha(2), uses: {'v0.1.4': 'pcre2\n'}},
+        'ix/logline': {name: 'ix/logline', main: sha(2), uses: {'v0.1.4': 'pcre2\n', [sha(9)]: 'pcre2\n'}},
       },
       outsideBranch: sha(6), outside: 'pcre2 url https://artifacts.test/pcre2.tar.gz\n',
     });
@@ -213,6 +213,18 @@ test("a non-root component's release takes its uses from the world's list, its m
     assert.deepEqual(args, ['--outside', path.join(folder, 'outside.pin'),
       '--with', `ix/logline=${path.join(folder, 'pulled', 'ix', 'logline')}`,
       '--with', `ix/platform=${path.join(folder, 'git', 'ix', 'platform')}`]);
+    // A companion in its change is built in, at its head, not the listed version: the pull
+    // request's build is what its landing delivers (ORD-1171: ix/source v0.1.19 and ix/netclient).
+    cloned.length = 0;
+    pulled.length = 0;
+    const withCompanion = fs.mkdtempSync(path.join(os.tmpdir(), 'c-release-companion-'));
+    try {
+      const companions = [{repo: 'ix/logline', number: 32, sha: sha(9)}];
+      const together = await releaseUses({repo: 'ix/source', text: 'ix/platform\n', companions, token: 't', folder: withCompanion, pull, clone, get, base, log: () => {}});
+      assert.deepEqual(cloned.sort(), ['ix/logline@9', 'ix/platform@1']);
+      assert.deepEqual(pulled, []);
+      assert.ok(together.includes(`ix/logline=${path.join(withCompanion, 'git', 'ix', 'logline')}`));
+    } finally { fs.rmSync(withCompanion, {recursive: true, force: true}); }
     // A uses file that names nothing places nothing.
     assert.deepEqual(await releaseUses({repo: 'ix/source', text: '# none yet\n', token: 't', folder, pull, clone, get, base}), []);
   } finally { fs.rmSync(folder, {recursive: true, force: true}); }

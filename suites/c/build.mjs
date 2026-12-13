@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {currentRepository} from '../lib.mjs';
+import {parseCompanions} from '../companions.mjs';
 import {releaseUses, server, usesFile} from './uses.mjs';
 import {note, span} from '../rust/measure.mjs';
 import {checkBuiltBy, guardLines, runAmmon, setupAmmon} from './ammon.mjs';
@@ -50,7 +51,8 @@ if (world) {
 }
 const stamps = [`VERSION=${version}`, `BUILD_TIME=${process.env.BUILD_TIME}`, `SOURCE_SHA=${sha}`].flatMap(stamp => ['--stamp', stamp]);
 // A component that isn't a world's root (ix/source, ORD-1171) builds against its uses, the world's
-// list and outside pins, placed as its pull request's check places them (uses.mjs releaseUses).
+// list and outside pins and its change's companions, placed as its pull request's check places
+// them (uses.mjs releaseUses).
 const withUses = !world && fs.existsSync(usesFile) ? await (async () => {
   const token = process.env.PRIVATE_GIT_TOKEN;
   const pull = async (list, into) => {
@@ -59,7 +61,7 @@ const withUses = !world && fs.existsSync(usesFile) ? await (async () => {
   };
   const usesFolder = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'c-uses-'));
   process.once('exit', () => fs.rmSync(usesFolder, {recursive: true, force: true}));
-  return measured('place the uses', 'fetch', async () => releaseUses({repo: repository, text: fs.readFileSync(usesFile, 'utf8'), token, folder: usesFolder, pull}));
+  return measured('place the uses', 'fetch', async () => releaseUses({repo: repository, text: fs.readFileSync(usesFile, 'utf8'), companions: parseCompanions(), token, folder: usesFolder, pull}));
 })() : [];
 const args = [...(world ? worldArgs({name, folder, outside: worldOutside()}) : ['.', '--name', name, ...withUses]), '--profile', 'release', '--no-tests', ...stamps];
 console.log(`ammon ${args.join(' ')}`);
