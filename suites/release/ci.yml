@@ -149,6 +149,7 @@ jobs:
       module: ${{ steps.scope.outputs.module }}
       module-programs: ${{ steps.scope.outputs.module-programs }}
       manifest: ${{ steps.scope.outputs.manifest }}
+      world-records: ${{ steps.scope.outputs.world-records }}
   # A Go library (release-module): the next tag, released with its source, when its code
   # changed since the last one. merge-queue writes the bump onto the default branch of each
   # repository whose go.mod requires it (MQ-8).
@@ -380,6 +381,9 @@ jobs:
       with:
         python-version: ${{ needs.scope.outputs.python }}
       if: matrix.toolchain == 'python'
+    # Ammon's checkout is handed the world's records (c/list.mjs worldRecords, ORD-1155).
+    - uses: ./_ci/actions/world-checkout
+      if: matrix.toolchain == 'c' && (github.event.plan.outputs.world-records == 'true' || needs.scope.outputs.world-records == 'true')
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token
       with:
@@ -683,6 +687,9 @@ jobs:
       with:
         python-version: ${{ github.event.plan.outputs.python || needs.scope.outputs.python }}
       if: matrix.toolchain == 'python'
+    # Ammon's checkout is handed the world's records (c/list.mjs worldRecords, ORD-1155).
+    - uses: ./_ci/actions/world-checkout
+      if: matrix.toolchain == 'c' && (github.event.plan.outputs.world-records == 'true' || needs.scope.outputs.world-records == 'true')
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token
       with:

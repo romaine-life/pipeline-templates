@@ -7,6 +7,7 @@ import {config} from '../config.mjs';
 import {suites} from '../lib.mjs';
 import {suiteScope} from '../inputs.mjs';
 import {ammonBuildArgs, ammonRepository, beyondChecks, builtAmmon, gateArgs, gateLine, gatesWorld, readOnly, worldCheckout, worldRootName} from '../c/gate.mjs';
+import {worldRecords} from '../c/list.mjs';
 
 test("the world gate runs on Ammon's own pull requests alone (ORD-1154)", () => {
   assert.equal(ammonRepository, 'romaine-life/ammon');
@@ -32,9 +33,10 @@ test("the c scope gates Ammon's pull request on each platform its tests run on, 
   assert.deepEqual(gate(await scope('romaine-life/c-checker', ['ci-c'])), ['false', 'false']);
 });
 
-test("the pull request's Ammon is its program alone, built as its own check names it, from out/debug/bin", () => {
+test("the pull request's Ammon is the house program, built as its own check names it with the root's lists, from out/debug/bin", () => {
   // No Ammon call carries -j: the machine's budget sets what runs at once (ORD-1162).
-  assert.deepEqual(ammonBuildArgs('romaine-life/ammon'), ['.', '--name', 'romaine-life/ammon', '--no-tests']);
+  assert.deepEqual(ammonBuildArgs('romaine-life/ammon', '/w', 'https://f'), ['.', '--name', 'romaine-life/ammon', '--components', '/w/release/components',
+    '--registry', 'https://f', '--outside', '/w/release/outside.pin', '--no-tests']);
   assert.equal(builtAmmon('/w', 'romaine-life/ammon', 'linux'), path.join('/w', 'out', 'debug', 'bin', 'romaine-life.ammon'));
   assert.equal(builtAmmon('/w', 'romaine-life/ammon', 'win32'), path.join('/w', 'out', 'debug', 'bin', 'romaine-life.ammon.exe'));
 });
@@ -76,15 +78,48 @@ test("the c suite's gate jobs: Ammon's pull request, ix/ix checked out with the 
     assert.equal(j.needs, 'scope');
     assert.match(j.if, new RegExp(`needs\.scope\.outputs\.${output} == 'true'`));
     assert.equal(workflow.jobs.scope.outputs[output], `\${{ steps.scope.outputs.${output} }}`);
-    const world = j.steps.find(step => step.with?.repository === worldRootName);
-    assert.equal(world.with.path, worldCheckout);
-    assert.equal(world.with.ref, 'main');
-    // Each token is made just before the step that uses it (workflows.test.mjs).
-    assert.equal(world.with.token, '${{ steps.forgejo-read-world.outputs.token }}');
-    assert.equal(j.steps[j.steps.indexOf(world) - 1].id, 'forgejo-read-world');
+    // The root, checked out by the step the check and the release build share (ORD-1155).
+    const shared = j.steps.findIndex(step => step.uses === './_ci/actions/world-checkout');
+    assert.ok(shared >= 0, job);
+    assert.equal(j.steps[shared].if, undefined, job);
     const run = j.steps.find(step => step.run?.includes('c/gate.mjs'));
+    assert.ok(j.steps.indexOf(run) > shared, job);
     assert.equal(run.env.PRIVATE_GIT_TOKEN, '${{ steps.forgejo-read.outputs.token }}');
   }
+  // The shared step: the root at main into worldCheckout, with a read token made just before it
+  // (workflows.test.mjs).
+  const action = YAML.parse(fs.readFileSync(path.join(suites, '..', 'actions', 'world-checkout', 'action.yml'), 'utf8'));
+  const steps = action.runs.steps, world = steps.find(step => step.with?.repository === worldRootName);
+  assert.equal(world.with.path, worldCheckout);
+  assert.equal(world.with.ref, 'main');
+  assert.equal(world.with.token, '${{ steps.forgejo-read-world.outputs.token }}');
+  assert.equal(steps[steps.indexOf(world) - 1].id, 'forgejo-read-world');
+  assert.equal(steps[steps.indexOf(world) - 1].with.access, 'read');
+});
+
+test("Ammon's checkout is handed the world's records in its check and its release build, and nothing else is (ORD-1155)", async () => {
+  const c = YAML.parse(fs.readFileSync(path.join(suites, 'c', 'ci.yml'), 'utf8'));
+  for (const job of ['check-test-linux', 'check-test-windows']) {
+    const steps = c.jobs[job].steps, at = steps.findIndex(step => step.uses === './_ci/actions/world-checkout');
+    assert.match(steps[at].if, /needs\.scope\.outputs\.world-records == 'true'/, job);
+    assert.ok(steps.findIndex(step => step.run?.includes('c/test.mjs')) > at, job);
+  }
+  assert.equal(c.jobs.scope.outputs['world-records'], '${{ steps.scope.outputs.world-records }}');
+  const release = YAML.parse(fs.readFileSync(path.join(suites, 'release', 'ci.yml'), 'utf8'));
+  for (const job of ['build', 'check-build']) {
+    const steps = release.jobs[job].steps, at = steps.findIndex(step => step.uses === './_ci/actions/world-checkout');
+    assert.match(steps[at].if, /matrix\.toolchain == 'c' && .*needs\.scope\.outputs\.world-records == 'true'/, job);
+    assert.ok(steps.findIndex(step => step.run?.includes('release/build.mjs')) > at, job);
+  }
+  assert.equal(release.jobs.scope.outputs['world-records'], '${{ steps.scope.outputs.world-records }}');
+  for (const [repository, records] of [['romaine-life/ammon', 'true'], ['ix/base', 'false'], ['romaine-life/c-checker', 'false']]) {
+    const cfg = config(repository, ['ci-c'], {files: [], read: () => null});
+    for (const event of ['pull_request', 'push']) {
+      const {outputs} = await suiteScope('c', {cfg, files: ['src/a.c'], base: 'HEAD', repository, event, passed: () => false});
+      assert.equal(outputs['world-records'], records, `${repository} ${event}`);
+    }
+  }
+  assert.deepEqual(worldRecords('/w', 'https://f'), ['--components', '/w/release/components', '--registry', 'https://f', '--outside', '/w/release/outside.pin']);
 });
 
 test("a recorded pass of the tests doesn't skip the gate: it never said the world passes the change's rules", async () => {

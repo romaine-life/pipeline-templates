@@ -30,8 +30,9 @@ export const toolchainInputs = {
   // sources and headers, its tests and its generators with what they read (gen/<name>/), and
   // everything else its sources name in a string (#embed, a test's fixtures; build-inputs.mjs).
   // A C component's build also reads the components it uses (uses) and its outside code (outside.pin),
-  // and its checks the names' prefix (prefix).
-  c: ['**/*.c', '**/*.h', 'src/**', 'include/**', 'test/**', 'gen/**', 'uses', 'outside.pin', 'prefix'],
+  // and its checks the names' prefix (prefix). A checkout's top (`top`, Ammon's README "A
+  // checkout's top"; ORD-1155) names a folder built as a component, with its own uses.
+  c: ['**/*.c', '**/*.h', 'src/**', 'include/**', 'test/**', 'gen/**', 'uses', 'outside.pin', 'prefix', 'top', '*/uses'],
   // A PowerShell release zips commands/ (powershell/build.mjs).
   powershell: ['commands/**']
 };

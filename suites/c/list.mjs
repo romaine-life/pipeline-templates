@@ -56,3 +56,8 @@ export const libraryPattern = /^[\w.-]+$/;
 // whole world passes it. Here, importing nothing, so the scope job (inputs.mjs) reads it too.
 export const ammonRepository = 'romaine-life/ammon';
 export const gatesWorld = repository => String(repository).toLowerCase() === ammonRepository;
+// The world's records as Ammon's checkout is handed them (ORD-1155): its root checked out at main
+// into worldCheckout by the workflow, and Ammon given the root's list and outside list, from which
+// it resolves its own uses and its top's. Used by the gate, the check and the release build.
+export const worldCheckout = '_world';
+export const worldRecords = (root, server) => ['--components', `${root}/${listFile}`, '--registry', server, '--outside', `${root}/${outsideFile}`];

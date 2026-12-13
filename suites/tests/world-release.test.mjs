@@ -211,9 +211,11 @@ test("the group workflow's release job builds each planned part and keeps it und
   // The release's own build job sets up the same; this job must too (release/ci.yml build).
   const release = YAML.parse(fs.readFileSync(path.join(suites, 'release', 'ci.yml'), 'utf8')).jobs.build;
   const actions = steps => steps.map(step => step.uses).filter(uses => uses?.startsWith('./_ci/actions/') && !['./_ci/actions/setup-node', './_ci/actions/setup-python'].includes(uses));
-  // Less the steps that stop a failed batch, which a release run has no batch to stop (PIPT-124).
+  // Less the steps that stop a failed batch, which a release run has no batch to stop (PIPT-124),
+  // and the world's records for Ammon's checkout, which no batch builds (ORD-1155).
   const own = steps => steps.filter(step => step.id !== 'forgejo-stop');
-  assert.deepEqual(actions(own(job.steps)), actions(release.steps));
+  const batched = steps => actions(steps).filter(uses => uses !== './_ci/actions/world-checkout');
+  assert.deepEqual(actions(own(job.steps)), batched(release.steps));
 });
 
 // PIPT-123: a world root's Windows builds ask for the world's runner; any other repository's for any.

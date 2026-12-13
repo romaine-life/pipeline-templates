@@ -24,6 +24,7 @@ import {checkBuiltBy, guardLines, runAmmon, setupAmmon} from './ammon.mjs';
 import {phase} from './test.mjs';
 import {checkShipped, shippedFiles} from './shipped.mjs';
 import {lastRecord, listFile, recordName, roleRecord, unchanged, unchangedFile, worldArgs, worldEnv, worldOutside} from './world.mjs';
+import {worldCheckout, worldRecords} from './list.mjs';
 
 const repository = currentRepository(), name = repository.split('/').pop();
 const version = process.env.VERSION, sha = process.env.GITHUB_SHA;
@@ -43,7 +44,11 @@ const stamps = [`VERSION=${version}`, `BUILD_TIME=${process.env.BUILD_TIME}`, `S
 // A component that isn't a world's root (ix/source, ORD-1171) builds against its uses, the world's
 // list and outside pins and its change's companions, placed as its pull request's check places
 // them (uses.mjs releaseUses).
-const withUses = !world && fs.existsSync(usesFile) ? await (async () => {
+// Ammon's checkout, handed the world's records (actions/world-checkout, ORD-1155), resolves its
+// uses from them: none are resolved here.
+const records = !world && fs.existsSync(path.join(worldCheckout, listFile)) ? path.resolve(worldCheckout) : null;
+if (records) env.AMMON_REGISTRY_TOKEN = process.env.PRIVATE_GIT_TOKEN || '';
+const withUses = records ? worldRecords(records, server()) : !world && fs.existsSync(usesFile) ? await (async () => {
   const token = process.env.PRIVATE_GIT_TOKEN;
   const pull = async (list, into) => {
     const pulled = await runAmmon(ammon, ['pull', list, '--into', into, '--registry', server()], {env: {...env, AMMON_REGISTRY_TOKEN: token || ''}});

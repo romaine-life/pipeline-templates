@@ -54,6 +54,7 @@ jobs:
       service-test: ${{ steps.scope.outputs.service-test }}
       world-gate-linux: ${{ steps.scope.outputs.world-gate-linux }}
       world-gate-windows: ${{ steps.scope.outputs.world-gate-windows }}
+      world-records: ${{ steps.scope.outputs.world-records }}
   check-test-linux:
     enable-openid-connect: true
     runs-on: ubuntu-latest
@@ -73,6 +74,9 @@ jobs:
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
+    # Ammon's checkout is handed the world's records (c/list.mjs worldRecords, ORD-1155).
+    - uses: ./_ci/actions/world-checkout
+      if: github.event.plan.outputs.world-records == 'true' || needs.scope.outputs.world-records == 'true'
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token
       with:
@@ -103,6 +107,9 @@ jobs:
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
+    # Ammon's checkout is handed the world's records (c/list.mjs worldRecords, ORD-1155).
+    - uses: ./_ci/actions/world-checkout
+      if: github.event.plan.outputs.world-records == 'true' || needs.scope.outputs.world-records == 'true'
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token
       with:
@@ -140,6 +147,9 @@ jobs:
     # tests' environment (services.mjs): check-test-linux's tests with them (ORD-550).
     - run: node _ci/suites/services.mjs start
       if: (github.event.plan.outputs.has-services == 'true' || needs.scope.outputs.has-services == 'true')
+    # Ammon's checkout is handed the world's records (c/list.mjs worldRecords, ORD-1155).
+    - uses: ./_ci/actions/world-checkout
+      if: github.event.plan.outputs.world-records == 'true' || needs.scope.outputs.world-records == 'true'
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token
       with:
@@ -175,17 +185,7 @@ jobs:
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
-    - id: forgejo-read-world
-      uses: ./_ci/actions/forgejo-token
-      with:
-        access: read
-    - uses: actions/checkout@v4
-      with:
-        repository: ix/ix
-        ref: main
-        path: _world
-        token: ${{ steps.forgejo-read-world.outputs.token }}
-        persist-credentials: false
+    - uses: ./_ci/actions/world-checkout
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token
       with:
@@ -216,17 +216,7 @@ jobs:
     - uses: ./_ci/actions/suite
       with:
         token: ${{ github.token }}
-    - id: forgejo-read-world
-      uses: ./_ci/actions/forgejo-token
-      with:
-        access: read
-    - uses: actions/checkout@v4
-      with:
-        repository: ix/ix
-        ref: main
-        path: _world
-        token: ${{ steps.forgejo-read-world.outputs.token }}
-        persist-credentials: false
+    - uses: ./_ci/actions/world-checkout
     - id: forgejo-read
       uses: ./_ci/actions/forgejo-token
       with:

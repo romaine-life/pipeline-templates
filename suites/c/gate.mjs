@@ -3,8 +3,10 @@
 // own pull request (romaine-life/ammon) builds the released world with `--check-all`, using the
 // Ammon under change, on each platform its tests run on.
 //
-// 1. The pinned Ammon (ammon.mjs setupAmmon) builds the pull request's Ammon, its program alone
-//    (`ammon . --name romaine-life/ammon --no-tests`): a development build, out/debug/bin.
+// 1. The pinned Ammon (ammon.mjs setupAmmon) builds the pull request's Ammon, the house program
+//    (ORD-1155), with the components its top calls from the checked-out root's lists
+//    (`ammon . --name romaine-life/ammon --components <root>/release/components --registry <server>
+//    --outside <root>/release/outside.pin --no-tests`): a development build, out/debug/bin.
 // 2. The pull request's Ammon installs the toolchain it pins (`ammon toolchain --pin`), libclang
 //    included, in the machine's home.
 // 3. The pull request's Ammon builds the world's root, ix/ix at main (checked out by the workflow
@@ -28,17 +30,18 @@ import {note, span} from '../rust/measure.mjs';
 import {ammonToolchainPin, guardLines, installToolchain, runAmmon, setupAmmon} from './ammon.mjs';
 import {phase, sanitizerEnv} from './test.mjs';
 import {ammonJob, worldArgs, worldEnv, worldOutside} from './world.mjs';
-import {ammonRepository, gatesWorld, listFile} from './list.mjs';
+import {ammonRepository, gatesWorld, listFile, worldCheckout, worldRecords} from './list.mjs';
 
 // The repository whose pull requests the world gates, Ammon's (list.mjs, which the scope job reads).
 export {ammonRepository, gatesWorld};
 // The world it builds: its root, checked out at main by the workflow into this folder.
 export const worldRootName = 'ix/ix';
-export const worldCheckout = '_world';
+export {worldCheckout};
 
-// The pull request's Ammon, its program alone, built by the pinned Ammon as the component's own
-// check builds it (its name owner/repo), without its tests, which check-test runs.
-export const ammonBuildArgs = repository => ['.', '--name', repository, '--no-tests'];
+// The pull request's Ammon, its program, built by the pinned Ammon as the component's own check
+// builds it (its name owner/repo), without its tests, which check-test runs. The program's top
+// calls world components (ORD-1155), taken from the checked-out root's lists.
+export const ammonBuildArgs = (repository, world, server = process.env.GITHUB_SERVER_URL || 'https://forgejo.romaine.life') => ['.', '--name', repository, ...worldRecords(world, server), '--no-tests'];
 // Where that build leaves the program: out/debug/bin/<flat name>, owner.repo (Ammon's flat()).
 export const builtAmmon = (root, repository, platform = process.platform) =>
   path.join(root, 'out', 'debug', 'bin', `${String(repository).replace('/', '.')}${platform === 'win32' ? '.exe' : ''}`);
@@ -89,7 +92,7 @@ export async function gate({platform = process.platform, root = process.cwd()} =
     };
 
     // 1 and 2: the pull request's Ammon, with its toolchain.
-    const built = await ammonRun("the pull request's Ammon", pinned, ammonBuildArgs(repository), {cwd: root});
+    const built = await ammonRun("the pull request's Ammon", pinned, ammonBuildArgs(repository, world), {cwd: root});
     if (built.status !== 0) return;
     const ammon = builtAmmon(root, repository, platform);
     if (!fs.existsSync(ammon)) { failures.push(`the pull request's Ammon (its build left no ${path.relative(root, ammon)})`); return; }

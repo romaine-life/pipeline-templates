@@ -1,0 +1,22 @@
+name: world-checkout
+description: >-
+  The C world's root, ix/ix at main, checked out into _world (c/list.mjs worldCheckout) with a
+  read token, as its components are pulled with one (a job's own token gets 401 there: kb
+  forgejo-job-token-limits). Its records are what Ammon's checkout is handed (ORD-1155): the
+  world gate builds the world from them, and the check and the release build hand Ammon the
+  root's list and outside list (c/list.mjs worldRecords), from which it resolves its own uses.
+  Runs from the suites' checkout, _ci.
+runs:
+  using: composite
+  steps:
+    - id: forgejo-read-world
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - uses: actions/checkout@v4
+      with:
+        repository: ix/ix
+        ref: main
+        path: _world
+        token: ${{ steps.forgejo-read-world.outputs.token }}
+        persist-credentials: false

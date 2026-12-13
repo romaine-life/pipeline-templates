@@ -159,6 +159,9 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
     output('world-gate-linux', false);
     output('world-gate-windows', gated && gate.windows);
   }
+  // Ammon's checkout is handed the world's records in its check and its release build (ORD-1155):
+  // their jobs check the root out (actions/world-checkout), and Ammon resolves its uses from them.
+  if (suite === 'c' || suite === 'release') output('world-records', gatesWorld(repository));
   if (worldReaders.includes(suite)) output('world', world);
   output('service-test', tests.services);
   output('parse-legacy', suite === 'powershell' && cfg.powershell?.windowsPowerShell === true && run('powershell.parse', 'windows-legacy'));
@@ -232,7 +235,7 @@ export async function scope(suite) {
     if(!process.env.TOKEN)throw new Error('check reuse scope requires the Actions token');
     // A C component's uses (c/uses.mjs, ORD-154): each resolved to a companion, the world's list or
     // its main with the same token, so the test fingerprint and the test jobs name the same.
-    if(suite==='c' && fs.existsSync('uses')) {
+    if(suite==='c' && fs.existsSync('uses') && !gatesWorld(currentRepository())) {
       if(!process.env.READ_TOKEN)throw new Error("a C component's uses are resolved with the job's read token (actions/forgejo-token): READ_TOKEN");
       const {resolveUses}=await import('./c/uses.mjs');
       uses=await resolveUses({repo: currentRepository(), text: fs.readFileSync('uses','utf8'), companions, token: process.env.READ_TOKEN});

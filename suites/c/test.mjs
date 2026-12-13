@@ -37,7 +37,7 @@ import {elapsed} from '../progress.mjs';
 import {machineSummary, phaseTimes, readRecords, span, startMeasure, note, measureFile} from '../rust/measure.mjs';
 import {eventFirstFill, guardLines, runAmmon, setupAmmon, takesTestKey} from './ammon.mjs';
 import {canonicalUses, checkUses, parseResolved, parseUses, placeUses, readUses, resolveUses, server, usesFile} from './uses.mjs';
-import {worldComponent, worldOwners, worldRoot} from './list.mjs';
+import {listFile, worldCheckout, worldComponent, worldOwners, worldRecords, worldRoot} from './list.mjs';
 import {parseCompanions} from '../companions.mjs';
 import {config} from '../config.mjs';
 import {testToolDefs} from '../conventions.mjs';
@@ -196,7 +196,11 @@ async function main() {
     const usesText = fs.existsSync(path.join(root, usesFile)) ? fs.readFileSync(path.join(root, usesFile), 'utf8') : '';
     const declared = parseUses(usesText), libraries = readUses(usesText).libraries;
     let resolved = [];
-    const withUses = await phase('fetch', 'uses', async () => {
+    // Ammon's checkout, handed the world's records (actions/world-checkout, ORD-1155): Ammon
+    // resolves its uses from them, so none are resolved here.
+    const records = fs.existsSync(path.join(root, worldCheckout, listFile)) ? path.resolve(root, worldCheckout) : null;
+    if (records) env.AMMON_REGISTRY_TOKEN = process.env.PRIVATE_GIT_TOKEN || '';
+    const withUses = records ? worldRecords(records, server()) : await phase('fetch', 'uses', async () => {
       if (!declared.length && !libraries.length) return [];
       const token = process.env.PRIVATE_GIT_TOKEN;
       const uses = resolved = parseResolved(process.env.USES) ?? await resolveUses({repo: repository, text: usesText, companions: parseCompanions(), token});
