@@ -35,7 +35,7 @@ export const outsideList = {repository: 'ix/ix', branch: 'main'};
 export const ammonFile = 'release/ammon.pin';
 
 // The world's owners: a repository of one is a world component, held to the house rules and
-// built from the world's outside list. C past the fence (romaine-life/ammon, c-checker, anvil)
+// built from the world's outside list. C past the fence (romaine-life/ammon, anvil)
 // carries its own outside.pin and keeps clang-tidy and the sanitizers.
 export const worldOwners = ['ix'];
 export const worldComponent = repository => worldOwners.includes(String(repository).split('/')[0].toLowerCase());
