@@ -10,6 +10,7 @@ import {pinnedSeries} from './release/snapshots.mjs';
 import {releaseOwn} from './release/inputs.mjs';
 import {setsTopic} from './topics.mjs';
 import {windowsRunner} from './world.mjs';
+import {gatesWorld} from './c/list.mjs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 export {inputs,matches,relevant} from './input-patterns.mjs';
@@ -144,6 +145,17 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
   output('platforms', JSON.stringify(tests.platforms));
   output('test-linux', tests.linux);
   output('test-windows', tests.windows);
+  // Ammon's own pull request builds the world with --check-all on each platform its tests run on,
+  // using the Ammon under change (c/gate.mjs, ORD-1154; ORD-1143, Q-15 B).
+  // Unlike the tests, a recorded pass doesn't skip it: a pass from before the gate, or against an
+  // older world, never said the world passes the change's rules.
+  if (suite === 'c') {
+    const gated = event === 'pull_request' && gatesWorld(repository);
+    const changed = variant => variants.some(entry => entry.check === 'c.test' && (!variant || entry.variant === variant) && touched[entry.key]);
+    const gate = testJobs(suite, cfg, changed);
+    output('world-gate-linux', gated && gate.linux);
+    output('world-gate-windows', gated && gate.windows);
+  }
   if (worldReaders.includes(suite)) output('world', world);
   output('service-test', tests.services);
   output('parse-legacy', suite === 'powershell' && cfg.powershell?.windowsPowerShell === true && run('powershell.parse', 'windows-legacy'));

@@ -253,9 +253,9 @@ test("a world's root is held to none of a component's rules: no prefix file, tes
   assert.equal(untested('romaine-life/anvil', built), true);
   assert.equal(untested('ix/base', tested), false);
 });
-test('the house checker holds a world component (the ix organization) alone; C past the fence skips it', () => {
+test('the house checks hold a world component (the ix organization) alone; C past the fence skips them', () => {
   for (const repository of ['ix/base', 'ix/guitar-tabs', 'IX/platform']) assert.equal(worldComponent(repository), true, repository);
-  for (const repository of ['romaine-life/ammon', 'romaine-life/c-checker', 'romaine-life/anvil', 'nelson/ix', 'six/base']) assert.equal(worldComponent(repository), false, repository);
+  for (const repository of ['romaine-life/ammon', 'romaine-life/anvil', 'nelson/ix', 'six/base']) assert.equal(worldComponent(repository), false, repository);
 });
 test('a use named by a repository\'s old name is built under its new one, and said', async () => {
   const {get} = forge({repos: {'ix/alloc': {name: 'ix/base', main: sha(1)}, 'ix/base': {name: 'ix/base', main: sha(1)}}});
@@ -268,20 +268,6 @@ test('a use named by a repository\'s old name is built under its new one, and sa
   // Named both ways, it is one use.
   assert.equal((await resolveUses({repo: 'ix/platform', text: 'ix/alloc\nix/base\n', token: 't', get, base, log: () => {}})).length, 1);
 });
-test("the house checker reads the component's own files, then each test alone", async () => {
-  const {checkerArgs, checkerHome} = await import('../c/checker.mjs');
-  assert.deepEqual(checkerArgs(['src/b.c', 'src/a.h', 'src/main.c', 'test/x_test.c', 'test/check.h', 'test/cases/y.c', 'README.md']),
-    ['--commands', 'out', 'src/a.h', 'src/b.c', 'src/main.c', '--alone', 'test/x_test.c']);
-  // A component's public headers are checked too, those in folders under include/ with them, each
-  // alone as its src/ is compiled (ORD-197, ORD-282).
-  assert.deepEqual(checkerArgs(['src/a.c', 'include/thing.h', 'include/sub/deep.h', 'include/notes.txt', 'src/sub/x.c']),
-    ['--commands', 'out', 'include/sub/deep.h', 'include/thing.h', 'src/a.c']);
-  assert.deepEqual(checkerArgs(['include/thing.h']), ['--commands', 'out', 'include/thing.h']);
-  assert.deepEqual(checkerArgs(['src/a.c']), ['--commands', 'out', 'src/a.c']);
-  assert.deepEqual(checkerArgs([]), []);
-  assert.equal(checkerHome({C_CHECKER_HOME: 'X:/kept'}), 'X:/kept');
-});
-
 test('the config folders a list of pins names', () => {
   assert.deepEqual(outsideConfigs('# mbedtls config commented\nmbedtls url u\nmbedtls config outside/mbedtls\n  zlib config outside/zlib  \nmbedtls config outside/mbedtls\n'), ['outside/mbedtls', 'outside/zlib']);
   assert.deepEqual(outsideConfigs('pcre2 url u\n'), []);

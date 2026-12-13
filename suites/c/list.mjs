@@ -35,8 +35,8 @@ export const outsideList = {repository: 'ix/ix', branch: 'main'};
 export const ammonFile = 'release/ammon.pin';
 
 // The world's owners: a repository of one is a world component, held to the house rules and
-// built from the world's outside list. C past the fence (romaine-life/ammon, c-checker, anvil)
-// carries its own outside.pin and keeps clang-tidy and the sanitizers.
+// built from the world's outside list. C past the fence (romaine-life/ammon, anvil)
+// carries its own outside.pin and keeps the sanitizers.
 export const worldOwners = ['ix'];
 export const worldComponent = repository => worldOwners.includes(String(repository).split('/')[0].toLowerCase());
 // A world's root (ix/ix): its list and its release, built whole by the world run (c/world.mjs). Its
@@ -50,3 +50,9 @@ export const worldRoot = repository => {
 // A library's name in a uses file: a line without a slash (a component is <owner/repo>), as Ammon
 // reads it.
 export const libraryPattern = /^[\w.-]+$/;
+
+// The world gate (c/gate.mjs, ORD-1154; ORD-1143, Q-15 B): Ammon's own pull requests build the
+// world with --check-all, using the Ammon under change, so no change to its rules lands unless the
+// whole world passes it. Here, importing nothing, so the scope job (inputs.mjs) reads it too.
+export const ammonRepository = 'romaine-life/ammon';
+export const gatesWorld = repository => String(repository).toLowerCase() === ammonRepository;

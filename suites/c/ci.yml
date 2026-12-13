@@ -52,6 +52,8 @@ jobs:
       test-windows: ${{ steps.scope.outputs.test-windows }}
       has-services: ${{ steps.scope.outputs.has-services }}
       service-test: ${{ steps.scope.outputs.service-test }}
+      world-gate-linux: ${{ steps.scope.outputs.world-gate-linux }}
+      world-gate-windows: ${{ steps.scope.outputs.world-gate-windows }}
   check-test-linux:
     enable-openid-connect: true
     runs-on: ubuntu-latest
@@ -152,6 +154,91 @@ jobs:
       run: node _ci/suites/services.mjs stop
     needs: scope
     if: github.event_name == 'pull_request' && !cancelled() && (github.event.plan || needs.scope.result == 'success') && (github.event.plan.outputs.service-test == 'true' || needs.scope.outputs.service-test == 'true') && (github.event.plan.outputs.has-services == 'true' || needs.scope.outputs.has-services == 'true')
+  # The world gate (c/gate.mjs, ORD-1154; ORD-1143, Q-15 B): Ammon's own pull request builds the
+  # world, ix/ix at main with every component release/components lists, with --check-all, using the
+  # Ammon under change, so no change to its rules lands unless the whole world passes it. It reads
+  # the house store and never writes it. ix/ix is checked out with the read token, as the world's
+  # components are pulled with it (a job's own token gets 401 there: kb forgejo-job-token-limits).
+  world-gate-linux:
+    enable-openid-connect: true
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ needs.scope.outputs.suite-sha }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+      with:
+        token: ${{ github.token }}
+    - id: forgejo-read-world
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - uses: actions/checkout@v4
+      with:
+        repository: ix/ix
+        ref: main
+        path: _world
+        token: ${{ steps.forgejo-read-world.outputs.token }}
+        persist-credentials: false
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/c/gate.mjs
+      env:
+        PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+    needs: scope
+    if: github.event_name == 'pull_request' && !github.event.plan && needs.scope.result == 'success' && needs.scope.outputs.world-gate-linux == 'true'
+  # The world gate (c/gate.mjs, ORD-1154; ORD-1143, Q-15 B): Ammon's own pull request builds the
+  # world, ix/ix at main with every component release/components lists, with --check-all, using the
+  # Ammon under change, so no change to its rules lands unless the whole world passes it. It reads
+  # the house store and never writes it. ix/ix is checked out with the read token, as the world's
+  # components are pulled with it (a job's own token gets 401 there: kb forgejo-job-token-limits).
+  world-gate-windows:
+    enable-openid-connect: true
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        repository: romaine-life/pipeline-templates
+        ref: ${{ needs.scope.outputs.suite-sha }}
+        path: _ci
+        persist-credentials: false
+    - uses: ./_ci/actions/suite
+      with:
+        token: ${{ github.token }}
+    - id: forgejo-read-world
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - uses: actions/checkout@v4
+      with:
+        repository: ix/ix
+        ref: main
+        path: _world
+        token: ${{ steps.forgejo-read-world.outputs.token }}
+        persist-credentials: false
+    - id: forgejo-read
+      uses: ./_ci/actions/forgejo-token
+      with:
+        access: read
+    - run: node _ci/suites/c/gate.mjs
+      env:
+        PRIVATE_GIT_TOKEN: ${{ steps.forgejo-read.outputs.token }}
+    needs: scope
+    if: github.event_name == 'pull_request' && !github.event.plan && needs.scope.result == 'success' && needs.scope.outputs.world-gate-windows == 'true'
+    defaults:
+      run:
+        shell: pwsh -NoLogo -NoProfile -NonInteractive -Command "$ErrorActionPreference = 'Stop'; . ([scriptblock]::Create([IO.File]::ReadAllText('{0}'))); if (Test-Path variable:LASTEXITCODE) { exit $LASTEXITCODE }"
   reused-checks:
     needs:
     - scope
