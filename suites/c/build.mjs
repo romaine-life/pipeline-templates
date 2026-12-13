@@ -15,7 +15,7 @@
 // (a development build, built from source) is refused.
 import fs from 'node:fs';
 import path from 'node:path';
-import {buildJobs, currentRepository} from '../lib.mjs';
+import {currentRepository} from '../lib.mjs';
 import {note, span} from '../rust/measure.mjs';
 import {checkBuiltBy, guardLines, runAmmon, setupAmmon} from './ammon.mjs';
 import {phase} from './test.mjs';
@@ -47,7 +47,7 @@ if (world) {
   }
 }
 const stamps = [`VERSION=${version}`, `BUILD_TIME=${process.env.BUILD_TIME}`, `SOURCE_SHA=${sha}`].flatMap(stamp => ['--stamp', stamp]);
-const args = [...(world ? worldArgs({name, folder, jobs: buildJobs(), outside: worldOutside()}) : ['.', '--name', name, '-j', buildJobs()]), '--profile', 'release', '--no-tests', ...stamps];
+const args = [...(world ? worldArgs({name, folder, outside: worldOutside()}) : ['.', '--name', name]), '--profile', 'release', '--no-tests', ...stamps];
 console.log(`ammon ${args.join(' ')}`);
 const built = await measured('release build', 'compile', () => runAmmon(ammon, args, {env}));
 for (const line of guardLines(built)) console.log(line);

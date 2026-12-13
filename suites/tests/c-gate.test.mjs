@@ -30,17 +30,18 @@ test("the c scope gates Ammon's pull request on each platform its tests run on, 
 });
 
 test("the pull request's Ammon is its program alone, built as its own check names it, from out/debug/bin", () => {
-  assert.deepEqual(ammonBuildArgs('romaine-life/ammon', 8), ['.', '--name', 'romaine-life/ammon', '--no-tests', '-j', '8']);
+  // No Ammon call carries -j: the machine's budget sets what runs at once (ORD-1162).
+  assert.deepEqual(ammonBuildArgs('romaine-life/ammon'), ['.', '--name', 'romaine-life/ammon', '--no-tests']);
   assert.equal(builtAmmon('/w', 'romaine-life/ammon', 'linux'), path.join('/w', 'out', 'debug', 'bin', 'romaine-life.ammon'));
   assert.equal(builtAmmon('/w', 'romaine-life/ammon', 'win32'), path.join('/w', 'out', 'debug', 'bin', 'romaine-life.ammon.exe'));
 });
 
 test('the world is built as Ammon says a rules change is tried: the root ix, every component checked', () => {
   assert.equal(worldRootName, 'ix/ix');
-  assert.deepEqual(gateArgs({folder: '/f', jobs: 8, outside: '/w/release/outside.pin'}),
-    ['.', '--name', 'ix', '--components', '/f', '--outside', '/w/release/outside.pin', '--check-all', '-j', '8']);
+  assert.deepEqual(gateArgs({folder: '/f', outside: '/w/release/outside.pin'}),
+    ['.', '--name', 'ix', '--components', '/f', '--outside', '/w/release/outside.pin', '--check-all']);
   // No --test-all: the gate is the checks; the world's batch runs every component's tests.
-  assert.ok(!gateArgs({folder: '/f', jobs: 8, outside: null}).includes('--test-all'));
+  assert.ok(!gateArgs({folder: '/f', outside: null}).includes('--test-all'));
 });
 
 test('the gate reads the house store and never writes it: no run gets --store-token', async () => {

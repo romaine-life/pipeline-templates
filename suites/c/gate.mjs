@@ -24,7 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {buildJobs, currentRepository} from '../lib.mjs';
+import {currentRepository} from '../lib.mjs';
 import {note, span} from '../rust/measure.mjs';
 import {ammonToolchainPin, guardLines, installToolchain, runAmmon, setupAmmon} from './ammon.mjs';
 import {phase, sanitizerEnv} from './test.mjs';
@@ -39,12 +39,12 @@ export const worldCheckout = '_world';
 
 // The pull request's Ammon, its program alone, built by the pinned Ammon as the component's own
 // check builds it (its name owner/repo), without its tests, which check-test runs.
-export const ammonBuildArgs = (repository, jobs) => ['.', '--name', repository, '--no-tests', '-j', String(jobs)];
+export const ammonBuildArgs = repository => ['.', '--name', repository, '--no-tests'];
 // Where that build leaves the program: out/debug/bin/<flat name>, owner.repo (Ammon's flat()).
 export const builtAmmon = (root, repository, platform = process.platform) =>
   path.join(root, 'out', 'debug', 'bin', `${String(repository).replace('/', '.')}${platform === 'win32' ? '.exe' : ''}`);
 // The world's build, every component's house checks with it.
-export const gateArgs = ({folder, jobs, outside}) => worldArgs({name: worldRootName.split('/').pop(), folder, jobs, outside, checkAll: true});
+export const gateArgs = ({folder, outside}) => worldArgs({name: worldRootName.split('/').pop(), folder, outside, checkAll: true});
 
 // Every run here reads the store alone: no --store-token, whatever the job's identity.
 export const readOnly = async () => ({args: [], stop() {}});
@@ -74,7 +74,6 @@ export async function gate({platform = process.platform, root = process.cwd()} =
   const world = path.resolve(root, worldCheckout);
   if (!fs.existsSync(path.join(world, listFile))) throw new Error(`${worldRootName} isn't checked out in ${worldCheckout}: it has no ${listFile}`);
   await ammonJob(`c world gate ${platform}`, async failures => {
-    const jobs = buildJobs();
     const {ammon: pinned, home} = await setupAmmon({phase, cwd: world});
     const env = sanitizerEnv(platform);
     const ammonRun = async (label, ammon, args, {cwd, pull = false, folder = null} = {}) => {
@@ -91,7 +90,7 @@ export async function gate({platform = process.platform, root = process.cwd()} =
     };
 
     // 1 and 2: the pull request's Ammon, with its toolchain.
-    const built = await ammonRun("the pull request's Ammon", pinned, ammonBuildArgs(repository, jobs), {cwd: root});
+    const built = await ammonRun("the pull request's Ammon", pinned, ammonBuildArgs(repository), {cwd: root});
     if (built.status !== 0) return;
     const ammon = builtAmmon(root, repository, platform);
     if (!fs.existsSync(ammon)) { failures.push(`the pull request's Ammon (its build left no ${path.relative(root, ammon)})`); return; }
@@ -103,7 +102,7 @@ export async function gate({platform = process.platform, root = process.cwd()} =
     process.once('exit', () => slot.give(true));
     const pulled = await ammonRun('pull the components', pinned, [], {cwd: world, pull: true, folder});
     if (pulled.status !== 0) return slot.give(false);
-    const result = await ammonRun('the world, with every component checked', ammon, gateArgs({folder, jobs, outside: worldOutside(world)}), {cwd: world});
+    const result = await ammonRun('the world, with every component checked', ammon, gateArgs({folder, outside: worldOutside(world)}), {cwd: world});
     console.log(gateLine(result.steps));
     note({kind: 'check', name: 'world gate', status: result.status === 0 ? 'passed' : 'failed', note: gateLine(result.steps).replace(/^the world gate: /, '')});
   });

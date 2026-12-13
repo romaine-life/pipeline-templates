@@ -32,7 +32,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {buildJobs, currentRepository, request} from '../lib.mjs';
+import {currentRepository, request} from '../lib.mjs';
 import {elapsed} from '../progress.mjs';
 import {machineSummary, phaseTimes, readRecords, span, startMeasure, note, measureFile} from '../rust/measure.mjs';
 import {eventFirstFill, guardLines, runAmmon, setupAmmon, takesTestKey} from './ammon.mjs';
@@ -169,7 +169,6 @@ async function main() {
     // The tools its test-tool- topics select for this platform's tests (rust/tools.mjs): bash on
     // Linux, ConPTY on Windows.
     const tools = platformTools(config().c?.testTools);
-    const jobs = buildJobs();
     const {ammon, release} = await setupAmmon({phase, cwd: root});
     const keyed = takesTestKey(release) ? testKey(name, tools, !!process.env.CI_SERVICE_NETWORK) : [];
     const env = {...sanitizerEnv(), ...testToolEnvironment(tools)};
@@ -209,7 +208,7 @@ async function main() {
       };
       return placeUses(uses, {folder, token, pull, get: request});
     });
-    const common = ['.', '--name', name, ...withUses, ...keyed, '-j', String(jobs)];
+    const common = ['.', '--name', name, ...withUses, ...keyed];
     const built = await ammonRun(linux ? 'build, and tests under ASan, LSan and UBSan' : 'build, and tests under ASan and UBSan', common);
     if (declared.length || built.components?.length) {
       const seen = checkUses(name, canonicalUses(declared, resolved), built.components || []);

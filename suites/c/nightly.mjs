@@ -413,7 +413,7 @@ async function component({repository: spec, ammon, ammonName, home, takes, toolc
   const env = {...home, ...sanitizerEnv()};
   // A world component's libraries come from the world's outside list alone.
   const withOutside = outside && worldComponent(repository) ? ['--outside', outside.file] : [];
-  const common = ['.', '--name', name, ...withOutside, '-j', String(jobs)];
+  const common = ['.', '--name', name, ...withOutside];
   const ammonRun = async (label, args) => {
     console.log(`\n== ${repository}: ${label}: ammon ${args.join(' ')}`);
     const r = await runAmmon(ammon, args, {cwd: root, env});
@@ -461,7 +461,7 @@ async function component({repository: spec, ammon, ammonName, home, takes, toolc
   if (linux && takes.fuzz && !fuzzSources.length) result.skipped.push('fuzzing: no fuzz/*.c (every counter-zone parser wants a target, kb c-world-zones-and-rules)');
   else if (linux && takes.fuzz) {
     await timed('fuzzing', async () => {
-      const built = await ammonRun('fuzz targets', ['.', '--name', name, ...withOutside, '--fuzz', '-j', String(jobs)]);
+      const built = await ammonRun('fuzz targets', ['.', '--name', name, ...withOutside, '--fuzz']);
       const bin = path.join(root, 'out', 'fuzz', 'bin');
       const targets = fuzzSources.map(f => f.slice(0, -2)).filter(t => fs.existsSync(path.join(bin, t))).sort();
       if (built.status !== 0) return;

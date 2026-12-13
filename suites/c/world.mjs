@@ -31,7 +31,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {buildJobs, currentRepository, hash, kept, output, request, suiteCommit, suites} from '../lib.mjs';
+import {currentRepository, hash, kept, output, request, suiteCommit, suites} from '../lib.mjs';
 import {measureFile, note, readRecords, span, startMeasure} from '../rust/measure.mjs';
 import {firstFillReasons, guardLines, runAmmon, setupAmmon, takesCheckAll, takesTestKey} from './ammon.mjs';
 import {costLines, costReport, phase, sanitizerEnv, testKey} from './test.mjs';
@@ -140,7 +140,7 @@ export async function pullComponents(ammon, {folder, env, cwd = process.cwd(), s
 // libraries from it alone (`--outside`, ORD-154): worldOutside is its full path, or null.
 // checkAll: every component's house checks, not only the root's (an Ammon that takes --check-all,
 // ammon.mjs takesCheckAll), so no change reaches the world without passing them (ORD-1148).
-export const worldArgs = ({name, folder, jobs, outside = null, checkAll = false}) => ['.', '--name', name, '--components', folder, ...(outside ? ['--outside', outside] : []), ...(checkAll ? ['--check-all'] : []), '-j', String(jobs)];
+export const worldArgs = ({name, folder, outside = null, checkAll = false}) => ['.', '--name', name, '--components', folder, ...(outside ? ['--outside', outside] : []), ...(checkAll ? ['--check-all'] : [])];
 export const worldOutside = (cwd = process.cwd()) => fs.existsSync(path.join(cwd, outsideFile)) ? path.resolve(cwd, outsideFile) : null;
 
 // The role record (kb move-decides-role-needs-moving): each component's key from Ammon's step
@@ -316,7 +316,7 @@ export async function test({platform = process.platform} = {}) {
     };
     const pulled = await ammonRun('pull the components', ['pull', listFile, '--into', folder], {pull: true});
     if (pulled.status !== 0) return slot.give(false);
-    const args = [...worldArgs({name, folder, jobs: buildJobs(), outside: worldOutside(), checkAll: takesCheckAll(release)}), '--test-all', ...keyed];
+    const args = [...worldArgs({name, folder, outside: worldOutside(), checkAll: takesCheckAll(release)}), '--test-all', ...keyed];
     await ammonRun(linux ? 'build, and tests under ASan, LSan and UBSan' : 'build, and tests under ASan and UBSan', args);
     if (linux) await ammonRun('tests under TSan', [...args, '--sanitize', 'thread']);
   });
