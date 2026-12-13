@@ -149,11 +149,14 @@ export async function suiteScope(suite, {cfg, files, base, repository, event, su
   // using the Ammon under change (c/gate.mjs, ORD-1154; ORD-1143, Q-15 B).
   // Unlike the tests, a recorded pass doesn't skip it: a pass from before the gate, or against an
   // older world, never said the world passes the change's rules.
+  // Windows alone while Linux is paused (kb c-world-linux-paused, PIPT-153): the world builds
+  // nowhere else, so a Linux gate only found other components' Linux halves for Ammon to wait on.
+  // Ammon's own Linux tests stay (test-linux). The Linux gate comes back with the world's Linux.
   if (suite === 'c') {
     const gated = event === 'pull_request' && gatesWorld(repository);
     const changed = variant => variants.some(entry => entry.check === 'c.test' && (!variant || entry.variant === variant) && touched[entry.key]);
     const gate = testJobs(suite, cfg, changed);
-    output('world-gate-linux', gated && gate.linux);
+    output('world-gate-linux', false);
     output('world-gate-windows', gated && gate.windows);
   }
   if (worldReaders.includes(suite)) output('world', world);

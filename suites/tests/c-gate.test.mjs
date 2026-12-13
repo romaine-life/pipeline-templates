@@ -21,10 +21,11 @@ test("the c scope gates Ammon's pull request on each platform its tests run on, 
   const scope = async (repository, topics, event = 'pull_request') => (await suiteScope('c', {cfg: config(repository, topics, {files: [], read: () => null}),
     files: ['src/rules.c'], base: 'HEAD', repository, event, passed: () => false})).outputs;
   const gate = outputs => [outputs['world-gate-linux'], outputs['world-gate-windows']];
-  assert.deepEqual(gate(await scope('romaine-life/ammon', ['ci-c', 'ci-release', 'c-test-linux', 'c-test-windows'])), ['true', 'true']);
-  // While Linux is paused (kb c-world-linux-paused), a C repository without the topics is gated on Windows alone.
+  // While Linux is paused (kb c-world-linux-paused, PIPT-153), the gate is Windows alone, whatever
+  // the topics: Ammon's c-test-linux runs its own tests on Linux, not the world.
+  assert.deepEqual(gate(await scope('romaine-life/ammon', ['ci-c', 'ci-release', 'c-test-linux', 'c-test-windows'])), ['false', 'true']);
   assert.deepEqual(gate(await scope('romaine-life/ammon', ['ci-c', 'ci-release'])), ['false', 'true']);
-  assert.deepEqual(gate(await scope('romaine-life/ammon', ['ci-c', 'c-test-linux'])), ['true', 'false']);
+  assert.deepEqual(gate(await scope('romaine-life/ammon', ['ci-c', 'c-test-linux'])), ['false', 'false']);
   // A push to main isn't a pull request: the gate is a pull request's.
   assert.deepEqual(gate(await scope('romaine-life/ammon', ['ci-c'], 'push')), ['false', 'false']);
   assert.deepEqual(gate(await scope('ix/base', ['ci-c'])), ['false', 'false']);
@@ -90,5 +91,5 @@ test("a recorded pass of the tests doesn't skip the gate: it never said the worl
   const cfg = config('romaine-life/ammon', ['ci-c', 'c-test-linux', 'c-test-windows'], {files: [], read: () => null});
   const {outputs} = await suiteScope('c', {cfg, files: ['src/rules.c'], base: 'HEAD', repository: 'romaine-life/ammon', event: 'pull_request', passed: () => true});
   assert.deepEqual([outputs['test-linux'], outputs['test-windows']], ['false', 'false']);
-  assert.deepEqual([outputs['world-gate-linux'], outputs['world-gate-windows']], ['true', 'true']);
+  assert.deepEqual([outputs['world-gate-linux'], outputs['world-gate-windows']], ['false', 'true']);
 });
