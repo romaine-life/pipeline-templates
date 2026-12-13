@@ -118,8 +118,10 @@ test("Ammon's report: a step a line and a summary; a line cut short is dropped",
       {how: 'FAIL', ms: 401, step: 'test', label: 'trial/test/trial_test [address]'}],
     components: [],
     cold: [],
+    findings: [],
+    analyses: [],
     summary: {ok: false, steps: 9, hits: 2, ran: 7, failed: 1, ms: 1234, keyMs: 3.4}});
-  assert.deepEqual(readReport(''), {steps: [], components: [], cold: [], summary: null});
+  assert.deepEqual(readReport(''), {steps: [], components: [], cold: [], findings: [], analyses: [], summary: null});
 });
 
 test("Ammon's report over several components: a line a component, and the program's link inputs without the stamp", () => {

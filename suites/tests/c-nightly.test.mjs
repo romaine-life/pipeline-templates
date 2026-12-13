@@ -1,14 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import {ammonTakes, analysisKey, bareArgs, refusalsByCause, cComponents, compareBuilds, definitionMap, filedSignatures, findingBody, fuzzStats, gccArgs, gccDiagnostics,
-  invocationList, nightFindings, nightLines, openProjectToken, pack, pool, sanitizerReports, sarifFindings, signature, splitLabel, stepTimes, unpack} from '../c/nightly.mjs';
+import {ammonTakes, analysisKey, analyzerResult, bareArgs, refusalsByCause, cComponents, compareBuilds, filedSignatures, findingBody, fuzzStats, gccArgs, gccDiagnostics,
+  nightFindings, nightLines, openProjectToken, pack, pool, sanitizerReports, signature, splitLabel, stepTimes, unpack} from '../c/nightly.mjs';
 import {tools} from '../tools.mjs';
 
 test("Ammon's usage says whether it takes the nightly's --lto and --fuzz", () => {
   const old = 'usage: ammon [<folder>] [--profile debug|release] [--sanitize address|thread|none] [--split unity|file]';
   assert.deepEqual(ammonTakes(old), {lto: false, fuzz: false});
   assert.deepEqual(ammonTakes(`${old} [--lto thin|none] [--fuzz]`), {lto: true, fuzz: true});
+});
+
+test("clang's analyzer, from an --analyze build's report: Ammon's analysis line and findings, passed through", () => {
+  const steps = [{how: 'ran', step: 'analyze', label: 'ammon/src/plan.c'}, {how: 'FAIL', step: 'analyze', label: 'ammon/src/os.c'}, {how: 'FAIL', step: 'test', label: 'ammon/test/x_test'}];
+  const findings = [{tool: 'clang analyzer', component: 'ammon', file: 'src/plan.c', line: 12, column: 5, rule: 'core.NullDereference', message: 'Dereference of null pointer'}];
+  const analyses = [{component: 'ammon', note: 'across translation units', files: 9, alone: [{file: 'src/use.c', why: 'error parsing index file'}]}];
+  assert.deepEqual(analyzerResult({steps, findings, analyses}), {
+    note: 'across translation units',
+    files: 9, alone: [{file: 'src/use.c', why: 'error parsing index file'}],
+    findings: [{tool: 'clang analyzer', rule: 'core.NullDereference', message: 'Dereference of null pointer', file: 'src/plan.c', line: 12, column: 5}]});
+  // A build without --analyze (or an Ammon without it) has no analysis.
+  assert.equal(analyzerResult({steps, findings: [], analyses: []}), null);
 });
 
 test('a hit keeps the time its step took when it last ran, and the two builds line up by label', () => {
@@ -68,24 +80,7 @@ test("an entry's flags without its own output, for the analyzers; GCC without wh
   assert.deepEqual(gcc, ['-std=c23', '-Wall', '-pedantic-errors', '-g', '-O2', '-iquote', '/w/ammon/src', '-I', '/w/ammon/include', '-fanalyzer', '-fdiagnostics-color=never', '-S', path.resolve('/w/ammon', '/w/ammon/src/plan.c'), '-o', '/t/0.s']);
 });
 
-test("the cross-file map leaves out a definition two files make, and the invocation list parses each file", () => {
-  const map = definitionMap(['9:c:@F@main /w/t/a_test.c\n17:c:@F@plan_build /w/src/plan.c\n', '9:c:@F@main /w/t/b_test.c\nnoise\n']);
-  assert.equal(map, '17:c:@F@plan_build /w/src/plan.c\n');
-  const list = invocationList([entry]);
-  assert.match(list, /^".*plan\.c": \["\/tc\/bin\/clang", "-std=c23"/);
-  assert.match(list, /"-I", "\/w\/ammon\/include", ".*plan\.c"\]\n$/);
-  assert.doesNotMatch(list, /"-c"/);
-});
-
-test('SARIF results and GCC diagnostics, with paths under the checkout made relative', () => {
-  const sarif = {runs: [{results: [{ruleId: 'core.NullDereference', message: {text: 'Dereference of null pointer'},
-    locations: [{physicalLocation: {artifactLocation: {uri: 'file:///w/ammon/src/plan.c'}, region: {startLine: 12}}}]}]}]};
-  assert.deepEqual(sarifFindings(sarif, '/w/ammon'), [{tool: 'clang analyzer', rule: 'core.NullDereference', message: 'Dereference of null pointer', file: 'src/plan.c', line: 12}]);
-  const windows = {runs: [{results: [{ruleId: 'x', message: {text: 'm'}, locations: [{physicalLocation: {artifactLocation: {uri: 'file:///C:/w/ammon/src/os_win.c'}, region: {startLine: 3}}}]}]}]};
-  assert.equal(sarifFindings(windows, 'C:\\w\\ammon')[0].file, 'src/os_win.c');
-  // llvm-mingw's clang writes a Windows path as file://D:///...; it is the same file.
-  windows.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri = 'file://D:///agents/ci/work/x/tmp/n/ammon/src/depfile.c';
-  assert.equal(sarifFindings(windows, 'D:\\agents\\ci\\work\\x\\tmp\\n\\ammon')[0].file, 'src/depfile.c');
+test('GCC diagnostics, with paths under the checkout made relative', () => {
   const text = [
     "/w/ammon/src/plan.c:44:9: warning: use of NULL 'p' where non-null expected [CWE-476] [-Wanalyzer-null-argument]",
     '/w/ammon/src/os.h:3:1: error: expected identifier before numeric constant',

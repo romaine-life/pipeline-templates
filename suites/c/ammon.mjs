@@ -188,10 +188,15 @@ export async function installPiece(home, piece, {wants = null, fetch = waitingFe
 // "ran", "failed", "ms", "key_ms", and "program_inputs_key": the program's link inputs with the
 // stamp unit left out, and "ammon": the Ammon that ran}). An Ammon with the cold guard (ORD-1082)
 // adds a line a step it refused ({"kind": "cold", "label", "why"}) and the summary's "explained"
-// and "refused". Returns {steps: [{how: ran, hit or FAIL, ms, step, label}], components:
-// [{name, key, uses}], cold: [{label, why}], summary}; a line cut short is dropped.
+// and "refused". A build with --analyze (ORD-1159) adds a line a clang analyzer finding ({"kind":
+// "finding", "tool", "component", "file", "line", "column", "rule", "message"}) and one for the
+// component's analysis ({"kind": "analysis", "component", "note", "files", "findings", "alone",
+// "alone_files": [{"file", "why"}]}). Returns {steps: [{how: ran, hit or FAIL, ms, step, label}],
+// components: [{name, key, uses}], cold: [{label, why}], findings: [{tool, component, file, line,
+// column, rule, message}], analyses: [{component, note, files, alone: [{file, why}]}], summary};
+// a line cut short is dropped.
 export function readReport(text) {
-  const steps = [], components = [], cold = [];
+  const steps = [], components = [], cold = [], findings = [], analyses = [];
   let summary = null;
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
@@ -208,6 +213,10 @@ export function readReport(text) {
       if (record.store_hits !== undefined) Object.assign(summary, {storeHits: record.store_hits, storeElsewhere: record.store_elsewhere, relinked: record.relinked});
     } else if (record.kind === 'component') components.push({name: record.name, key: record.key, uses: record.uses || []});
     else if (record.kind === 'cold') cold.push({label: record.label, why: record.why});
+    else if (record.kind === 'finding') {
+      const {tool, component, file, line, column, rule, message} = record;
+      findings.push({tool, component, file, line, column, rule, message});
+    } else if (record.kind === 'analysis') analyses.push({component: record.component, note: record.note, files: record.files, alone: record.alone_files ?? []});
     else {
       const step = {how: record.hit ? 'hit' : record.exit === 0 ? 'ran' : 'FAIL', ms: record.ms, step: record.kind, label: record.label};
       if (record.writer !== undefined) step.writer = record.writer; // a store hit's: "<machine> <job>"
@@ -215,7 +224,7 @@ export function readReport(text) {
       steps.push(step);
     }
   }
-  return {steps, components, cold, summary};
+  return {steps, components, cold, findings, analyses, summary};
 }
 
 // `First-fill: <reason>` lines (kb run-build) in a pull request's body or a dispatch input: a
@@ -328,7 +337,7 @@ export async function runAmmon(ammon, args, {cwd = process.cwd(), env = {}, rele
     child.on('error', error => { store.stop(); reject(error); });
     child.on('close', status => {
       store.stop();
-      let read = {steps: [], components: [], cold: [], summary: null};
+      let read = {steps: [], components: [], cold: [], findings: [], analyses: [], summary: null};
       try { read = readReport(fs.readFileSync(report, 'utf8')); } catch { /* no report: Ammon stopped before writing one */ }
       fs.rmSync(path.dirname(report), {recursive: true, force: true});
       resolve({status, ...read});

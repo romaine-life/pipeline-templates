@@ -15,8 +15,10 @@
 // 3. The sped-up build's tests again under ASan and UBSan (LeakSanitizer too on Linux).
 // 4. libFuzzer on every fuzz target (fuzz/*.c, built by `ammon --fuzz`), Linux only. Each
 //    target's corpus is kept on the runner and grown, then minimised by -merge each night.
-// 5. clang's static analyzer across translation units: an external definition map of every
-//    file the component compiles, parsed on demand.
+// 5. clang's static analyzer across translation units, as the everyday build's own steps
+//    (`ammon --analyze`, ORD-1159): Ammon maps every file's definitions and parses another file
+//    on demand where the toolchain has clang-extdef-mapping, and analyses each file alone where
+//    it hasn't (Windows).
 // 6. GCC 15 with -fanalyzer on every file, the second opinion (kb c-world-compiler-clang). It
 //    ships nothing: a construct only clang accepts fails here the night it appears. It is GCC 15
 //    and not 14 because Ammon's own code uses #embed.
@@ -216,87 +218,20 @@ export function bareArgs(entry) {
   return kept;
 }
 
-// clang-extdef-mapping's lines ("<length>:<USR> <file>") from every file, as one map: a USR
-// defined in more than one file (each test's main) is left out, since the analyzer can't choose.
-export function definitionMap(outputs) {
-  const seen = new Map();
-  for (const text of outputs) {
-    for (const line of text.split(/\r?\n/)) {
-      const m = line.match(/^(\d+:\S+) (.+)$/);
-      if (!m) continue;
-      const files = seen.get(m[1]) ?? new Set();
-      files.add(m[2]);
-      seen.set(m[1], files);
-    }
-  }
-  return [...seen].filter(([, files]) => files.size === 1).map(([usr, files]) => `${usr} ${[...files][0]}`).sort().join('\n') + '\n';
-}
-
-// The on-demand invocation list the analyzer reads to parse another file: YAML, a file to its
-// command.
-export function invocationList(entries) {
-  return entries.map(e => `${JSON.stringify(path.resolve(e.directory, e.file))}: [${[e.arguments[0], ...bareArgs(e), path.resolve(e.directory, e.file)].map(a => JSON.stringify(a)).join(', ')}]`).join('\n') + '\n';
-}
-
-// The results of a SARIF log: {tool, rule, message, file, line}.
-export function sarifFindings(sarif, root) {
-  const found = [];
-  for (const run of sarif.runs ?? []) {
-    for (const r of run.results ?? []) {
-      const loc = r.locations?.[0]?.physicalLocation;
-      const uri = decodeURIComponent((loc?.artifactLocation?.uri ?? '').replace(/^file:\/\//, '')).replaceAll('\\', '/').replace(/\/{2,}/g, '/').replace(/^\/(?=[A-Za-z]:)/, '');
-      found.push({tool: 'clang analyzer', rule: r.ruleId ?? 'unknown', message: r.message?.text ?? '', file: relativeTo(uri, root), line: loc?.region?.startLine ?? null});
-    }
-  }
-  return found;
-}
+// A path under root, relative to it, with forward slashes.
 function relativeTo(file, root) {
   const f = file.replaceAll('\\', '/'), r = root.replaceAll('\\', '/').replace(/\/$/, '');
   return f.toLowerCase().startsWith(`${r.toLowerCase()}/`) ? f.slice(r.length + 1) : f.replace(/^\/(?=[A-Za-z]:)/, '');
 }
 
-async function clangAnalyzer({entries, toolchain, root, work, jobs}) {
-  const clang = path.join(toolchain, 'bin', `clang${exe}`), mapper = path.join(toolchain, 'bin', `clang-extdef-mapping${exe}`);
-  const ctuDir = path.join(work, 'ctu');
-  fs.rmSync(ctuDir, {recursive: true, force: true});
-  fs.mkdirSync(ctuDir, {recursive: true});
-  const ctu = fs.existsSync(mapper);
-  let note = ctu ? 'across translation units' : `per file: the toolchain has no clang-extdef-mapping${exe}`;
-  if (ctu) {
-    const commandsDir = path.join(work, 'commands');
-    fs.mkdirSync(commandsDir, {recursive: true});
-    fs.writeFileSync(path.join(commandsDir, 'compile_commands.json'), JSON.stringify(entries));
-    const maps = await pool(entries, jobs, e => exec(mapper, ['-p', commandsDir, path.resolve(e.directory, e.file)]));
-    const failed = maps.filter(m => m.status !== 0);
-    if (failed.length) note = `across translation units, with ${failed.length} file(s) left out of the definition map`;
-    fs.writeFileSync(path.join(ctuDir, 'externalDefMap.txt'), definitionMap(maps.filter(m => m.status === 0).map(m => m.out)));
-    fs.writeFileSync(path.join(ctuDir, 'invocations.yaml'), invocationList(entries));
-  }
-  const ctuConfig = ctu ? ['-Xclang', '-analyzer-config', '-Xclang',
-    `experimental-enable-naive-ctu-analysis=true,ctu-dir=${ctuDir},ctu-index-name=externalDefMap.txt,ctu-invocation-list=${path.join(ctuDir, 'invocations.yaml')}`] : [];
-  // A file whose cross-file run fails (clang's AST importer refuses some types it pulls in from
-  // another file, such as an enum with an attribute, as an ODR mismatch) is analysed on its own,
-  // and the note says how many.
-  const analyse = async (e, i, config) => {
-    const sarif = path.join(work, `analyze-${i}${config.length ? '' : '-alone'}.sarif`);
-    fs.rmSync(sarif, {force: true});
-    const args = [...bareArgs(e).filter(a => a !== '-Werror'), '--analyze', '--analyzer-output', 'sarif', ...config, path.resolve(e.directory, e.file), '-o', sarif];
-    const r = await exec(clang, args, {cwd: e.directory});
-    let findings = null;
-    try { findings = sarifFindings(JSON.parse(fs.readFileSync(sarif, 'utf8')), root); } catch { /* no SARIF: the error is in r.out */ }
-    return {file: relativeTo(path.resolve(e.directory, e.file), root), status: r.status, out: r.out, ms: r.ms, findings: findings ?? []};
-  };
-  const results = await pool(entries, jobs, async (e, i) => {
-    const r = await analyse(e, i, ctuConfig);
-    if (r.status === 0 || !ctu) return r;
-    const alone = await analyse(e, i, []);
-    return {...alone, alone: (r.out.match(/error: (.*)/)?.[1] ?? `exit ${r.status}`).slice(0, 200)};
-  });
-  const alone = results.filter(r => r.alone);
-  if (alone.length) note += `; ${alone.length} file(s) analysed on their own, the cross-file import refused (${alone[0].alone})`;
-  return {note, files: results.length, alone: alone.map(r => ({file: r.file, why: r.alone})),
-    errors: results.filter(r => r.status !== 0).map(r => ({file: r.file, out: r.out.slice(0, 4000)})),
-    findings: dedupe(results.flatMap(r => r.findings))};
+// The clang analyzer's results, as Ammon's report of a build with --analyze gives them (its
+// analysis line and finding lines, ORD-1159): the note, the files analysed, the files analysed
+// alone and why, and the findings. A clang failure is a failed step, so Ammon's build fails.
+export function analyzerResult({findings, analyses}) {
+  const analysis = analyses[0];
+  if (!analysis) return null;
+  return {note: analysis.note, files: analysis.files, alone: analysis.alone,
+    findings: findings.map(({tool, file, line, column, rule, message}) => ({tool, rule, message, file, line, column}))};
 }
 
 // GCC's arguments for a clang compile_commands entry: the same standard, warnings, defines and
@@ -396,7 +331,7 @@ async function fuzzTarget({binary, name, repository, root, seconds}) {
 const testLog = (root, step) => path.join(root, 'out', step.config, 'logs', `${path.basename(step.base)}.log`);
 const readText = file => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
 
-// What the analyzers' results depend on: the component's commit, Ammon, the toolchain, GCC and
+// What GCC's analyzer's results depend on: the component's commit, Ammon, the toolchain, GCC and
 // this script itself.
 const self = fs.readFileSync(fileURLToPath(import.meta.url));
 export const analysisKey = parts => hash(JSON.stringify({...parts, script: hash(self)}));
@@ -429,7 +364,12 @@ async function component({repository: spec, ammon, ammonName, home, takes, toolc
     }
   };
 
-  const everyday = await timed('everyday build and tests', () => ammonRun('everyday build (unity per component, -O2)', [...common, '--profile', 'release', '--sanitize', 'none']));
+  // clang's static analyzer runs as the everyday build's own steps (--analyze, ORD-1159): each
+  // file across translation units where the toolchain has clang-extdef-mapping, cached as any
+  // step is, so an unchanged file costs a hit and its findings are reported all the same.
+  const everyday = await timed('everyday build, tests and analysis', () => ammonRun('everyday build (unity per component, -O2), with the analyzer',
+    [...common, '--profile', 'release', '--sanitize', 'none', '--analyze']));
+  result.analyzer = analyzerResult(everyday);
   let entries = [];
   try { entries = JSON.parse(fs.readFileSync(path.join(root, 'out', 'compile_commands.json'), 'utf8')); } catch { result.failures.push('Ammon wrote no out/compile_commands.json'); }
   result.everyday = {summary: everyday.summary, failed: failedTests(everyday.steps).map(s => s.base)};
@@ -480,7 +420,7 @@ async function component({repository: spec, ammon, ammonName, home, takes, toolc
   } else if (linux) result.skipped.push(`fuzzing: ${ammonName} has no --fuzz yet`);
 
   if (entries.length) {
-    // The analyzers rerun only when what they read changed: the commit, Ammon, the toolchain,
+    // GCC's analyzer reruns only when what it reads changed: the commit, Ammon, the toolchain,
     // GCC or this script. Otherwise the last night's results stand (kb ci-suite-rules: no
     // scheduled re-runs of unchanged code).
     const analysisFile = path.join(kept(`c/nightly/${process.platform}`), `${name}.analysis.json`);
@@ -488,14 +428,12 @@ async function component({repository: spec, ammon, ammonName, home, takes, toolc
     let last = null;
     try { last = JSON.parse(fs.readFileSync(analysisFile, 'utf8')); } catch { /* first night */ }
     if (last?.key === key) {
-      Object.assign(result, {analyzer: last.analyzer, gcc: last.gcc, analysisFrom: last.date});
-      console.log(`${repository}: nothing the analyzers read changed since ${last.date}; their results stand`);
+      Object.assign(result, {gcc: last.gcc, analysisFrom: last.date});
+      console.log(`${repository}: nothing GCC's analyzer reads changed since ${last.date}; its results stand`);
     } else {
-      result.analyzer = await timed('clang analyzer', () => clangAnalyzer({entries, toolchain, root, work: path.join(work, `${name}-analyze`), jobs}));
       result.gcc = await timed('GCC -fanalyzer', () => gccAnalyzer({entries, gcc, root, work: path.join(work, `${name}-gcc`), jobs}));
-      fs.writeFileSync(analysisFile, JSON.stringify({key, date: new Date().toISOString().slice(0, 10), analyzer: result.analyzer, gcc: result.gcc}));
+      fs.writeFileSync(analysisFile, JSON.stringify({key, date: new Date().toISOString().slice(0, 10), gcc: result.gcc}));
     }
-    for (const e of result.analyzer.errors) result.failures.push(`clang's analyzer failed on ${e.file}`);
     for (const [why, files] of refusalsByCause(result.gcc.refused)) {
       const which = files.length === 1 ? files[0] : files.length + ' files (' + files.slice(0, 3).join(', ') + (files.length > 3 ? ', ...' : '') + ')';
       result.failures.push(`GCC 15 can't compile ${which}: ${why}`);
@@ -603,8 +541,8 @@ export function nightLines(results, {filed = new Map(), date = new Date()} = {})
       for (const f of c.fuzz ?? []) {
         lines.push(`- Fuzz ${f.name}: ${f.seconds}s, ${f.stats.number_of_executed_units ?? '?'} runs, corpus ${f.corpus.before} → ${f.corpus.after}${f.merged ? '' : ' (merge failed; kept unmerged)'}${opt(f.status, ' **crashed** (' + (f.crash ?? 'exit ' + f.status) + ')')}`);
       }
-      if (c.analysisFrom) lines.push(`- Analyzers: nothing they read changed since ${c.analysisFrom}; those results stand`);
-      if (c.analyzer) lines.push(`- clang analyzer (${c.analyzer.note}): ${c.analyzer.files} files, ${c.analyzer.findings.length} findings${opt(c.analyzer.errors.length, ', ' + c.analyzer.errors.length + ' failed')}`);
+      if (c.analysisFrom) lines.push(`- GCC -fanalyzer: nothing it reads changed since ${c.analysisFrom}; those results stand`);
+      if (c.analyzer) lines.push(`- clang analyzer (${c.analyzer.note}): ${c.analyzer.files} files, ${c.analyzer.findings.length} findings`);
       if (c.gcc) lines.push(`- GCC -fanalyzer: ${c.gcc.files} files, ${c.gcc.findings.length} warnings${opt(c.gcc.refused.length, ', **refused ' + c.gcc.refused.length + '**: ' + c.gcc.refused.map(r => r.file).join(', '))}`);
     }
     lines.push('');
