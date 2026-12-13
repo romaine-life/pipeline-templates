@@ -262,6 +262,15 @@ export async function placeUses(all, {folder, token, clone, pull, get = request,
   return args;
 }
 
+// A world component's release that isn't its world's root (c/build.mjs, ORD-1171: ix/source): its
+// uses resolved and placed as its pull request's check does (resolveUses, placeUses), with no
+// companions, since a release builds what has landed. Ammon's --with and --outside arguments; none
+// for a component whose uses file names nothing.
+export async function releaseUses({repo, text, token, folder, pull, clone, get = request, base = server(), log = console.log}) {
+  const uses = await resolveUses({repo, text, token, get, base, log});
+  return uses.length ? placeUses(uses, {folder, token, clone, pull, get, base}) : [];
+}
+
 // The uses Ammon saw against the ones named: a component Ammon's report says the built component
 // read a header from that its uses file doesn't name fails (it reached it only through another
 // use); a named use it never read is said, not failed. components are readReport's.

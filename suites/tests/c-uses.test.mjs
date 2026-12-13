@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import YAML from 'yaml';
-import {canonicalUses, checkUses, hasC, outsideConfigs, parseResolved, parseUses, placeUses, readUses, resolveUses, rootOf} from '../c/uses.mjs';
+import {canonicalUses, checkUses, hasC, outsideConfigs, parseResolved, parseUses, placeUses, readUses, releaseUses, resolveUses, rootOf} from '../c/uses.mjs';
 import {outsideList} from '../c/list.mjs';
 import {fingerprint} from '../fingerprints.mjs';
 import {relevant} from '../input-patterns.mjs';
@@ -179,6 +179,42 @@ test('each use is put where Ammon reads it, cloned or pulled, and named to Ammon
     await assert.rejects(placeUses([{repo: 'ix/ix', from: 'outside', sha: sha(6)}], {folder, clone, pull, get: missing, base}), /names the config folder outside\/nothere, which isn't a folder there/);
     const leaving = forge({outsideBranch: sha(6), outside: 'mbedtls config ../src\n', rootFiles}).get;
     await assert.rejects(placeUses([{repo: 'ix/ix', from: 'outside', sha: sha(6)}], {folder, clone, pull, get: leaving, base}), /config folder \.\.\/src leaves release\//);
+  } finally { fs.rmSync(folder, {recursive: true, force: true}); }
+});
+
+// A world component that isn't the root releases against its uses (c/build.mjs, ORD-1171): the
+// world's list and outside pins, resolved and placed as its pull request's check does, with no
+// companions.
+test("a non-root component's release takes its uses from the world's list, its mains and the outside pins", async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'c-release-uses-'));
+  try {
+    const {get} = forge({
+      list: `ix/logline v0.1.4 ${digest(7)}\n`,
+      repos: {
+        'ix/platform': {name: 'ix/platform', main: sha(1), uses: {[sha(1)]: 'ix/logline\n'}},
+        'ix/logline': {name: 'ix/logline', main: sha(2), uses: {'v0.1.4': 'pcre2\n'}},
+      },
+      outsideBranch: sha(6), outside: 'pcre2 url https://artifacts.test/pcre2.tar.gz\n',
+    });
+    const cloned = [], pulled = [];
+    const clone = async (repos, root) => {
+      for (const {repo, sha: at} of repos) {
+        cloned.push(`${repo}@${at.slice(0, 1)}`);
+        fs.mkdirSync(path.join(root, ...repo.split('/'), 'include'), {recursive: true});
+      }
+    };
+    const pull = async (list, into) => {
+      pulled.push(fs.readFileSync(list, 'utf8'));
+      fs.mkdirSync(path.join(into, 'ix', 'logline', 'include'), {recursive: true});
+    };
+    const args = await releaseUses({repo: 'ix/source', text: 'ix/platform\n', token: 't', folder, pull, clone, get, base, log: () => {}});
+    assert.deepEqual(cloned, ['ix/platform@1']);
+    assert.deepEqual(pulled, [`ix/logline v0.1.4 ${digest(7)}\n`]);
+    assert.deepEqual(args, ['--outside', path.join(folder, 'outside.pin'),
+      '--with', `ix/logline=${path.join(folder, 'pulled', 'ix', 'logline')}`,
+      '--with', `ix/platform=${path.join(folder, 'git', 'ix', 'platform')}`]);
+    // A uses file that names nothing places nothing.
+    assert.deepEqual(await releaseUses({repo: 'ix/source', text: '# none yet\n', token: 't', folder, pull, clone, get, base}), []);
   } finally { fs.rmSync(folder, {recursive: true, force: true}); }
 });
 
