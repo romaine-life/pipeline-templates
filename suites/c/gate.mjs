@@ -7,13 +7,12 @@
 //    (`ammon . --name romaine-life/ammon --no-tests`): a development build, out/debug/bin.
 // 2. The pull request's Ammon installs the toolchain it pins (`ammon toolchain --pin`), libclang
 //    included, in the machine's home.
-// 3. The world's root, ix/ix at main (checked out by the workflow into worldCheckout): the pinned
-//    Ammon pulls every component release/components lists (`ammon pull`, with the job's read token,
-//    since a job's own token gets 401 from the package registry: kb forgejo-job-token-limits) into a
-//    warm folder (world.mjs takeWorldFolder).
-// 4. The pull request's Ammon builds the world as Ammon's README says a rules change is tried:
-//    `ammon . --name ix --components <folder> --outside release/outside.pin --check-all`. A file
-//    that doesn't parse, or any finding, fails the job.
+// 3. The pull request's Ammon builds the world's root, ix/ix at main (checked out by the workflow
+//    into worldCheckout), as Ammon's README says a rules change is tried:
+//    `ammon . --name ix --components release/components --outside release/outside.pin --check-all`.
+//    It takes every listed component from its home's component store, unpacking what isn't there
+//    with the job's read token (a job's own token gets 401 from the package registry: kb
+//    forgejo-job-token-limits). A file that doesn't parse, or any finding, fails the job.
 //
 // It reads the house store and never writes to it: the Ammon under change made these steps, so
 // nothing it builds may stand in for a released Ammon's (kb c-world-ci-placement-and-cache ruling
@@ -28,7 +27,7 @@ import {currentRepository} from '../lib.mjs';
 import {note, span} from '../rust/measure.mjs';
 import {ammonToolchainPin, guardLines, installToolchain, runAmmon, setupAmmon} from './ammon.mjs';
 import {phase, sanitizerEnv} from './test.mjs';
-import {ammonJob, pullComponents, takeWorldFolder, worldArgs, worldOutside} from './world.mjs';
+import {ammonJob, worldArgs, worldEnv, worldOutside} from './world.mjs';
 import {ammonRepository, gatesWorld, listFile} from './list.mjs';
 
 // The repository whose pull requests the world gates, Ammon's (list.mjs, which the scope job reads).
@@ -44,7 +43,7 @@ export const ammonBuildArgs = repository => ['.', '--name', repository, '--no-te
 export const builtAmmon = (root, repository, platform = process.platform) =>
   path.join(root, 'out', 'debug', 'bin', `${String(repository).replace('/', '.')}${platform === 'win32' ? '.exe' : ''}`);
 // The world's build, every component's house checks with it.
-export const gateArgs = ({folder, outside}) => worldArgs({name: worldRootName.split('/').pop(), folder, outside, checkAll: true});
+export const gateArgs = ({outside, server}) => worldArgs({name: worldRootName.split('/').pop(), outside, checkAll: true, server});
 
 // Every run here reads the store alone: no --store-token, whatever the job's identity.
 export const readOnly = async () => ({args: [], stop() {}});
@@ -75,15 +74,15 @@ export async function gate({platform = process.platform, root = process.cwd()} =
   if (!fs.existsSync(path.join(world, listFile))) throw new Error(`${worldRootName} isn't checked out in ${worldCheckout}: it has no ${listFile}`);
   await ammonJob(`c world gate ${platform}`, async failures => {
     const {ammon: pinned, home} = await setupAmmon({phase, cwd: world});
-    const env = sanitizerEnv(platform);
-    const ammonRun = async (label, ammon, args, {cwd, pull = false, folder = null} = {}) => {
-      console.log(`\n== ${label}: ${pull ? 'ammon pull' : `${ammon} ${args.join(' ')}`}`);
+    const env = worldEnv(sanitizerEnv(platform));
+    const ammonRun = async (label, ammon, args, {cwd} = {}) => {
+      console.log(`\n== ${label}: ${ammon} ${args.join(' ')}`);
       const at = Date.now();
-      const result = pull ? await pullComponents(pinned, {folder, env, cwd}) : await runAmmon(ammon, args, {cwd, env, writer: readOnly});
+      const result = await runAmmon(ammon, args, {cwd, env, writer: readOnly});
       const end = Date.now();
-      span(pull ? 'fetch' : 'build and test', label, at, end);
+      span('build and test', label, at, end);
       note({kind: 'ammon', label, start: at, end, status: result.status, steps: result.steps, summary: result.summary});
-      if (!pull) for (const line of guardLines(result)) console.log(line);
+      for (const line of guardLines(result)) console.log(line);
       if (result.summary?.refused) failures.push(`${label} (the cache is cold: Ammon refused ${result.summary.refused} steps, kb run-build)`);
       else if (result.status !== 0) failures.push(`${label} (ammon exited ${result.status})`);
       return result;
@@ -97,12 +96,8 @@ export async function gate({platform = process.platform, root = process.cwd()} =
     const toolchain = await phase('fetch', 'toolchain', () => installToolchain(home, ammonToolchainPin(ammon)));
     console.log(`the pull request's Ammon: ${ammon}; its toolchain ${toolchain.fetched ? 'fetched into' : 'kept in'} ${toolchain.dir}`);
 
-    // 3 and 4: the world, pulled, and built with every component's checks by the Ammon under change.
-    const slot = takeWorldFolder(worldRootName, 'gate'), {folder} = slot;
-    process.once('exit', () => slot.give(true));
-    const pulled = await ammonRun('pull the components', pinned, [], {cwd: world, pull: true, folder});
-    if (pulled.status !== 0) return slot.give(false);
-    const result = await ammonRun('the world, with every component checked', ammon, gateArgs({folder, outside: worldOutside(world)}), {cwd: world});
+    // 3: the world, built with every component's checks by the Ammon under change.
+    const result = await ammonRun('the world, with every component checked', ammon, gateArgs({outside: worldOutside(world)}), {cwd: world});
     console.log(gateLine(result.steps));
     note({kind: 'check', name: 'world gate', status: result.status === 0 ? 'passed' : 'failed', note: gateLine(result.steps).replace(/^the world gate: /, '')});
   });

@@ -41,10 +41,10 @@ test("the pull request's Ammon is its program alone, built as its own check name
 
 test('the world is built as Ammon says a rules change is tried: the root ix, every component checked', () => {
   assert.equal(worldRootName, 'ix/ix');
-  assert.deepEqual(gateArgs({folder: '/f', outside: '/w/release/outside.pin'}),
-    ['.', '--name', 'ix', '--components', '/f', '--outside', '/w/release/outside.pin', '--check-all']);
+  assert.deepEqual(gateArgs({outside: '/w/release/outside.pin', server: 'https://f'}),
+    ['.', '--name', 'ix', '--components', 'release/components', '--registry', 'https://f', '--outside', '/w/release/outside.pin', '--check-all']);
   // No --test-all: the gate is the checks; the world's batch runs every component's tests.
-  assert.ok(!gateArgs({folder: '/f', outside: null}).includes('--test-all'));
+  assert.ok(!gateArgs({outside: null}).includes('--test-all'));
 });
 
 test('the gate reads the house store and never writes it: no run gets --store-token', async () => {

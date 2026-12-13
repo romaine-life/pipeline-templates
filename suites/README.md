@@ -1068,11 +1068,12 @@ each job:
   commit's list). It then attests the release it builds in a `CI_WORLD_RELEASE_V1` line, as the
   Rust world's plan does, when the root releases with `release-c`.
 - **test-linux** and **test-windows**:
-  - Ammon pulls each listed digest into a warm folder kept on the runner, writing only the
-    files whose content changed. The folder is the job's alone while it builds (`takeWorldFolder`:
-    a slot taken by one rename, given back at the job's end, removed if its pull failed): the
-    world's release job and an ix/ix pull request's check-build once pulled different lists into
-    one folder at once and built against the wrong header (ORD-1072).
+  - Ammon builds from the root's list itself (`--components release/components`): it takes each
+    listed digest from its home's component store, keyed by content, unpacking a component once
+    per home and never again (romaine-life/ammon's README, The component store; ORD-1170). No job
+    holds a folder of components, so two jobs at once share the store's entries and can't build
+    against each other's (the world slots this replaced were ORD-1072's fix for that, and
+    ORD-1121's cause of a whole refetch after a killed job).
   - It builds every component, and runs the tests of those whose compiled inputs changed under
     ASan and UBSan, plus LeakSanitizer on Linux, then TSan on Linux.
   - The tests run with every tool a listed member's `test-tool-` topics select, set up for the

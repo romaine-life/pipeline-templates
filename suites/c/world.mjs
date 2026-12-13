@@ -8,8 +8,8 @@
 // world.mjs plan      (plan job) checks the batch against the commit, and attests the release it
 //                     builds in one CI_WORLD_RELEASE_V1 line, as world-release.mjs plan does, so
 //                     the root's release finds it the same way (prior-build.mjs findWorldRelease).
-// world.mjs test      (test jobs, Linux and Windows) Ammon pulls each component's digest into a
-//                     warm folder (writing only files whose content changed), builds them, and
+// world.mjs test      (test jobs, Linux and Windows) Ammon takes each listed component from its
+//                     home's component store (unpacking one only once per home), builds them, and
 //                     runs the tests of every component whose compiled inputs changed under ASan
 //                     and UBSan (LeakSanitizer too on Linux), then TSan on Linux. The allocator's
 //                     live-allocation check fails a test on both platforms. What it doesn't
@@ -31,7 +31,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {currentRepository, hash, kept, output, request, suiteCommit, suites} from '../lib.mjs';
+import {currentRepository, hash, output, request, suiteCommit, suites} from '../lib.mjs';
 import {measureFile, note, readRecords, span, startMeasure} from '../rust/measure.mjs';
 import {firstFillReasons, guardLines, runAmmon, setupAmmon, takesCheckAll, takesTestKey} from './ammon.mjs';
 import {costLines, costReport, phase, sanitizerEnv, testKey} from './test.mjs';
@@ -78,69 +78,20 @@ export function checkMoved(batch, components) {
   if (wrong.length) throw new Error(`${listFile} at ${batch.commit.slice(0, 12)} doesn't list these moves as the list input says: ${wrong.map(move => `${move.repo} ${move.to.version}`).join(', ')}`);
 }
 
-// Where a job keeps the components it pulled, warm between batches: folders a root and job, each
-// held by one job at a time. A runner runs several jobs at once, and a world batch's release job
-// and an ix/ix pull request's check-build both build the release, each from its own list; sharing
-// one folder, one pulled fzt-automate v0.1.270 over the other's v0.1.271 mid-build, and batch 6
-// compiled against the wrong header (ix/ix runs 524 and 528, ORD-1072).
-//
-// The folders are <slots>/slot-<n>. A job takes a free one by renaming it to
-// slot-<n>.taken-<pid>-<ms> (one rename, so two jobs never take the same one), or makes a new one
-// when none is free, and gives it back by renaming it home when it's done. A folder whose pull
-// failed is never given back, since Ammon writes a component's files before its marker: it's
-// removed. One taken more than a day ago belongs to a job that died, and is removed too. Ammon's
-// keys name a component by its logical name, never its folder, so any slot hits the same cache.
-export const worldSlots = (root, job) => kept(`c/world/${root.toLowerCase().replace('/', '.')}/${job}-slots`);
-const slotName = /^slot-(\d+)$/, takenName = /^slot-(\d+)\.taken-\d+-(\d+)$/;
-export function takeWorldFolder(root, job, {slots = worldSlots(root, job), now = Date.now(), pid = process.pid, log = console.log} = {}) {
-  const names = fs.readdirSync(slots);
-  for (const name of names) {
-    const taken = takenName.exec(name);
-    if (taken && now - Number(taken[2]) > 24 * 3600 * 1000) {
-      log(`world folder: removing ${name}, taken by a job that never gave it back`);
-      fs.rmSync(path.join(slots, name), {recursive: true, force: true});
-    }
-  }
-  const numbers = names.map(name => (slotName.exec(name) || takenName.exec(name))?.[1]).filter(Boolean).map(Number);
-  const free = names.filter(name => slotName.test(name)).sort((a, b) => Number(slotName.exec(a)[1]) - Number(slotName.exec(b)[1]));
-  const as = n => path.join(slots, `slot-${n}.taken-${pid}-${now}`);
-  let folder = null, slot = null;
-  for (const name of free) {
-    const n = Number(slotName.exec(name)[1]);
-    try { fs.renameSync(path.join(slots, name), as(n)); folder = as(n); slot = n; break; } catch { /* another job took it first */ }
-  }
-  if (!folder) {
-    for (slot = numbers.length ? Math.max(...numbers) + 1 : 1; ; slot++) {
-      try { fs.mkdirSync(as(slot)); folder = as(slot); break; } catch (error) { if (error.code !== 'EEXIST') throw error; }
-    }
-  }
-  log(`world folder: slot-${slot}${free.length ? '' : ' (new: no slot was free)'}`);
-  let done = false;
-  // Gives the folder back (ok) or removes it (a failed pull), once.
-  const give = (ok = true) => {
-    if (done) return;
-    done = true;
-    try {
-      if (ok) fs.renameSync(folder, path.join(slots, `slot-${slot}`));
-      else fs.rmSync(folder, {recursive: true, force: true});
-    } catch (error) { log(`world folder: slot-${slot} wasn't ${ok ? 'given back' : 'removed'}: ${error.message}`); }
-  };
-  return {folder, slot, give};
-}
-
 // The registry's token for Ammon's pull: the job's read token.
 const registryToken = (env = process.env) => env.PRIVATE_GIT_TOKEN || env.DEPENDENCY_TOKEN || '';
 
-// Ammon's pull of every listed component into folder, then the arguments that build the root
-// with them. Returns the pull's run.
-export async function pullComponents(ammon, {folder, env, cwd = process.cwd(), server = process.env.GITHUB_SERVER_URL || forgejo}) {
-  return runAmmon(ammon, ['pull', listFile, '--into', folder, '--registry', server], {cwd, env: {...env, AMMON_REGISTRY_TOKEN: registryToken()}});
-}
+// A world's build names its list, and Ammon takes each listed component from its home's component
+// store, unpacking what the store hasn't got (romaine-life/ammon's README, The component store;
+// ORD-1170). There is no folder of components for a job to take or give back: the store is keyed by
+// content, so two jobs at once share its entries and never write over each other's. The registry's
+// token goes in the build's environment, never on its command line.
+export const worldEnv = (env = {}) => ({...env, AMMON_REGISTRY_TOKEN: registryToken()});
 // A root carrying the world's outside list (release/outside.pin) builds every component's
 // libraries from it alone (`--outside`, ORD-154): worldOutside is its full path, or null.
 // checkAll: every component's house checks, not only the root's (an Ammon that takes --check-all,
 // ammon.mjs takesCheckAll), so no change reaches the world without passing them (ORD-1148).
-export const worldArgs = ({name, folder, outside = null, checkAll = false}) => ['.', '--name', name, '--components', folder, ...(outside ? ['--outside', outside] : []), ...(checkAll ? ['--check-all'] : [])];
+export const worldArgs = ({name, outside = null, checkAll = false, server = process.env.GITHUB_SERVER_URL || forgejo}) => ['.', '--name', name, '--components', listFile, '--registry', server, ...(outside ? ['--outside', outside] : []), ...(checkAll ? ['--check-all'] : [])];
 export const worldOutside = (cwd = process.cwd()) => fs.existsSync(path.join(cwd, outsideFile)) ? path.resolve(cwd, outsideFile) : null;
 
 // The role record (kb move-decides-role-needs-moving): each component's key from Ammon's step
@@ -297,26 +248,22 @@ export async function test({platform = process.platform} = {}) {
     const tools = memberTools(members, platform);
     const {ammon, release} = await setupAmmon({phase});
     const keyed = takesTestKey(release) ? memberTestKeys(members, platform) : [];
-    const env = {...sanitizerEnv(platform), ...testToolEnvironment(tools, platform)};
-    const slot = takeWorldFolder(repository, 'test'), {folder} = slot;
-    process.once('exit', () => slot.give(true));
+    const env = worldEnv({...sanitizerEnv(platform), ...testToolEnvironment(tools, platform)});
     const firstFill = await batchFirstFill();
-    const ammonRun = async (label, args, {pull = false} = {}) => {
+    const ammonRun = async (label, args) => {
       console.log(`\n== ${label}: ammon ${args.join(' ')}`);
       const at = Date.now();
-      const result = pull ? await pullComponents(ammon, {folder, env}) : await runAmmon(ammon, args, {env, release});
+      const result = await runAmmon(ammon, args, {env, release});
       const end = Date.now();
-      span(pull ? 'fetch' : 'build and test', label, at, end);
+      span('build and test', label, at, end);
       note({kind: 'ammon', label, start: at, end, status: result.status, steps: result.steps, summary: result.summary});
-      if (!pull) for (const line of guardLines(result, firstFill)) console.log(line);
+      for (const line of guardLines(result, firstFill)) console.log(line);
       if (result.summary?.refused) failures.push(`${label} (the cache is cold: Ammon refused ${result.summary.refused} steps, kb run-build)`);
       else if (result.status !== 0) failures.push(`${label} (ammon exited ${result.status})`);
-      else if (!pull) note({kind: 'change-cost', label, ...changeCost(batch, result)});
+      else note({kind: 'change-cost', label, ...changeCost(batch, result)});
       return result;
     };
-    const pulled = await ammonRun('pull the components', ['pull', listFile, '--into', folder], {pull: true});
-    if (pulled.status !== 0) return slot.give(false);
-    const args = [...worldArgs({name, folder, outside: worldOutside(), checkAll: takesCheckAll(release)}), '--test-all', ...keyed];
+    const args = [...worldArgs({name, outside: worldOutside(), checkAll: takesCheckAll(release)}), '--test-all', ...keyed];
     await ammonRun(linux ? 'build, and tests under ASan, LSan and UBSan' : 'build, and tests under ASan and UBSan', args);
     if (linux) await ammonRun('tests under TSan', [...args, '--sanitize', 'thread']);
   });

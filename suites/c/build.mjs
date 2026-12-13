@@ -4,11 +4,11 @@
 // stamped with the release's VERSION, BUILD_TIME and SOURCE_SHA through one generated unit
 // (`--stamp`), so a new stamp recompiles that unit and relinks, and nothing else.
 //
-// A world's root (it holds release/components, c/world.mjs) builds with its components, pulled
-// by their digests into a warm folder, and leaves the role record (record.json) beside the
-// program. In a world batch (C_WORLD_BATCH, from c/world.mjs release), a build whose program link
-// inputs are the root's last release's leaves world-unchanged.json alone in dist: nothing
-// compiled changed, so no release follows (ORD-127's rule, ORD-136).
+// A world's root (it holds release/components, c/world.mjs) builds with its components, which
+// Ammon takes by their digests from its home's component store, and leaves the role record
+// (record.json) beside the program. In a world batch (C_WORLD_BATCH, from c/world.mjs release), a
+// build whose program link inputs are the root's last release's leaves world-unchanged.json alone
+// in dist: nothing compiled changed, so no release follows (ORD-127's rule, ORD-136).
 //
 // Signing is the release's (release/sign-linux.mjs), on the files it publishes. Only the Ammon
 // ix/ix's release/ammon.pin names builds a release: a build its report says another Ammon made
@@ -23,7 +23,7 @@ import {note, span} from '../rust/measure.mjs';
 import {checkBuiltBy, guardLines, runAmmon, setupAmmon} from './ammon.mjs';
 import {phase} from './test.mjs';
 import {checkShipped, shippedFiles} from './shipped.mjs';
-import {lastRecord, listFile, pullComponents, recordName, roleRecord, unchanged, unchangedFile, takeWorldFolder, worldArgs, worldOutside} from './world.mjs';
+import {lastRecord, listFile, recordName, roleRecord, unchanged, unchangedFile, worldArgs, worldEnv, worldOutside} from './world.mjs';
 
 const repository = currentRepository(), name = repository.split('/').pop();
 const version = process.env.VERSION, sha = process.env.GITHUB_SHA;
@@ -37,18 +37,8 @@ const measured = async (label, kind, run) => {
   note({kind: 'ammon', label, start: at, end, status: result.status, steps: result.steps, summary: result.summary});
   return result;
 };
+// A world's root names its list, and Ammon takes the components from its store (world.mjs worldArgs).
 const world = fs.existsSync(listFile);
-// The world's folder is this job's alone while it builds (world.mjs takeWorldFolder), given back when
-// the job ends, or removed if its pull failed.
-const slot = world ? takeWorldFolder(repository, 'release') : null, folder = slot?.folder ?? null;
-if (slot) process.once('exit', () => slot.give(true));
-if (world) {
-  const pulled = await measured('pull the components', 'fetch', () => pullComponents(ammon, {folder, env}));
-  if (pulled.status !== 0) {
-    slot.give(false);
-    throw new Error(`Ammon's pull of ${listFile} exited ${pulled.status}`);
-  }
-}
 const stamps = [`VERSION=${version}`, `BUILD_TIME=${process.env.BUILD_TIME}`, `SOURCE_SHA=${sha}`].flatMap(stamp => ['--stamp', stamp]);
 // A component that isn't a world's root (ix/source, ORD-1171) builds against its uses, the world's
 // list and outside pins and its change's companions, placed as its pull request's check places
@@ -63,9 +53,9 @@ const withUses = !world && fs.existsSync(usesFile) ? await (async () => {
   process.once('exit', () => fs.rmSync(usesFolder, {recursive: true, force: true}));
   return measured('place the uses', 'fetch', async () => releaseUses({repo: repository, text: fs.readFileSync(usesFile, 'utf8'), companions: parseCompanions(), token, folder: usesFolder, pull}));
 })() : [];
-const args = [...(world ? worldArgs({name, folder, outside: worldOutside()}) : ['.', '--name', name, ...withUses]), '--profile', 'release', '--no-tests', ...stamps];
+const args = [...(world ? worldArgs({name, outside: worldOutside()}) : ['.', '--name', name, ...withUses]), '--profile', 'release', '--no-tests', ...stamps];
 console.log(`ammon ${args.join(' ')}`);
-const built = await measured('release build', 'compile', () => runAmmon(ammon, args, {env}));
+const built = await measured('release build', 'compile', () => runAmmon(ammon, args, {env: world ? worldEnv(env) : env}));
 for (const line of guardLines(built)) console.log(line);
 if (built.summary?.refused) throw new Error(`Ammon refused the release build: the cache is cold (${built.summary.refused} steps with no cause it could see, kb run-build)`);
 if (built.status !== 0) throw new Error(`Ammon's release build exited ${built.status}`);
