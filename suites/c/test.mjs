@@ -16,14 +16,15 @@
 //    so the suite needs nothing more for it. On Linux, LeakSanitizer is on too, for leaks in
 //    outside libraries and the OS layer; Windows has none (the pinned llvm-mingw's ASan answers
 //    detect_leaks=1 with "not supported on this platform", found by this suite 2026-12-08).
-// 3. clang-tidy on every source file Ammon compiled, with the suite's checks (.clang-tidy),
-//    every warning an error.
-// 4. On a world component (a repository of the ix organization) alone: the house checks are
+// 3. On a world component (a repository of the ix organization) alone: the house checks are
 //    Ammon's own build steps (kb c-checks-are-part-of-ammons-build, ORD-1137), run by step 2 on
-//    every component with a prefix file, so the suite runs no checker of its own. C outside the
-//    world (Ammon, anvil) carries no prefix file and isn't held to the house rules, as clang
-//    itself isn't. Each use the uses file names is checked against the headers Ammon saw read.
-// 5. On Linux, the tests again under ThreadSanitizer (`--sanitize thread`), which Windows lacks.
+//    every component with a prefix file, so the suite runs no checker of its own. clang-tidy is
+//    gone too: the checks of it that earned their place are house rules in Ammon (ORD-1137 Q-9,
+//    ORD-1143), the rest covered by clang's warnings, the sanitizers and the nightly's analyzer.
+//    C outside the world (Ammon, anvil) carries no prefix file and isn't held to the house
+//    rules, as clang itself isn't. Each use the uses file names is checked against the headers
+//    Ammon saw read.
+// 4. On Linux, the tests again under ThreadSanitizer (`--sanitize thread`), which Windows lacks.
 //
 // Every phase is timed, Ammon's steps with it, and the job ends with where its time went and a
 // `C_COST_V1 <json>` line (the cost line a world batch's jobs print, rust/measure.mjs, ORD-125).
@@ -31,8 +32,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {spawn} from 'node:child_process';
-import {buildJobs, childEnvironment, currentRepository, kept, request} from '../lib.mjs';
+import {buildJobs, currentRepository, kept, request} from '../lib.mjs';
 import {elapsed} from '../progress.mjs';
 import {machineSummary, phaseTimes, readRecords, span, startMeasure, note, measureFile} from '../rust/measure.mjs';
 import {eventFirstFill, guardLines, runAmmon, setupAmmon, takesMachineHome, takesTestKey} from './ammon.mjs';
@@ -44,7 +44,6 @@ import {testToolDefs} from '../conventions.mjs';
 import {platformTools, testToolEnvironment} from '../rust/tools.mjs';
 
 
-const here = path.dirname(fileURLToPath(import.meta.url));
 const linux = process.platform === 'linux';
 
 // The sanitizers' settings for a test run: every finding printed with its stack; LeakSanitizer on
@@ -55,19 +54,6 @@ export const sanitizerEnv = (platform = process.platform) => ({
   TSAN_OPTIONS: 'halt_on_error=1:second_deadlock_stack=1',
 });
 
-// The source files of a compile_commands.json that are the repository's own (not generated
-// into out/), each once, relative to root.
-export function ownSources(commands, root) {
-  const files = new Set();
-  for (const entry of commands) {
-    const file = path.resolve(entry.directory || root, entry.file);
-    const rel = path.relative(root, file).replaceAll('\\', '/');
-    if (rel.startsWith('../') || rel.startsWith('out/') || path.isAbsolute(rel)) continue;
-    files.add(rel);
-  }
-  return [...files].sort();
-}
-
 // Every world component carries a `prefix` file at its root: one line, its names' prefix (such as
 // gtabs_), empty for one whose names take none (ix/base). Ammon's house checks read it, so a world
 // repository without one is refused rather than slipping the prefix rule by leaving it out.
@@ -75,8 +61,7 @@ export function ownSources(commands, root) {
 export const prefixFile = 'prefix';
 // A world component is a repository of the world's owner (ix, list.mjs worldComponent). Only a
 // world component carries a prefix file and is held to the house checks (kb
-// c-world-zones-and-rules); C past the fence (romaine-life/ammon, anvil) keeps clang-tidy and the
-// sanitizers.
+// c-world-zones-and-rules); C past the fence (romaine-life/ammon, anvil) keeps the sanitizers.
 export {worldOwners, worldComponent, worldRoot};
 // A run that ran no test, where tests are the bar: every repository's but a world root's.
 export const untested = (repository, result) => !worldRoot(repository) && !result.steps.some(step => step.step === 'test');
@@ -89,33 +74,6 @@ export function prefixProblem(repository, root) {
   if (lines.length > 1) return `${prefixFile} (one line, the names' prefix; ${repository}'s has ${lines.length})`;
   if (lines.length && /\s/.test(lines[0].trim())) return `${prefixFile} (a prefix has no spaces: ${lines[0].trim()})`;
   return null;
-}
-
-// clang-tidy on each file, `jobs` at once; resolves to the files that failed.
-function tidy(clangTidy, files, {root, jobs}) {
-  const config = path.join(here, '.clang-tidy'), failed = [];
-  let next = 0, running = 0;
-  return new Promise(resolve => {
-    const start = () => {
-      if (next >= files.length && running === 0) return resolve(failed);
-      while (running < jobs && next < files.length) {
-        const file = files[next++];
-        running++;
-        const child = spawn(clangTidy, ['-p', path.join(root, 'out'), `--config-file=${config}`, '--quiet', file], {cwd: root, env: childEnvironment(), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true});
-        let text = '';
-        child.stdout.on('data', chunk => { text += chunk; });
-        child.stderr.on('data', chunk => { text += chunk; });
-        child.on('close', status => {
-          const lines = text.split(/\r?\n/).filter(line => line.trim() && !/^\d+ warnings? generated\.$/.test(line.trim()));
-          if (status !== 0) failed.push(file);
-          if (status !== 0 || lines.length) process.stdout.write(`${status === 0 ? '' : `clang-tidy: ${file}\n`}${lines.join('\n')}\n`);
-          running--;
-          start();
-        });
-      }
-    };
-    start();
-  });
 }
 
 // An Ammon run's use of the house store, from an Ammon that reports it (romaine-life/ammon#44,
@@ -219,7 +177,7 @@ async function main() {
     // Linux, ConPTY on Windows.
     const tools = platformTools(config().c?.testTools);
     const jobs = buildJobs();
-    const {ammon, toolchain, release, env: homeVars} = await setupAmmon({phase, cwd: root,
+    const {ammon, release, env: homeVars} = await setupAmmon({phase, cwd: root,
       home: pin => process.env.AMMON_HOME || kept(ammonHomeName(process.env, takesTestKey(pin) ? [] : tools))});
     const keyed = takesTestKey(release) ? testKey(name, tools, takesMachineHome(release) && !!process.env.CI_SERVICE_NETWORK) : [];
     const env = {...homeVars, ...sanitizerEnv(), ...testToolEnvironment(tools)};
@@ -266,26 +224,6 @@ async function main() {
       if (seen.unnamed.length && !worldRoot(repository)) failures.push(`${usesFile} (${name} reads headers of ${seen.unnamed.join(', ')}, which its ${usesFile} doesn't name)`);
       if (seen.unread.length) console.log(`::warning title=A use never read::${name}'s ${usesFile} names ${seen.unread.join(', ')}, whose headers nothing it compiled read`);
     }
-
-    // clang-tidy, from the compile commands Ammon writes for the program's build.
-    await phase('check', 'clang-tidy', async () => {
-      const commandsFile = path.join(root, 'out', 'compile_commands.json');
-      if (!fs.existsSync(commandsFile)) {
-        failures.push(`clang-tidy (${release.name} wrote no out/compile_commands.json)`);
-        note({kind: 'check', name: 'clang-tidy', status: 'not run', note: 'no out/compile_commands.json from Ammon'});
-        return;
-      }
-      const files = ownSources(JSON.parse(fs.readFileSync(commandsFile, 'utf8')), root);
-      console.log(`\n== clang-tidy: ${files.length} files`);
-      if (!files.length) {
-        failures.push('clang-tidy (the compile commands name none of the repository\'s files)');
-        note({kind: 'check', name: 'clang-tidy', status: 'failed', files: 0, failed: []});
-        return;
-      }
-      const failed = await tidy(path.join(toolchain.dir, 'bin', `clang-tidy${process.platform === 'win32' ? '.exe' : ''}`), files, {root, jobs: Number(jobs)});
-      if (failed.length) failures.push(`clang-tidy (${failed.length} of ${files.length} files)`);
-      note({kind: 'check', name: 'clang-tidy', status: failed.length ? 'failed' : 'passed', files: files.length, failed});
-    });
 
     if (linux) await ammonRun('tests under TSan', [...common, '--sanitize', 'thread']);
   } catch (error) {

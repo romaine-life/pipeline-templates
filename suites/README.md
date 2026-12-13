@@ -1004,9 +1004,6 @@ without the services never stands in for a run with them. tuimail's live tests a
     define `AMMON_TEST`; the allocator then lists what is still live at exit and the test exits
     non-zero.
   - A run that builds nothing, or runs no test, fails.
-- **clang-tidy** on every source file in Ammon's `out/compile_commands.json`, with the suite's
-  checks (`c/.clang-tidy`, every warning an error). A repository carries no `.clang-tidy`
-  of its own.
 - **The house checks** (kb c-world-zones-and-rules, c-checks-are-part-of-ammons-build) are
   Ammon's own build steps: the build above checks every world component with a `prefix` file.
   The suite runs no checker of its own (c-checker retired, ORD-1143).
