@@ -18,12 +18,11 @@
 //    detect_leaks=1 with "not supported on this platform", found by this suite 2026-12-08).
 // 3. clang-tidy on every source file Ammon compiled, with the suite's checks (.clang-tidy),
 //    every warning an error.
-// 4. On a world component (a repository of the ix organization) alone: the house checker
-//    (ORD-131; kb c-world-zones-and-rules), c-checker at the commit checker.mjs pins, on the
-//    component's own files with their compile commands, and its prefix file. C outside the world
-//    (Ammon, c-checker, anvil) keeps clang-tidy and the sanitizers but isn't held to the house
-//    rules, as clang itself isn't. Each use the uses file names is checked against the headers
-//    Ammon saw read.
+// 4. On a world component (a repository of the ix organization) alone: the house checks are
+//    Ammon's own build steps (kb c-checks-are-part-of-ammons-build, ORD-1137), run by step 2 on
+//    every component with a prefix file, so the suite runs no checker of its own. C outside the
+//    world (Ammon, anvil) carries no prefix file and isn't held to the house rules, as clang
+//    itself isn't. Each use the uses file names is checked against the headers Ammon saw read.
 // 5. On Linux, the tests again under ThreadSanitizer (`--sanitize thread`), which Windows lacks.
 //
 // Every phase is timed, Ammon's steps with it, and the job ends with where its time went and a
@@ -32,20 +31,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {spawn, spawnSync} from 'node:child_process';
-import {buildJobs, childEnvironment, currentRepository, kept, request, run} from '../lib.mjs';
+import {spawn} from 'node:child_process';
+import {buildJobs, childEnvironment, currentRepository, kept, request} from '../lib.mjs';
 import {elapsed} from '../progress.mjs';
 import {machineSummary, phaseTimes, readRecords, span, startMeasure, note, measureFile} from '../rust/measure.mjs';
 import {eventFirstFill, guardLines, runAmmon, setupAmmon, takesMachineHome, takesTestKey} from './ammon.mjs';
 import {canonicalUses, checkUses, parseResolved, parseUses, placeUses, readUses, resolveUses, server, usesFile} from './uses.mjs';
 import {worldComponent, worldOwners, worldRoot} from './list.mjs';
 import {parseCompanions} from '../companions.mjs';
-import {buildChecker, checkerArgs, checkerHome, checkerPin, checkerSource, componentFiles} from './checker.mjs';
 import {config} from '../config.mjs';
 import {testToolDefs} from '../conventions.mjs';
 import {platformTools, testToolEnvironment} from '../rust/tools.mjs';
 
-export {checkerPin};
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const linux = process.platform === 'linux';
@@ -72,14 +69,14 @@ export function ownSources(commands, root) {
 }
 
 // Every world component carries a `prefix` file at its root: one line, its names' prefix (such as
-// gtabs_), empty for one whose names take none (ix/base). The house checker reads it, so a world
+// gtabs_), empty for one whose names take none (ix/base). Ammon's house checks read it, so a world
 // repository without one is refused rather than slipping the prefix rule by leaving it out.
 // Returns why it fails, or null.
 export const prefixFile = 'prefix';
 // A world component is a repository of the world's owner (ix, list.mjs worldComponent). Only a
-// world component carries a prefix file and is held to the house checker (kb
-// c-world-zones-and-rules); C past the fence (romaine-life/ammon, romaine-life/c-checker, anvil)
-// keeps clang-tidy and the sanitizers.
+// world component carries a prefix file and is held to the house checks (kb
+// c-world-zones-and-rules); C past the fence (romaine-life/ammon, anvil) keeps clang-tidy and the
+// sanitizers.
 export {worldOwners, worldComponent, worldRoot};
 // A run that ran no test, where tests are the bar: every repository's but a world root's.
 export const untested = (repository, result) => !worldRoot(repository) && !result.steps.some(step => step.step === 'test');
@@ -289,34 +286,6 @@ async function main() {
       if (failed.length) failures.push(`clang-tidy (${failed.length} of ${files.length} files)`);
       note({kind: 'check', name: 'clang-tidy', status: failed.length ? 'failed' : 'passed', files: files.length, failed});
     });
-
-    // The house checker (checker.mjs), on the files Ammon compiled, each parsed with its command
-    // from out/compile_commands.json. Built and its libclang fetched once per runner. On a world
-    // component alone (worldComponent): outside the world it is neither fetched nor run.
-    if (!worldComponent(repository)) {
-      console.log(`\n== house checker: skipped (${repository} is outside the world: the house rules hold in the ix organization's repositories, kb c-world-zones-and-rules)`);
-      note({kind: 'check', name: 'house checker', status: 'skipped', note: 'outside the world'});
-    } else {
-      const checkerEnv = {C_CHECKER_HOME: checkerHome()};
-      // On Windows it finds mingw's headers through the pinned toolchain's bin on PATH.
-      const pathKey = Object.keys(process.env).find(key => key.toUpperCase() === 'PATH') || 'PATH';
-      checkerEnv[pathKey] = `${path.join(toolchain.dir, 'bin')}${path.delimiter}${process.env[pathKey] || ''}`;
-      const checker = await phase('fetch', 'house checker', async () => {
-        const source = checkerSource();
-        const {checker: program, built: made} = await buildChecker(ammon, source, {env: homeVars, toolchain: toolchain.dir});
-        console.log(made ? `c-checker: built ${program}` : `c-checker: kept ${program}`);
-        run(program, ['fetch'], {env: checkerEnv});
-        return program;
-      });
-      await phase('check', 'house checker', async () => {
-        const args = checkerArgs(componentFiles(root));
-        console.log(`\n== house checker: c-checker ${args.join(' ')}`);
-        const result = spawnSync(checker, args, {cwd: root, stdio: 'inherit', env: childEnvironment(checkerEnv), windowsHide: true});
-        const status = result.error ? 'failed' : result.status === 0 ? 'passed' : 'failed';
-        if (status === 'failed') failures.push(`house checker (c-checker ${checkerPin.commit.slice(0, 12)} exited ${result.error ? result.error.message : result.status}${result.status === 2 ? ': a file couldn\'t be checked' : ''})`);
-        note({kind: 'check', name: 'house checker', status, files: args.filter(arg => /^(include|src|test)\//.test(arg)).length, failed: []});
-      });
-    }
 
     if (linux) await ammonRun('tests under TSan', [...common, '--sanitize', 'thread']);
   } catch (error) {
