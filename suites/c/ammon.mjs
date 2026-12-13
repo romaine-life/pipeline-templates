@@ -5,11 +5,10 @@
 // home, so no C job starts cold.
 //
 // Ammon's home (romaine-life/ammon's README, Using it; kb one-ammon-home-per-pc-no-junctions):
-// from v0.1.9 it is the machine's one home, the folder named in %ProgramData%\ammon\home on a
-// home PC (home-sync writes it) or /etc/ammon/home on the cluster runner (its sidecar writes it).
-// Ammon reads it itself and keeps its cache under its own cap, so a job sets no AMMON_HOME, no cap
-// and no prune of its own. An older Ammon (a pin from before v0.1.9) still gets a home of the
-// runner's own in AMMON_HOME, uncapped and pruned after each build (tendHome), as before.
+// the machine's one home, the folder named in %ProgramData%\ammon\home on a home PC (home-sync
+// writes it) or /etc/ammon/home on the cluster runner (its sidecar writes it). Ammon reads it
+// itself and keeps its cache under its own cap, its misses filled from the house store, so a job
+// sets no AMMON_HOME, no cap and no prune of its own (ORD-1144).
 //
 // Which Ammon (ORD-926; romaine-life/ammon's README, "Which Ammon"): one pin, ix/ix's
 // release/ammon.pin, read as the outside list is (list.mjs ammonFile, outsideList), names a
@@ -20,7 +19,7 @@
 //
 // The toolchain's pin lives in one place, Ammon's toolchain.pin, which Ammon takes into itself
 // when it is compiled and prints (`ammon toolchain --pin`): this file installs it as Ammon does
-// (AMMON_HOME/toolchain/<name>, its .ammon-sha256 naming the archive it came from).
+// (<home>/toolchain/<name>, its .ammon-sha256 naming the archive it came from).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -243,14 +242,6 @@ export function guardLines({summary, cold = []}, reasons = []) {
   return lines;
 }
 
-// A runner's Ammon cache has no size cap (kb warm-build-caches-not-size-limited: CI speed comes
-// first, so warm caches are never evicted to save disk). The 20G cap it had (ORD-411) was smaller
-// than one world pass stores (about 50 GB on Windows, 33 GB and 14 GB for Linux's ASan and TSan
-// passes), so each batch evicted the last one's entries and rebuilt nearly everything (ORD-1072).
-// AMMON_CACHE_CAP on the runner still overrides it.
-// An Ammon from machineHomeRelease on has its own cap and reads neither.
-export const runnerCacheCap = 'none';
-
 // The first Ammon release whose home is the machine's (ORD-1136): the folder named in the file
 // `home` in %ProgramData%\ammon (Windows) or /etc/ammon. It reads no AMMON_HOME or
 // AMMON_CACHE_CAP and refuses to build without the file.
@@ -271,70 +262,6 @@ export function machineHome({platform = process.platform, env = process.env, rea
   if (!home) throw new Error(`${file} names no folder: an Ammon from ${machineHomeRelease} refuses to build without one`);
   return home;
 }
-// The environment a job's Ammon runs take for its home: AMMON_HOME for an older Ammon, nothing
-// for one that reads the machine's home.
-export const homeEnv = (release, home) => takesMachineHome(release) ? {} : {AMMON_HOME: home};
-
-// What bounds the disk instead: only what no build uses again is removed (kb
-// ci-node-disk-warm-caches-stay). Every hit marks its entry, and a world batch hits everything the
-// world still uses, so an entry no build has used in a day of activity is superseded. Idle time
-// isn't activity: a gap of more than an hour between a home's builds doesn't count toward the day,
-// so a quiet weekend never empties a home. Each home keeps its builds' clock in pruneFile: {last:
-// when its last build ended, gaps: [[from, to]] the idle spells still within reach, pruned: when it
-// was last pruned}, all in ms. A home is pruned at most once an hour, after a build.
-export const pruneFile = 'ci-prune.json';
-export const pruneKeep = 24 * 3600 * 1000, pruneIdle = 3600 * 1000, pruneEvery = 3600 * 1000;
-export function readClock(home) {
-  try {
-    const clock = JSON.parse(fs.readFileSync(path.join(home, pruneFile), 'utf8'));
-    const gaps = Array.isArray(clock.gaps) ? clock.gaps.filter(gap => Array.isArray(gap) && gap.length === 2 && gap.every(Number.isFinite)) : [];
-    return {last: Number(clock.last) || 0, pruned: Number(clock.pruned) || 0, gaps};
-  } catch { return {last: 0, pruned: 0, gaps: []}; }
-}
-// The clock after a build that ran from start to end: the idle spell before it, if any, recorded.
-export function tick(clock, start, end) {
-  const gaps = [...clock.gaps];
-  if (clock.last && start - clock.last > pruneIdle) gaps.push([clock.last, start]);
-  return {...clock, last: Math.max(clock.last, end), gaps};
-}
-// How old an entry may be at now and still have been used within keep of activity: keep plus each
-// idle spell since. Spells older than that are dropped from the clock.
-export function pruneAge(clock, now, keep = pruneKeep) {
-  let age = keep;
-  const kept = [];
-  for (const [from, to] of [...clock.gaps].sort((a, b) => b[1] - a[1])) {
-    if (to < now - age) break;
-    age += to - from;
-    kept.unshift([from, to]);
-  }
-  return {age, gaps: kept};
-}
-function writeClock(home, clock) {
-  try {
-    const file = path.join(home, pruneFile), part = `${file}.${process.pid}`;
-    fs.writeFileSync(part, JSON.stringify(clock));
-    fs.renameSync(part, file);
-  } catch (error) { console.log(`Ammon's prune clock in ${home} wasn't written: ${error.message}`); }
-}
-// After a build in home: its clock moved on and, once an hour, `ammon cache prune --older-than` the
-// age a day of activity gives. A prune that fails is reported and never fails the job. prune is
-// spawnSync's shape. Returns {age, pruned}, or null for a home that doesn't exist.
-export function tendHome(ammon, home, {start, end = Date.now(), env = {}, prune = spawnSync, log = console.log} = {}) {
-  if (!home || !fs.existsSync(home)) return null;
-  const ticked = tick(readClock(home), start ?? end, end);
-  const {age, gaps} = pruneAge(ticked, end), clock = {...ticked, gaps};
-  const due = end - clock.pruned >= pruneEvery;
-  if (due) {
-    clock.pruned = end;
-    const older = `${Math.ceil(age / 1000)}s`;
-    const ran = prune(ammon, ['cache', 'prune', '--older-than', older], {env: childEnvironment({...env, AMMON_HOME: home}), encoding: 'utf8', windowsHide: true});
-    const said = `${ran.stdout || ''}${ran.stderr || ''}`.trim();
-    log(ran.status === 0 ? said : `ammon cache prune --older-than ${older} exited ${ran.status}: ${said || ran.error?.message || ''}`);
-  }
-  writeClock(home, clock);
-  return {age, pruned: due};
-}
-
 // The house build cache (ORD-1075; romaine-life/ammon's README, The house store): every build
 // reads upstairspc's `ammon cache serve` after its own home, at the address the machine names
 // (/etc/ammon/store on the cluster runner, %ProgramData%\ammon\store on a home PC), and only CI's
@@ -391,27 +318,19 @@ export async function storeWriter(release, {env = process.env, mint = mintStoreT
 }
 
 // One Ammon run, its output passed through as it comes, and its report read: {status, steps,
-// summary}. env carries the home's environment (homeEnv): with AMMON_HOME in it (an Ammon before
-// machineHomeRelease), the run is uncapped and a build (not a pull) tends that home after it
-// (tendHome); without, Ammon keeps its own home. Given the pin's release, it writes the house build
-// cache when this job may (storeWriter).
+// summary}. Ammon keeps its own home, the machine's. Given the pin's release, it writes the house
+// build cache when this job may (storeWriter).
 export async function runAmmon(ammon, args, {cwd = process.cwd(), env = {}, release = null, writer = storeWriter} = {}) {
   const report = path.join(fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'ammon-report-')), 'report.jsonl');
-  const ownHome = env.AMMON_HOME || null;
-  const capped = ownHome ? {AMMON_CACHE_CAP: process.env.AMMON_CACHE_CAP || runnerCacheCap, ...env} : env;
   const store = release && args[0] !== 'pull' ? await writer(release) : {args: [], stop() {}};
-  const start = Date.now();
   return new Promise((resolve, reject) => {
-    const child = spawn(ammon, [...args, ...store.args, '--report', report], {cwd, env: childEnvironment(capped), stdio: 'inherit', windowsHide: true});
+    const child = spawn(ammon, [...args, ...store.args, '--report', report], {cwd, env: childEnvironment(env), stdio: 'inherit', windowsHide: true});
     child.on('error', error => { store.stop(); reject(error); });
     child.on('close', status => {
       store.stop();
       let read = {steps: [], components: [], cold: [], summary: null};
       try { read = readReport(fs.readFileSync(report, 'utf8')); } catch { /* no report: Ammon stopped before writing one */ }
       fs.rmSync(path.dirname(report), {recursive: true, force: true});
-      if (ownHome && args[0] !== 'pull') {
-        try { tendHome(ammon, ownHome, {start, env: capped}); } catch (error) { console.log(`Tending Ammon's home failed: ${error.message}`); }
-      }
       resolve({status, ...read});
     });
   });
@@ -437,8 +356,7 @@ export function ammonToolchainPin(ammon) {
 }
 
 // The first Ammon release that takes --test-key COMPONENT=TEXT, a test tool in the keys of its
-// users' test runs alone (ORD-1072). With it, a job's home isn't named by its tools (c/test.mjs
-// ammonHomeName). The tag of a pin's release name: ammon-<tag>-<os>-x86_64.
+// users' test runs alone (ORD-1072). The tag of a pin's release name: ammon-<tag>-<os>-x86_64.
 export const testKeyRelease = 'v0.1.3';
 const tagParts = tag => /^v(\d+)\.(\d+)\.(\d+)$/.exec(tag)?.slice(1).map(Number) ?? null;
 // Whether the pin's release is tag or later; a name that isn't a release's is never.
@@ -458,20 +376,14 @@ export const takesCheckAll = release => releaseAtLeast(release, checkAllRelease)
 
 // The pinned Ammon ready to run on this runner, with the toolchain it pins, each kept.
 // phase(name, label, fn) times each (test.mjs's phase); cwd is the checkout it builds (whose own
-// release/ammon.pin, if any, it reads); home is the home's folder for an Ammon before
-// machineHomeRelease, or a function of the release that gives it (one from machineHomeRelease
-// takes the machine's, machine()). Returns {ammon, home, env: the runs' homeEnv, toolchain,
-// release: the pin's fields for this OS, pinned: resolveAmmon's, line: describe's}.
-// While the pin is older than machineHomeRelease, a runner that names a machine home gets the
-// toolchain there too: a program built from a newer Ammon's source reads that home and not
-// AMMON_HOME (Ammon's own tests, test/home.h), and the runner's home is new (ORD-1146). This goes
-// once the pin reaches machineHomeRelease.
-export async function setupAmmon({phase = (name, label, fn) => fn(), home = () => process.env.AMMON_HOME || kept('ammon'), cwd = process.cwd(), log = console.log, resolve = resolveAmmon, install = installAmmon, machine = machineHome, toolchainPin = ammonToolchainPin, installTools = installToolchain} = {}) {
+// release/ammon.pin, if any, it reads); machine gives the machine's home (machineHome).
+// Returns {ammon, home, toolchain, release: the pin's fields for this OS, pinned: resolveAmmon's,
+// line: describe's}.
+export async function setupAmmon({phase = (name, label, fn) => fn(), cwd = process.cwd(), log = console.log, resolve = resolveAmmon, install = installAmmon, machine = machineHome, toolchainPin = ammonToolchainPin, installTools = installToolchain} = {}) {
   const pinned = await phase('fetch', 'Ammon pin', () => resolve({cwd}));
   const release = ammonRelease(pinned.text);
-  if (takesMachineHome(release)) home = machine();
-  else if (typeof home === 'function') home = home(release);
-  log(`Ammon's home: ${home}${takesMachineHome(release) ? " (the machine's)" : ' (AMMON_HOME)'}`);
+  const home = machine();
+  log(`Ammon's home: ${home} (the machine's)`);
   const {ammon, fetched} = await phase('fetch', 'Ammon', () => install(release));
   log(fetched ? `Ammon: fetched ${release.name} into ${path.dirname(ammon)}` : `Ammon: kept ${ammon}`);
   const pin = toolchainPin(ammon), line = describe(release, pinned, pin);
@@ -479,13 +391,5 @@ export async function setupAmmon({phase = (name, label, fn) => fn(), home = () =
   const toolchain = await phase('fetch', 'toolchain', () => installTools(home, pin));
   log(toolchain.fetched ? `toolchain: fetched and unpacked into ${toolchain.dir}` : `toolchain: kept in ${toolchain.dir}`);
   if (toolchain.libclang) log(`toolchain: libclang in ${toolchain.libclang}`);
-  if (!takesMachineHome(release)) {
-    let named = null;
-    try { named = machine(); } catch { /* this runner names no machine home */ }
-    if (named && path.resolve(named) !== path.resolve(home)) {
-      const there = await phase('fetch', 'toolchain', () => installTools(named, pin));
-      log(`toolchain: ${there.fetched ? 'fetched and unpacked into' : 'kept in'} ${there.dir} too, the machine's home, for programs a newer Ammon's source builds`);
-    }
-  }
-  return {ammon, home, env: homeEnv(release, home), toolchain, release, pinned, line};
+  return {ammon, home, toolchain, release, pinned, line};
 }

@@ -75,8 +75,8 @@ export async function gate({platform = process.platform, root = process.cwd()} =
   if (!fs.existsSync(path.join(world, listFile))) throw new Error(`${worldRootName} isn't checked out in ${worldCheckout}: it has no ${listFile}`);
   await ammonJob(`c world gate ${platform}`, async failures => {
     const jobs = buildJobs();
-    const {ammon: pinned, home, env: homeVars} = await setupAmmon({phase, cwd: world});
-    const env = {...homeVars, ...sanitizerEnv(platform)};
+    const {ammon: pinned, home} = await setupAmmon({phase, cwd: world});
+    const env = sanitizerEnv(platform);
     const ammonRun = async (label, ammon, args, {cwd, pull = false, folder = null} = {}) => {
       console.log(`\n== ${label}: ${pull ? 'ammon pull' : `${ammon} ${args.join(' ')}`}`);
       const at = Date.now();

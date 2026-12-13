@@ -10,7 +10,7 @@ import {zipSync} from 'fflate';
 import {hash} from '../lib.mjs';
 import {fingerprint} from '../fingerprints.mjs';
 import {usesAmmon} from '../inputs.mjs';
-import {ammonPinned, ammonRelease, checkBuiltBy, eventFirstFill, firstFillReasons, guardLines, homeEnv, installAmmon, machineDir, machineHome, machineHomeRelease, mintStoreToken, pruneAge, pruneFile, readClock, readReport, resolveAmmon, runnerCacheCap, setupAmmon, storeRole, storeTokenRelease, storeWriter, checkAllRelease, takesCheckAll, takesMachineHome, takesStoreToken, takesTestKey, tendHome, testKeyRelease, tick} from '../c/ammon.mjs';
+import {ammonPinned, ammonRelease, checkBuiltBy, eventFirstFill, firstFillReasons, guardLines, installAmmon, machineDir, machineHome, machineHomeRelease, mintStoreToken, readReport, resolveAmmon, setupAmmon, storeRole, storeTokenRelease, storeWriter, checkAllRelease, takesCheckAll, takesMachineHome, takesStoreToken, takesTestKey, testKeyRelease} from '../c/ammon.mjs';
 
 const keeper = 'https://artifacts.home.romaine.life/general/snapshots/romaine-life/ammon/v1.2.0';
 const zipOf = (name, files) => Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([file, data]) => [`${name}/${file}`, Buffer.from(data)]))));
@@ -107,37 +107,6 @@ test("the pinned Ammon is in the C checks' fingerprints and a C release's", asyn
   assert.equal(usesAmmon('release', {release: {toolchains: ['c']}}), true);
   assert.equal(usesAmmon('release', {release: {toolchains: ['rust']}}), false);
   assert.equal(usesAmmon('go', {}), false);
-});
-
-test("a runner's Ammon cache has no size cap; only what a day of activity didn't use is pruned (ORD-1072)", () => {
-  assert.equal(runnerCacheCap, 'none');
-  const hour = 3600 * 1000, day = 24 * hour;
-  // Builds an hour apart or closer are activity; a longer gap is an idle spell, kept on the clock.
-  let clock = tick({last: 0, pruned: 0, gaps: []}, 0, 10);
-  clock = tick(clock, 10 + hour / 2, 20 + hour);
-  assert.deepEqual(clock.gaps, []);
-  clock = tick(clock, 20 + hour + 2 * day, 30 + hour + 2 * day);
-  assert.deepEqual(clock.gaps, [[20 + hour, 20 + hour + 2 * day]]);
-  // After a two-day quiet spell, an entry used just before it is still within a day of activity.
-  assert.equal(pruneAge(clock, 30 + hour + 2 * day).age, day + 2 * day);
-  // A spell more than a day of activity back is out of reach, and leaves the clock.
-  assert.deepEqual(pruneAge(clock, 20 + hour + 5 * day), {age: day, gaps: []});
-  // tendHome: the clock is written in the home, and the prune runs once an hour with the age.
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'c-ammon-home-')), ran = [];
-  try {
-    const prune = (program, args, options) => { ran.push({program, args, home: options.env.AMMON_HOME}); return {status: 0, stdout: 'ammon cache prune: removed 0 entries'}; };
-    assert.deepEqual(tendHome('ammon', home, {start: 5 * day, end: 5 * day + 1000, prune, log: () => {}}), {age: day, pruned: true});
-    assert.deepEqual(ran, [{program: 'ammon', args: ['cache', 'prune', '--older-than', '86400s'], home}]);
-    assert.equal(tendHome('ammon', home, {start: 5 * day + 2000, end: 5 * day + hour / 2, prune, log: () => {}}).pruned, false);
-    assert.equal(ran.length, 1);
-    assert.equal(readClock(home).last, 5 * day + hour / 2);
-    assert.ok(fs.existsSync(path.join(home, pruneFile)));
-    // A prune that fails is reported, never thrown.
-    const said = [];
-    tendHome('ammon', home, {start: 6 * day, end: 6 * day, prune: () => ({status: 2, stderr: 'no'}), log: line => said.push(line)});
-    assert.match(said[0], /exited 2: no/);
-  } finally { fs.rmSync(home, {recursive: true, force: true}); }
-  assert.equal(tendHome('ammon', path.join(os.tmpdir(), 'no-such-ammon-home-1072')), null);
 });
 
 test('an Ammon from testKeyRelease on takes --test-key; an older one, or an unreadable name, does not (ORD-1072)', () => {
@@ -259,14 +228,12 @@ test("the cold guard's lines: refused steps are read apart from steps, and First
   } finally { fs.rmSync(root, {recursive: true, force: true}); }
 });
 
-test("an Ammon from machineHomeRelease on reads the machine's home; an older one gets AMMON_HOME (ORD-1136, ORD-1144)", async () => {
+test("an Ammon reads the machine's home, and its toolchain is installed there (ORD-1136, ORD-1144)", async () => {
   const named = tag => ({name: `ammon-${tag}-linux-x86_64`});
   assert.equal(machineHomeRelease, 'v0.1.9');
   assert.equal(takesMachineHome(named('v0.1.8')), false);
   assert.equal(takesMachineHome(named('v0.1.9')), true);
   assert.equal(takesMachineHome(named('v0.1.11')), true);
-  assert.deepEqual(homeEnv(named('v0.1.8'), '/k/ammon'), {AMMON_HOME: '/k/ammon'});
-  assert.deepEqual(homeEnv(named('v0.1.11'), '/var/cache/ammon'), {});
 
   assert.equal(machineDir('linux'), '/etc/ammon');
   assert.equal(machineDir('win32', {ProgramData: 'C:\\ProgramData'}), 'C:\\ProgramData\\ammon');
@@ -277,37 +244,22 @@ test("an Ammon from machineHomeRelease on reads the machine's home; an older one
   assert.throws(() => machineHome({platform: 'win32', env: {ProgramData: 'E:\\none'}, read}), /names no Ammon home \(E:\\none\\ammon\\home: ENOENT\)/);
   assert.throws(() => machineHome({platform: 'linux', read: () => '# only a comment\n'}), /names no folder/);
 
-  // setupAmmon: the machine's home for a new Ammon, the given one for an older; neither home is
-  // asked of the other.
+  // setupAmmon: the machine's home, with the toolchain in it.
   const pin = tag => ['windows', 'linux'].map(os => [
     `${os} name ammon-${tag}-${os}-x86_64`, `${os} archive ammon-${tag}-${os}-x86_64.zip`,
     `${os} url https://artifacts.home.romaine.life/general/snapshots/romaine-life/ammon/${tag}/ammon-${tag}-${os}-x86_64.zip`,
     `${os} sha256 ${'a'.repeat(64)}`].join('\n')).join('\n');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c-ammon-home-'));
   try {
-    for (const [tag, expect] of [['v0.1.11', 'machine'], ['v0.1.8', 'own']]) {
-      const asked = [];
-      const program = path.join(dir, 'no-ammon');
-      const setup = setupAmmon({resolve: async () => ({from: 'checkout', sha: null, text: pin(tag)}), install: async () => ({ammon: program, fetched: false}),
-        home: () => { asked.push('own'); return path.join(dir, 'own'); }, machine: () => { asked.push('machine'); return path.join(dir, 'machine'); }, log: () => {}});
-      // It stops at the toolchain's pin (no Ammon to ask), after choosing the home.
-      await assert.rejects(setup);
-      assert.deepEqual(asked, [expect]);
-    }
-    // The toolchain: in the home it takes; for an older Ammon, in the machine's home too when the
-    // runner names one (a newer Ammon's tests read it), and not when it names none or the same.
+    const home = path.join(dir, 'machine');
     const toolchainPin = () => ({name: 'LLVM-1', archive: 'a', url: 'u', sha256: 'b'.repeat(64)});
-    const own = path.join(dir, 'own'), machineDir_ = path.join(dir, 'machine');
-    for (const [tag, machine, expect] of [
-      ['v0.1.11', () => machineDir_, [machineDir_]],
-      ['v0.1.8', () => machineDir_, [own, machineDir_]],
-      ['v0.1.8', () => { throw new Error('this runner names no Ammon home'); }, [own]],
-      ['v0.1.8', () => own, [own]]]) {
+    for (const tag of ['v0.1.9', 'v0.1.13']) {
       const installed = [];
       const setup = await setupAmmon({resolve: async () => ({from: 'checkout', sha: null, text: pin(tag)}), install: async () => ({ammon: path.join(dir, 'no-ammon'), fetched: false}),
-        home: () => own, machine, toolchainPin, installTools: async (home, p) => { installed.push(home); return {dir: path.join(home, 'toolchain', p.name), fetched: false, libclang: null}; }, log: () => {}});
-      assert.deepEqual(installed, expect, `${tag}: ${expect.join(', ')}`);
-      assert.equal(setup.home, expect[0]);
+        machine: () => home, toolchainPin, installTools: async (into, p) => { installed.push(into); return {dir: path.join(into, 'toolchain', p.name), fetched: false, libclang: null}; }, log: () => {}});
+      assert.deepEqual(installed, [home], tag);
+      assert.equal(setup.home, home);
+      assert.equal('env' in setup, false);
     }
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 });

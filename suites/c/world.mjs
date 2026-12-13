@@ -34,7 +34,7 @@ import {fileURLToPath} from 'node:url';
 import {buildJobs, currentRepository, hash, kept, output, request, suiteCommit, suites} from '../lib.mjs';
 import {measureFile, note, readRecords, span, startMeasure} from '../rust/measure.mjs';
 import {firstFillReasons, guardLines, runAmmon, setupAmmon, takesCheckAll, takesTestKey} from './ammon.mjs';
-import {ammonHomeName, costLines, costReport, phase, sanitizerEnv, testKey} from './test.mjs';
+import {costLines, costReport, phase, sanitizerEnv, testKey} from './test.mjs';
 import {config} from '../config.mjs';
 import {platformTools, testToolEnvironment} from '../rust/tools.mjs';
 import {digestPattern, listFile, outsideFile, parseComponents, repoPattern, versionPattern} from './list.mjs';
@@ -292,13 +292,12 @@ export async function test({platform = process.platform} = {}) {
   await ammonJob(`c world ${platform}`, async failures => {
     const batch = parseBatch(process.env.LIST);
     // Each member's tools are in its own test runs' keys (c/test.mjs testKey), so the home is the
-    // one every job warms; an Ammon older than --test-key gets one named by the tools, as before.
+    // machine's, the one every job warms.
     const members = await memberTopics(parseComponents(fs.readFileSync(listFile, 'utf8')));
     const tools = memberTools(members, platform);
-    const {ammon, release, env: homeVars} = await setupAmmon({phase,
-      home: pin => process.env.AMMON_HOME || kept(ammonHomeName(process.env, takesTestKey(pin) ? [] : tools))});
+    const {ammon, release} = await setupAmmon({phase});
     const keyed = takesTestKey(release) ? memberTestKeys(members, platform) : [];
-    const env = {...homeVars, ...sanitizerEnv(platform), ...testToolEnvironment(tools, platform)};
+    const env = {...sanitizerEnv(platform), ...testToolEnvironment(tools, platform)};
     const slot = takeWorldFolder(repository, 'test'), {folder} = slot;
     process.once('exit', () => slot.give(true));
     const firstFill = await batchFirstFill();

@@ -15,7 +15,7 @@
 // (a development build, built from source) is refused.
 import fs from 'node:fs';
 import path from 'node:path';
-import {buildJobs, currentRepository, kept} from '../lib.mjs';
+import {buildJobs, currentRepository} from '../lib.mjs';
 import {note, span} from '../rust/measure.mjs';
 import {checkBuiltBy, guardLines, runAmmon, setupAmmon} from './ammon.mjs';
 import {phase} from './test.mjs';
@@ -25,7 +25,8 @@ import {lastRecord, listFile, pullComponents, recordName, roleRecord, unchanged,
 const repository = currentRepository(), name = repository.split('/').pop();
 const version = process.env.VERSION, sha = process.env.GITHUB_SHA;
 if (!/^[\w.+-]+$/.test(version || '')) throw new Error('a C release build stamps VERSION, the tag it releases as');
-const {ammon, release, env} = await setupAmmon({phase, home: () => process.env.AMMON_HOME || kept('ammon')});
+const {ammon, release} = await setupAmmon({phase});
+const env = {};
 // Each Ammon run into the job's measure (CI_MEASURE, c/world.mjs release's), for its cost report.
 const measured = async (label, kind, run) => {
   const at = Date.now(), result = await run(), end = Date.now();
