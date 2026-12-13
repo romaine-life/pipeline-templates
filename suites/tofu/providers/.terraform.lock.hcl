@@ -2,11 +2,11 @@
 # Manual edits may be lost in future updates.
 
 provider "artifacts.home.romaine.life/romaine-life/forgejo" {
-  version     = "1.7.10"
-  constraints = "1.7.10"
+  version     = "1.7.11"
+  constraints = "1.7.11"
   hashes = [
-    "h1:CQUW5lvF10NH7b67zNttI34q9cdtb+BGMPxcoiFOeec=",
-    "zh:a00fff8b9fdad0aacded9e6a8d5dbd651ec74864cda95469236264c223fed27e",
+    "h1:vCNqRc5hhpFT8PHfOhkhiVkB9mnNNFhnSDYsGDr6yCE=",
+    "zh:747a21872c2e36f881b8dd811aa9ed6c651f2e5543abf2c7e9e274ef9ce69b43",
   ]
 }
 

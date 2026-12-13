@@ -49,10 +49,11 @@ terraform {
     # forgejo_repository_topics and forgejo_repository_archive (PIPT-78), and
     # forgejo_repository_manual_merge (ATT-55); a repository's move to another owner an update of
     # its topics, archive and manual-merge, and writes that refuse a redirect (ORD-23);
-    # forgejo_package_cleanup_rule, an owner's cleanup rule for one type of package (SES-1006).
+    # forgejo_package_cleanup_rule, an owner's cleanup rule for one type of package (SES-1006);
+    # forgejo_repository_visibility, a repository's visibility declared (ORD-1122).
     forgejo = {
       source  = "artifacts.home.romaine.life/romaine-life/forgejo"
-      version = "1.7.10"
+      version = "1.7.11"
     }
     openproject = {
       source  = "artifacts.home.romaine.life/romaine-life/openproject"
