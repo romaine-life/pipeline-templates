@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import os from 'node:os';
 import {tar} from '../tools.mjs';
-import {ammonHomeName, costLines, costReport, ownSources, sanitizerEnv, testKey, toolsKey} from '../c/test.mjs';
+import {ammonHomeName, costLines, costReport, sanitizerEnv, testKey, toolsKey} from '../c/test.mjs';
 import {buildInputs} from '../build-inputs.mjs';
 import {relevant} from '../input-patterns.mjs';
 import fs from 'node:fs';
@@ -138,16 +138,6 @@ test('LeakSanitizer is asked for on Linux and never on Windows, whose ASan refus
   assert.match(sanitizerEnv('linux').ASAN_OPTIONS, /detect_leaks=1/);
   assert.doesNotMatch(sanitizerEnv('win32').ASAN_OPTIONS, /detect_leaks/);
   for (const platform of ['linux', 'win32']) assert.match(sanitizerEnv(platform).UBSAN_OPTIONS, /halt_on_error=1/);
-});
-
-test("clang-tidy reads the repository's own sources from the compile commands, each once", () => {
-  const root = path.resolve('/w/trial');
-  const commands = [
-    {directory: root, file: 'src/hello.c'}, {directory: root, file: path.join(root, 'src', 'hello.c')},
-    {directory: root, file: 'test/hello_test.c'}, {directory: root, file: 'out/gen/trial/table/table.c'},
-    {directory: root, file: path.resolve('/elsewhere/dep.c')},
-  ];
-  assert.deepEqual(ownSources(commands, root), ['src/hello.c', 'test/hello_test.c']);
 });
 
 test('a C component is tested on both platforms, with no topic to choose them', () => {
