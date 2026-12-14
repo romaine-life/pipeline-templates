@@ -59,5 +59,10 @@ terraform {
       source  = "artifacts.home.romaine.life/romaine-life/openproject"
       version = "0.1.0"
     }
+    # infra-bootstrap's tailnet policy file (tofu/tailnet.tf, IB-27).
+    tailscale = {
+      source  = "tailscale/tailscale"
+      version = "0.30.0"
+    }
   }
 }
