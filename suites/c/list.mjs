@@ -55,7 +55,9 @@ export const libraryPattern = /^[\w.-]+$/;
 // world with --check-all, using the Ammon under change, so no change to its rules lands unless the
 // whole world passes it. Here, importing nothing, so the scope job (inputs.mjs) reads it too.
 export const ammonRepository = 'romaine-life/ammon';
-export const gatesWorld = repository => String(repository).toLowerCase() === ammonRepository;
+// Its name once it moves into the anvil org (ORD-1210): both gate until the old name is gone.
+export const ammonRepositories = [ammonRepository, 'anvil/ammon'];
+export const gatesWorld = repository => ammonRepositories.includes(String(repository).toLowerCase());
 // The world's records as Ammon's checkout is handed them (ORD-1155): its root checked out at main
 // into worldCheckout by the workflow, and Ammon given the root's list and outside list, from which
 // it resolves its own uses and its top's. Used by the gate, the check and the release build.
