@@ -201,13 +201,13 @@ test('a started run reads pipeline-templates at one commit throughout',()=>{
       }
     }
 });
-// home-sync.yml starts the PCs' home-sync runs after a configuration merge and fast-forwards
-// the NAS checkout of the home profile; it publishes and delivers no release (AHT-231). A
+// home-sync.yml starts the PCs' home-sync runs after a configuration merge; it publishes and
+// delivers no release (AHT-231). A
 // caller's claude-folder gets its whole history checked out, which home-sync.mjs reads for the
 // files changed since its last delivered push (runMode).
 test('home-sync.yml starts the PCs after a configuration merge and takes no release',()=>{
   const workflow=YAML.parse(fs.readFileSync(path.join(suites,'..','.forgejo','workflows','home-sync.yml'),'utf8'));
-  assert.deepEqual(Object.keys(workflow.on.workflow_call.inputs).sort(),['claude-folder','config-merge','update-home-checkout']);
+  assert.deepEqual(Object.keys(workflow.on.workflow_call.inputs).sort(),['claude-folder','config-merge']);
   assert.equal(workflow.on.workflow_call.inputs['claude-folder'].default,'');
   assert.deepEqual(Object.keys(workflow.jobs),['pcs']);
   const run=workflow.jobs.pcs.steps.at(-1),repo=workflow.jobs.pcs.steps.at(-2);

@@ -8,10 +8,6 @@ on:
         description: Start the PCs after a configuration merge.
         type: boolean
         default: false
-      update-home-checkout:
-        description: Fast-forward the NAS home-profile checkout before starting the PCs.
-        type: boolean
-        default: false
       claude-folder:
         description: The repository's Claude config folder (claude/, setup/claude/). A merge that changed files only under it since the last delivered push starts each PC's Claude config run alone; empty, every merge starts a full run.
         type: string
@@ -20,7 +16,7 @@ on:
 
 # A release no longer comes through here: at-update installs each app from its own
 # release (the release suite's deliver job, AHT-231). This starts each PC's home-sync
-# run after a configuration merge, and fast-forwards the NAS checkout of the home profile.
+# run after a configuration merge.
 
 # Forgejo applies a workflow's own concurrency only to a run that workflow starts: here a
 # dispatch, which queues behind a running one. A caller's run keeps the caller's setting.
@@ -42,25 +38,6 @@ jobs:
     # Each PC's home-sync run, and the treadmill's wake.
     timeout-minutes: 30
     steps:
-      - name: Update the NAS home-profile checkout
-        if: inputs.update-home-checkout
-        env:
-          CHECKOUT_REPOSITORY: ${{ github.repository }}
-        run: |
-          node <<'JS'
-          const {spawnSync} = require('node:child_process');
-          if (process.env.CHECKOUT_REPOSITORY !== 'romaine-life/shell-config-profile-home') {
-            throw new Error('only the home-profile repository can update its NAS checkout');
-          }
-          const result = spawnSync('ssh', ['-T', '-i', '/certs/client/home-sync/checkout_id_ed25519',
-            '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
-            '-o', 'UserKnownHostsFile=/certs/client/home-sync/known_hosts',
-            '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10', 'Nelson@nas'],
-            {stdio: 'inherit', timeout: 90000});
-          if (result.error) throw result.error;
-          if (result.status !== 0) throw new Error(`NAS checkout failed: SSH exit ${result.status}`);
-          JS
-
       # A called workflow is read from main when its job starts, so this reads the script
       # from main too.
       - uses: actions/checkout@v4

@@ -177,8 +177,7 @@ same script and the same certificate, which auth signs for this workflow dispatc
 ## Home sync
 
 The reusable `.forgejo/workflows/home-sync.yml` starts every home PC's home-sync run after a
-configuration merge (`config-merge`) and waits for each result (AHT-183); for the home
-profile it first fast-forwards the NAS checkout (`update-home-checkout`). It delivers no
+configuration merge (`config-merge`) and waits for each result (AHT-183). It delivers no
 release: at-update installs each app from its own release ([App delivery](#app-delivery),
 AHT-231). Its job runs `suites/release/home-sync.mjs` from main. Each PC's forced SSH command is its
 home-sync run (romaine-life/home-sync's `home-sync --task-run`): the job prints that run's progress
